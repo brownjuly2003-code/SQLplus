@@ -1,0 +1,964 @@
+# SQLplus v1 — HTTP API
+
+Статус: контракт S1a. Документ задаёт внешний HTTP-контракт v1 для
+`sqlplus-api`. Источники истины для модели и исполнения:
+`ARCHITECTURE.md`, `DATA_MODEL.md`, `EXEC_PIPELINE.md` и `ACCEPTANCE.md`.
+OpenAPI генерируется из кода в S2a и обязан совпадать с разделом
+«Индекс эндпоинтов» по method, path и response status.
+
+## Конвенции
+
+### Base path и представления
+
+- JSON API живёт под `/api/v1`. Маршрут расширения сохраняет отдельную
+  версию внешнего контракта: `/api/ext/{kind}/v1/ask`. Health endpoints
+  находятся вне base path: `/health/live` и `/health/ready`.
+- JSON кодируется UTF-8 без BOM. Request с JSON использует
+  `application/json`; обычный JSON response —
+  `application/json; charset=utf-8`.
+- View, preview и drill при успехе используют
+  `application/x-ndjson; charset=utf-8`. Export после успешного preflight
+  использует `text/csv; charset=utf-8`. Точные streaming-границы описаны
+  ниже и в `EXEC_PIPELINE.md` §§8, 13.
+- Каждый response получает `X-SQLplus-Trace-Id`. Это UUID запроса; для
+  execution endpoints он равен `run.trace_id`. До создания `run` тот же
+  идентификатор остаётся только в response и structured log.
+- Неизвестные JSON fields и duplicate object keys запрещены. Ошибка JSON
+  syntax либо query/body DTO возвращает `400 invalid_request`; execution
+  parameter validation после разрешения ревизии возвращает
+  `400 invalid_parameter`.
+- Path parameters проверяет router до DTO. Значение, не соответствующее wire
+  rule идентификатора, не совпадает с route и возвращает `404 not_found`, а не
+  `400 invalid_request`.
+
+### Идентификаторы и время
+
+| Вид | Wire type | Правило |
+|---|---|---|
+| `user_id`, `report_id`, `connection_id`, `revision_id`, `link_id`, `extension_id`, `event_id` | string | Положительный PostgreSQL `bigint` как base-10 без знака `+` и leading zero |
+| `trace_id` | string | Lowercase canonical UUID 8-4-4-4-12 |
+| `slug` | string | `^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`; сравнение без учёта регистра, в response сохраняется исходное написание |
+| `kind` | string | `^[a-z][a-z0-9_-]{0,31}$`; well-formed, но неизвестное значение проходит в extension lookup |
+| `version`, `revision_no`, `position` | integer | JSON integer в границах модели; `version` и `revision_no` положительны, `position` неотрицателен |
+| timestamp | string | RFC 3339 UTC с суффиксом `Z`; точность microseconds |
+| date | string | ISO 8601 `YYYY-MM-DD` |
+
+`bigint` никогда не передаётся JSON number: это исключает потерю точности в
+JavaScript. `null` используется только там, где колонка модели допускает
+NULL или поле явно объявлено nullable.
+
+### Session, CSRF, role и ACL
+
+Cookie называется `sqlplus_session`; это opaque random token. Сервер хранит
+только hash. Атрибуты: `HttpOnly; Secure; SameSite=Lax; Path=/`. Login
+всегда ротирует session. Idle expiry, absolute expiry, revoke или
+`is_active=false` дают `401 unauthenticated`.
+
+CSRF token возвращают login, password change и `GET /api/v1/auth/csrf`.
+Клиент передаёт его в `X-CSRF-Token`. Заголовок обязателен для каждого
+аутентифицированного `POST`, `PUT`, `PATCH` и `DELETE`; login и одноразовый
+password reset являются публичными исключениями. `GET` CSRF не требует.
+Ошибка даёт `403 csrf` и не засчитывается как ACL-проверка.
+
+Guard выполняется строго в порядке:
+
+1. session и активность principal;
+2. CSRF, если method изменяющий;
+3. role gate, если endpoint ограничен ролью;
+4. resource ACL и затем `connection_acl`, если они нужны.
+
+Отсутствующий для endpoint этап пропускается без перестановки остальных.
+Role `admin` открывает `/admin/*`, но не обходит `report_acl` или
+`connection_acl` при работе с отчётами. Отказ role/ACL возвращает
+`403 denied` без target data.
+
+### Error envelope
+
+Ошибка до начала stream имеет единственную форму:
+
+```json
+{
+  "error_class": "invalid_request",
+  "message": "Краткое безопасное описание",
+  "details": {"message_key": "request.invalid"},
+  "trace_id": "018f47e2-6d2c-7a70-8d6b-1dc93f124001"
+}
+```
+
+Все четыре поля обязательны; `details` всегда object, хотя может быть пустым.
+Raw SQL values, passwords, secret envelopes и auth configuration в envelope
+не попадают. После NDJSON header ошибка идёт только error trailer при HTTP
+200. После CSV response start JSON/trailer невозможен; terminal outcome
+читается через `GET /api/v1/runs/{trace_id}`.
+
+### Idempotency и optimistic locking
+
+`Idempotency-Key` — обязательный ASCII header длиной 1–256 bytes для seal,
+publish и retire. Scope совпадает с ограничениями модели:
+
+- seal: `(report_id, Idempotency-Key)`;
+- publish/retire: `(report_id, action, Idempotency-Key)`.
+
+Ключи сохраняются столько же, сколько `report_revision` и
+`publication_event`: в v1 они не purge-ятся. Replay с тем же semantic body
+возвращает сохранённый outcome и тот же success status; reuse ключа с иным
+`version` для seal либо иным `revision_id` внутри одного
+`(report_id, action, Idempotency-Key)` для publish/retire даёт
+`409 idempotency_conflict`. Разные actions имеют независимые scopes: publish
+может записать retire прежней ревизии и publish новой с одним ключом.
+
+Optimistic lock передаётся полем `version` в JSON body; `If-Match` в v1 не
+используется. `PUT draft`, seal и rollback сравнивают ожидаемую
+`report_draft.version`. Несовпадение до execution даёт `409 conflict`.
+Preview повторно сравнивает version после target descriptor и до NDJSON
+header; проигранная гонка фиксирует run как `failed/draft_conflict` и
+возвращает JSON `409 draft_conflict` без NDJSON bytes.
+
+### Pagination
+
+Metadata lists используют opaque `cursor` и `limit`: default 50, range
+1..100. Response имеет `{items: T[], next_cursor: string|null}`. Cursor
+связан с endpoint, filters и стабильным порядком; подмена либо reuse с иными
+filters даёт `400 invalid_request`. Каталог сортируется по normalized folder,
+normalized title и `report_id`; остальные lists — по своему timestamp/id,
+указанному в endpoint.
+
+Execution использует OFFSET pagination: `offset` default 0 и `page_size`
+default 100. Effective `page_size` не превышает `row_cap`. Snapshot между
+requests не удерживается; `complete` относится к одной странице.
+
+## Индекс эндпоинтов
+
+| METHOD | PATH | Доступ | Успех | Ошибки |
+|---|---|---|---|---|
+| POST | /api/v1/auth/login | public | 200 | 400 invalid_request, 401 unauthenticated, 423 locked, 503 service_unavailable |
+| POST | /api/v1/auth/logout | session + CSRF | 204 | 401 unauthenticated, 403 csrf, 503 service_unavailable |
+| POST | /api/v1/auth/logout-all | session + CSRF | 204 | 401 unauthenticated, 403 csrf, 503 service_unavailable |
+| GET | /api/v1/auth/me | session | 200 | 401 unauthenticated, 503 service_unavailable |
+| GET | /api/v1/auth/csrf | session | 200 | 401 unauthenticated, 503 service_unavailable |
+| PUT | /api/v1/auth/password | session + CSRF | 200 | 400 invalid_request, 401 unauthenticated, 403 csrf, 503 service_unavailable |
+| POST | /api/v1/auth/password/reset | reset token | 204 | 400 invalid_request, 503 service_unavailable |
+| GET | /api/v1/reports | session + row ACL | 200 | 400 invalid_request, 401 unauthenticated, 503 service_unavailable |
+| POST | /api/v1/reports | author/admin + connection ACL | 201 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 conflict, 503 service_unavailable |
+| GET | /api/v1/reports/{slug} | report ACL | 200 | 401 unauthenticated, 403 denied, 404 not_found, 503 service_unavailable |
+| GET | /api/v1/reports/{slug}/draft | author/admin + can_edit | 200 | 401 unauthenticated, 403 denied, 404 not_found, 503 service_unavailable |
+| PUT | /api/v1/reports/{slug}/draft | author/admin + can_edit + connection ACL | 200 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 conflict, 503 service_unavailable |
+| POST | /api/v1/reports/{slug}/preview | author/admin + can_edit + connection ACL | 200 | 400 invalid_request, 400 invalid_parameter, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 draft_conflict, 422 sql_rejected, 422 byte_cap, 502 driver, 503 connection, 503 queue_timeout, 503 service_unavailable, 504 timeout |
+| POST | /api/v1/reports/{slug}/seal | author/admin + can_edit + connection ACL | 201 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 conflict, 409 idempotency_conflict, 422 sql_rejected, 503 service_unavailable |
+| POST | /api/v1/reports/{slug}/publish | author/admin + can_publish + connection ACL | 200 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 conflict, 409 idempotency_conflict, 503 service_unavailable |
+| POST | /api/v1/reports/{slug}/retire | author/admin + can_publish + connection ACL | 200 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 conflict, 409 idempotency_conflict, 503 service_unavailable |
+| GET | /api/v1/reports/{slug}/acl | author/admin + can_manage_acl | 200 | 401 unauthenticated, 403 denied, 404 not_found, 503 service_unavailable |
+| PUT | /api/v1/reports/{slug}/acl | author/admin + can_manage_acl | 200 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 conflict, 503 service_unavailable |
+| GET | /api/v1/reports/{slug}/history | author/admin + can_edit | 200 | 400 invalid_request, 401 unauthenticated, 403 denied, 404 not_found, 503 service_unavailable |
+| GET | /api/v1/reports/{slug}/revisions/{revision_id} | author/admin + can_edit | 200 | 401 unauthenticated, 403 denied, 404 not_found, 503 service_unavailable |
+| GET | /api/v1/reports/{slug}/revisions/{revision_id}/diff | author/admin + can_edit | 200 | 400 invalid_request, 401 unauthenticated, 403 denied, 404 not_found, 503 service_unavailable |
+| POST | /api/v1/reports/{slug}/rollback | author/admin + can_edit + connection ACL | 200 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 conflict, 503 service_unavailable |
+| POST | /api/v1/reports/{slug}/run | can_view + published | 200 | 400 invalid_request, 400 invalid_parameter, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 schema_drift, 422 sql_rejected, 422 byte_cap, 502 driver, 503 connection, 503 queue_timeout, 503 service_unavailable, 504 timeout |
+| POST | /api/v1/reports/{slug}/drill | can_view source/target + published | 200 | 400 invalid_request, 400 invalid_parameter, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 schema_drift, 422 sql_rejected, 422 byte_cap, 502 driver, 503 connection, 503 queue_timeout, 503 service_unavailable, 504 timeout |
+| POST | /api/v1/reports/{slug}/export | can_view + can_export + export_allowed | 200 | 400 invalid_request, 400 invalid_parameter, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 schema_drift, 422 sql_rejected, 422 byte_cap, 502 driver, 503 connection, 503 queue_timeout, 503 service_unavailable, 504 timeout |
+| GET | /api/v1/runs/{trace_id} | run owner/admin | 200 | 401 unauthenticated, 403 denied, 404 not_found, 503 service_unavailable |
+| GET | /api/v1/admin/users | admin | 200 | 400 invalid_request, 401 unauthenticated, 403 denied, 503 service_unavailable |
+| POST | /api/v1/admin/users | admin + CSRF | 201 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 409 conflict, 503 service_unavailable |
+| PATCH | /api/v1/admin/users/{user_id} | admin + CSRF | 200 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 conflict, 503 service_unavailable |
+| POST | /api/v1/admin/users/{user_id}/reset-link | admin + CSRF | 201 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 503 service_unavailable |
+| GET | /api/v1/admin/connections | admin | 200 | 400 invalid_request, 401 unauthenticated, 403 denied, 503 service_unavailable |
+| POST | /api/v1/admin/connections | admin + CSRF | 201 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 409 conflict, 503 connection, 503 service_unavailable, 504 timeout |
+| GET | /api/v1/admin/connections/{connection_id} | admin | 200 | 401 unauthenticated, 403 denied, 404 not_found, 503 service_unavailable |
+| PATCH | /api/v1/admin/connections/{connection_id} | admin + CSRF | 200 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 conflict, 503 service_unavailable |
+| POST | /api/v1/admin/connections/{connection_id}/test | admin + CSRF | 200 | 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 503 connection, 503 service_unavailable, 504 timeout |
+| POST | /api/v1/admin/connections/{connection_id}/grant-audit | admin + CSRF | 200 | 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 503 connection, 503 service_unavailable, 504 timeout |
+| GET | /api/v1/admin/connections/{connection_id}/acl | admin | 200 | 401 unauthenticated, 403 denied, 404 not_found, 503 service_unavailable |
+| PUT | /api/v1/admin/connections/{connection_id}/acl | admin + CSRF | 200 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 503 service_unavailable |
+| GET | /api/v1/admin/runs | admin | 200 | 400 invalid_request, 401 unauthenticated, 403 denied, 503 service_unavailable |
+| GET | /api/v1/admin/extensions | admin | 200 | 400 invalid_request, 401 unauthenticated, 403 denied, 503 service_unavailable |
+| POST | /api/v1/admin/extensions | admin + CSRF | 201 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 409 conflict, 503 service_unavailable |
+| GET | /api/v1/admin/extensions/{extension_id} | admin | 200 | 401 unauthenticated, 403 denied, 404 not_found, 503 service_unavailable |
+| PATCH | /api/v1/admin/extensions/{extension_id} | admin + CSRF | 200 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 conflict, 503 service_unavailable |
+| DELETE | /api/v1/admin/extensions/{extension_id} | admin + CSRF | 204 | 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 conflict, 503 service_unavailable |
+| POST | /api/v1/admin/retention/purge | admin + CSRF | 200 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 503 service_unavailable |
+| POST | /api/ext/{kind}/v1/ask | author/admin + enabled extension | 200 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 503 connection, 503 extension_unavailable, 503 service_unavailable |
+| GET | /health/live | public | 200 | — |
+| GET | /health/ready | public | 200 | 503 service_unavailable |
+
+## Классы ошибок
+
+| error_class | HTTP status | Значение |
+|---|---|---|
+| invalid_request | 400 | JSON, query, cursor или DTO нарушает HTTP-контракт; это не adaptation параметров отчёта |
+| invalid_parameter | 400 | Execution parameter отсутствует, неизвестен, имеет неверный type/range или нарушает allowed_values; details содержит безопасное `parameter` либо null для всего object |
+| unauthenticated | 401 | Cookie отсутствует/невалидна, session истекла/revoked либо credentials неверны; login не раскрывает существование login |
+| csrf | 403 | `X-CSRF-Token` отсутствует, не совпадает с session или истёк вместе с ней |
+| denied | 403 | Role, ownership, report ACL, connection ACL, published state или immutable drill link не разрешает действие |
+| not_found | 404 | Path identifier malformed на router boundary либо ресурс не существует после applicable guard-проверок; ответ не раскрывает чужой ресурс |
+| conflict | 409 | Optimistic version, slug/name, current publication, link compatibility или иной resource-state precondition конфликтует |
+| schema_drift | 409 | Descriptor published execution не совпал с sealed `schema_fingerprint`; run=`failed` |
+| draft_conflict | 409 | Version preview изменилась между target execution и assist update; run=`failed` до NDJSON header |
+| idempotency_conflict | 409 | Тот же scoped `Idempotency-Key` повторён с другим semantic body |
+| sql_rejected | 422 | Tokenizer, recursive AST, placeholder, alias или seal validation отклонил SQL |
+| byte_cap | 422 | Header/framing либо первая bounded row не помещается до полезного progress; run=`failed` |
+| locked | 423 | Login временно заблокирован после пяти неуспешных попыток; `locked_until` не раскрывается для неизвестного login |
+| cancelled | 499 | Внутренний status для client disconnect или shutdown; если response не начат, HTTP-ответ обычно отсутствует |
+| driver | 502 | Unsupported output descriptor до response start либо target driver/adaptation failure; run=`failed` |
+| connection | 503 | Target connect, network или reset failure; run=`failed`, если он уже создан |
+| queue_timeout | 503 | Истёк FIFO admission timeout до выдачи target lease; run=`failed` |
+| service_unavailable | 503 | Assist, migrations или admission gate недоступны; execution fail-closed и target не вызывается |
+| extension_unavailable | 503 | Extension disabled/not configured либо enabled upstream недоступен; details.reason различает состояния |
+| timeout | 504 | Statement или overall deadline истёк; run=`failed` |
+| deadline_reaper | 504 | Только сохранённый outcome `aborted` от reaper; status endpoint всё равно отвечает HTTP 200 |
+
+## Общие схемы
+
+В таблицах типов `T?` означает nullable, `T[]` — JSON array, `object<K,V>` —
+JSON object с ключами `K`, а `json` — значение любого JSON type. Колонка
+«Обяз.» относится к наличию поля, не к nullable. Response objects всегда
+содержат перечисленные поля; request fields, не объявленные в схеме,
+запрещены.
+
+### Page и principal
+
+`Page<T>` имеет два обязательных поля: `items: T[]` и
+`next_cursor: string?`.
+
+`Principal` и ACL-entry:
+
+| Поле | Тип | Обяз. | Контракт |
+|---|---|---:|---|
+| `role` | `admin|author|viewer`? | да | Ровно одно из `role` и `user_id` не null |
+| `user_id` | id? | да | Ровно одно из `role` и `user_id` не null |
+
+`ReportAclEntry` добавляет обязательные boolean `can_view`, `can_view_pii`,
+`can_export`, `can_edit`, `can_publish`, `can_manage_acl`.
+`ConnectionAclEntry` добавляет обязательный boolean `can_use`.
+
+### Budget, sort и presentation
+
+`Budget` — object, где допустимы только положительные integer keys
+`row_cap`, `byte_cap`, `cell_cap`, `timeout_ms`, `overall_timeout_ms`.
+Report-level object может только ужесточать profile default. Connection
+`default_budget` дополнительно допускает `lock_timeout`,
+`idle_in_transaction_session_timeout`, `queue_timeout_ms` и admin limits,
+как определено в `EXEC_PIPELINE.md` §6. Неизвестный key запрещён.
+
+`SortContractItem`:
+
+| Поле | Тип | Обяз. | Контракт |
+|---|---|---:|---|
+| `column` | string | да | Точное уникальное имя output column |
+| `direction` | `asc|desc` | да | Направление SQL ORDER BY |
+| `nulls` | `first|last` | да | Явный NULLS FIRST/LAST |
+| `tie_breaker` | boolean | да | При true колонка обязана иметь `is_key=true` |
+
+`RunSortItem` содержит первые три поля без `tie_breaker`. Backend принимает
+только `sortable=true` и всегда дописывает sealed tie-breakers.
+
+### Parameter, column и link
+
+`ParameterSpec`:
+
+| Поле | Тип | Обяз. | Контракт |
+|---|---|---:|---|
+| `name` | string | да | Tokenizer identifier, 1..128, без reserved prefix `__sqlplus_` |
+| `pg_type` | enum | да | `text`, `smallint`, `integer`, `bigint`, `numeric`, `boolean`, `date`, `timestamptz` или `uuid` |
+| `ui_type` | enum | да | Совместимый `text`, `number`, `boolean`, `date` или `datetime` |
+| `required` | boolean | да | Явный null запрещён при true |
+| `default_value` | json? | да | Wire form данного `pg_type`; null означает отсутствие default |
+| `allowed_values` | json[]? | да | Не более 1000 values; null означает отсутствие ограничения |
+| `sensitivity` | `none` | да | В v1 других значений нет |
+| `position` | integer | да | Уникальное неотрицательное положение в UI |
+
+`ColumnSpec`:
+
+| Поле | Тип | Обяз. | Контракт |
+|---|---|---:|---|
+| `name` | string | да | Точный output alias, 1..128 |
+| `pg_type` | string | да | Canonical PostgreSQL output type |
+| `label` | string | да | Непустой label, до 256 characters |
+| `format` | object? | да | Presentation metadata либо null |
+| `visible` | boolean | да | Входит ли колонка в result descriptor |
+| `sortable` | boolean | да | Разрешена ли user sort |
+| `is_key` | boolean | да | Допустима ли колонка как tie-breaker |
+| `is_link_trigger` | boolean | да | Может ли колонка иметь immutable links |
+| `sensitivity` | `none|pii|secret` | да | `pii`/`secret` запрещают `is_link_trigger=true` |
+| `position` | integer | да | Уникальный output order |
+
+`LinkSpec`:
+
+| Поле | Тип | Обяз. | Контракт |
+|---|---|---:|---|
+| `link_id` | id | response | `draft_link.id` или `revision_link.id`; в PUT отсутствует |
+| `trigger_column` | string | да | Source column с `is_link_trigger=true` и `sensitivity=none` |
+| `target_report_id` | id | да | Существующий report |
+| `target_param_contract_hash` | sha256 | да | Published target hash на момент seal |
+| `mapping` | `object<string,string>` | да | Target parameter name → source column name; object непустой |
+| `label` | string | да | Непустой label до 256 characters |
+| `mode` | `navigate` | да | Единственный mode v1 |
+
+`link_id` сервер выдаёт отдельно от write fields. Клиент никогда не задаёт
+`target_report_id` или `mapping` на drill endpoint: он передаёт только
+immutable `link_id` и source-row values.
+
+### Report card, draft и revision
+
+`CapabilitySet` содержит обязательные booleans `can_view`, `can_view_pii`,
+`can_export`, `can_edit`, `can_publish`, `can_manage_acl` для текущего
+principal.
+
+`ReportCard`:
+
+| Поле | Тип | Обяз. | Контракт |
+|---|---|---:|---|
+| `report_id` | id | да | `report.id` |
+| `slug` | string | да | Stable external name |
+| `title` | string | да | 1..256 characters |
+| `description` | string | да | Может быть пустой |
+| `folder` | string | да | До 512 characters |
+| `owner_id` | id | да | `report.owner_id` |
+| `status` | `published|draft|retired` | да | Current catalog state |
+| `published_revision_id` | id? | да | Current immutable revision либо null |
+| `schema_drift` | boolean | да | Вычисляется по последним runs текущей revision |
+| `capabilities` | `CapabilitySet` | да | Эффективные report ACL текущего principal |
+| `created_at` | timestamp | да | Время создания report |
+
+`ReportView` содержит `report: ReportCard` и nullable
+`revision: RevisionView?`.
+`RevisionView` содержит обязательные `revision_id`, `revision_no`,
+`visualization`, `chart_config`, `sort_contract: SortContractItem[]`,
+`budget: Budget`, `export_budget: Budget`, `export_allowed`,
+`param_contract_hash`, `schema_fingerprint`, `sealed_at`,
+`parameters: ParameterSpec[]`, `columns: ColumnSpec[]`. Оно не содержит
+`sql_text`, `bind_sql` или links, недоступные текущему principal. Разрешённые
+row links приходят только из execution.
+
+`ReportDraft` содержит:
+
+| Поле | Тип | Обяз. | Контракт |
+|---|---|---:|---|
+| `report_id`, `connection_id` | id | да | Stable report/connection IDs |
+| `slug` | string | да | В v1 после создания не меняется |
+| `version` | integer | да | Текущая optimistic version |
+| `sql_text` | string | да | NFC + LF, без trim |
+| `visualization` | string | да | Непустой kind до 64 characters |
+| `chart_config` | object? | да | Config либо null |
+| `sort_contract` | `SortContractItem[]`? | да | До seal может быть null |
+| `budget`, `export_budget` | `Budget` | да | Report-level caps |
+| `export_allowed` | boolean | да | Дополнительный export gate |
+| `base_revision_id` | id? | да | Revision, из которой создан draft, либо null |
+| `updated_by` | id | да | Последний editor |
+| `updated_at`, `last_preview_at` | timestamp? | да | `updated_at` не null; preview может быть null |
+| `schema_fingerprint` | sha256? | да | Null до успешного preview |
+| `parameters` | `ParameterSpec[]` | да | Полная ordered collection |
+| `columns` | `ColumnSpec[]` | да | Полная ordered collection |
+| `links` | `LinkSpec[]` | да | Полная ordered collection с response `link_id` |
+
+`PutDraftRequest` — full replacement с обязательными полями `version`,
+`sql_text`, `visualization`, `chart_config`, `sort_contract`, `budget`,
+`export_budget`, `export_allowed`, `parameters`, `columns`, `links`.
+Для каждого `links[]` поле `link_id` отсутствует. Изменение SQL,
+parameters или column shape обнуляет preview fields; presentation-only edit
+их сохраняет. Ответ — новый `ReportDraft` с `version + 1`.
+
+`RevisionDetail` доступен только author/admin с `can_edit` и содержит все
+поля `report_revision`, кроме `bind_sql`, плюс ordered
+`parameters`, `columns`, `links`. Он включает `sql_text`, `sql_hash`,
+`source_draft_version`, `sealed_by`, `note`. `bind_sql` остаётся внутренним,
+чтобы endpoint не становился вторым источником generated SQL.
+
+## Auth
+
+Auth security invariant: password/hash и session token никогда не
+возвращаются и не логируются; login ротирует session; password/role/activity
+changes revoke старые sessions. Проверки endpoint выполняются в общем guard
+order.
+
+### Auth schemas
+
+`UserSelf` содержит обязательные `user_id`, `login`, `display_name`, `role`.
+`AuthSession` содержит `user: UserSelf`, `csrf_token`,
+`session_expires_at`, `idle_expires_at`; все поля обязательны.
+
+| Schema | Поля request |
+|---|---|
+| `LoginRequest` | `login: string`, `password: string` — оба обязательны |
+| `PasswordChangeRequest` | `current_password: string`, `new_password: string` — оба обязательны |
+| `PasswordResetRequest` | `token: string`, `new_password: string` — оба обязательны; token одноразовый |
+
+### Auth endpoints
+
+| Endpoint | Назначение и guard | Request | Success response | Ошибки |
+|---|---|---|---|---|
+| `POST /api/v1/auth/login` | Public; проверяет credentials, failed attempts и lockout | `LoginRequest` | `200 AuthSession`; новая cookie и CSRF | `invalid_request`, `unauthenticated`, `locked`, `service_unavailable` |
+| `POST /api/v1/auth/logout` | session → CSRF; revoke только текущей session | Без body | `204`, body отсутствует, cookie очищена | `unauthenticated`, `csrf`, `service_unavailable` |
+| `POST /api/v1/auth/logout-all` | session → CSRF; revoke всех sessions текущего user, включая текущую | Без body | `204`, body отсутствует, cookie очищена | `unauthenticated`, `csrf`, `service_unavailable` |
+| `GET /api/v1/auth/me` | session | Без body/query | `200 UserSelf` | `unauthenticated`, `service_unavailable` |
+| `GET /api/v1/auth/csrf` | session; ротирует только CSRF secret этой session | Без body/query | `200 {csrf_token: string}` | `unauthenticated`, `service_unavailable` |
+| `PUT /api/v1/auth/password` | session → CSRF; проверяет current password | `PasswordChangeRequest` | `200 AuthSession`; все старые sessions revoked, текущий browser получает новую cookie/CSRF | `invalid_request`, `unauthenticated`, `csrf`, `service_unavailable` |
+| `POST /api/v1/auth/password/reset` | Public reset token, CSRF/session не применяются | `PasswordResetRequest` | `204`; token consumed, все sessions user revoked | `invalid_request`, `service_unavailable` |
+
+После пяти неверных login attempts сервер ставит `locked_until` на 15 минут;
+запрос во время lockout возвращает 423. Ответы для неизвестного login и
+неверного password одинаковы. Reset token invalid/expired/used даёт
+`400 invalid_request` без различения причины.
+
+## Catalog
+
+Catalog invariant: viewer получает только reports с непустым
+`published_revision_id` и эффективным `can_view=true`. Draft/retired rows не
+попадают ни в list, ни в search, ни в command palette viewer. Author/admin
+видит unpublished report только при `can_edit`; роль сама ACL не заменяет.
+
+### Catalog requests
+
+`GET /api/v1/reports` принимает query:
+
+| Поле | Тип | Обяз. | Контракт |
+|---|---|---:|---|
+| `folder` | string | нет | Точное normalized folder; отсутствие = все доступные folders |
+| `status` | `published|draft|retired` | нет | Один status; недоступные строки всё равно отфильтровывает ACL |
+| `search` | string | нет | 1..256; case-insensitive поиск по `slug`, `title`, `description` |
+| `cursor` | string | нет | Opaque cursor предыдущей страницы |
+| `limit` | integer | нет | 1..100, default 50 |
+
+`CreateReportRequest`:
+
+| Поле | Тип | Обяз. | Контракт |
+|---|---|---:|---|
+| `connection_id` | id | да | Active connection с эффективным `can_use=true` |
+| `slug` | string | да | Case-insensitive unique |
+| `title` | string | да | Непустой, до 256 characters |
+| `description` | string | нет | Default `""` |
+| `folder` | string | нет | Default `""`, до 512 characters |
+
+Создание атомарно добавляет `report`, пустой `report_draft(version=1)` и
+именной `report_acl` owner со всеми шестью permissions. `connection_id` и
+`slug` после создания неизменяемы в v1; перенос создаётся как новый report.
+
+### Catalog endpoints
+
+| Endpoint | Назначение и guard | Request | Success response | Ошибки |
+|---|---|---|---|---|
+| `GET /api/v1/reports` | session → row ACL; list folders/search/status | Query выше | `200 Page<ReportCard>` | `invalid_request`, `unauthenticated`, `service_unavailable` |
+| `POST /api/v1/reports` | session → CSRF → role author/admin → connection ACL | `CreateReportRequest` | `201 ReportDraft`, `Location: /api/v1/reports/{slug}/draft` | `invalid_request`, `unauthenticated`, `csrf`, `denied`, `not_found`, `conflict`, `service_unavailable` |
+| `GET /api/v1/reports/{slug}` | session → role any → report ACL; viewer требует published + can_view, editor может читать draft metadata по can_edit | Path `slug`; без query/body | `200 ReportView`; current published revision либо null | `unauthenticated`, `denied`, `not_found`, `service_unavailable` |
+
+`GET report` для unpublished editor возвращает `report.status=draft` и
+`revision=null`; поэтому фактический response type —
+`{report: ReportCard, revision: RevisionView?}`. SQL draft читается только
+через authoring endpoint.
+
+## Run и drill
+
+### Request schemas
+
+`RunRequest`:
+
+| Поле | Тип | Обяз. | Default / правило |
+|---|---|---:|---|
+| `parameters` | `object<string,json>` | да | Плоский object; exact names published contract |
+| `sort` | `RunSortItem[]` | нет | Sealed user-visible prefix; default sealed sort |
+| `offset` | integer | нет | 0; неотрицательный |
+| `page_size` | integer | нет | 100; положительный, ограничен effective `row_cap` |
+| `timeout_ms` | integer | нет | Effective `timeout_ms`; положительный и может только уменьшить resolved `statement_timeout` |
+
+`timeout_ms` является runtime override только для view-run. Значение выше
+resolved budget отклоняется как `400 invalid_request`; принятое значение
+входит в effective `run.budget`. Остальные budget keys в request запрещены.
+
+`DrillRequest` использует path `slug` как source report и содержит:
+
+| Поле | Тип | Обяз. | Контракт |
+|---|---|---:|---|
+| `source_revision_id` | id | да | Должна оставаться current published revision source `slug` |
+| `link_id` | id | да | `revision_link.id` внутри source revision |
+| `values` | `object<string,json>` | да | Source-row wire values для колонок immutable mapping; target и mapping клиент не передаёт |
+| `sort` | `RunSortItem[]` | нет | User sort уже target revision |
+| `offset` | integer | нет | 0 |
+| `page_size` | integer | нет | 100, bounded by drill `row_cap` |
+
+Backend загружает link, target report и mapping из immutable revision,
+проверяет source/target publication, target `can_view` и точное совпадение
+`target_param_contract_hash`, затем применяет обычную parameter adaptation.
+NULL trigger не создаёт link descriptor; произвольный `target` или `mapping`
+в request отклоняется как unknown field.
+
+### NDJSON response
+
+Порядок records фиксирован:
+
+```text
+{"type":"header","trace_id":"...","columns":[...],"page":{"offset":0,"size":100}}
+{"type":"row","index":0,"values":[...],"links":[...],"truncated_cells":[]}
+{"type":"trailer","completeness":"complete","stats":{"duration_ms":12,"row_count":1,"byte_count":240},"truncation_reasons":[],"error":null}
+```
+
+`Header.columns[]` имеет обязательные `name`, `label`, `pg_type`,
+`wire_type`, `format`, `masked`. Порядок равен visible
+`revision_column.position`. `page` содержит exact request `offset` и
+effective `size`.
+
+Каждая row без исключений содержит:
+
+- `type="row"`, zero-based page `index` и positional `values`;
+- `links[]` с exact shape `{revision_link_id: id, label: string,
+  target_slug: string, params: object<string,json>}`; backend уже применил
+  immutable mapping и disclosure checks;
+- `truncated_cells: integer[]`: обязательный sorted unique список zero-based
+  column positions, `[]` при отсутствии cell truncation.
+
+Успешный trailer содержит `completeness: complete|complete_empty|truncated`,
+`stats {duration_ms,row_count,byte_count}`, ordered unique
+`truncation_reasons` из `page_size,row_cap,byte_cap,cell_cap` и `error=null`.
+Backend сначала закрывает target transaction и фиксирует conditional terminal
+update, затем отправляет trailer. Поэтому status endpoint сразу видит исход.
+
+Если ошибка возникает после header, HTTP остаётся 200, partial block не
+принимается, а последняя record имеет:
+
+```json
+{
+  "type": "trailer",
+  "completeness": null,
+  "stats": {"duration_ms": 91, "row_count": 17, "byte_count": 2401},
+  "truncation_reasons": [],
+  "error": {
+    "error_class": "timeout",
+    "message_key": "run.timeout",
+    "retryable": true
+  }
+}
+```
+
+EOF без trailer — transport `connection` failure. Unsupported output
+descriptor (domain, enum, composite, range, extension/user type) всегда даёт
+JSON `502 driver` с `details.message_key=run.unsupported_output_type` после
+descriptor, но до NDJSON header. Ни одной NDJSON record при этом нет.
+
+### RunStatus
+
+`RunStatus` содержит обязательные поля:
+
+| Поле | Тип | Контракт |
+|---|---|---|
+| `trace_id` | uuid | `run.trace_id` |
+| `user_id` | id | Creator |
+| `revision_id`, `draft_id`, `connection_id` | id? | Nullable точно по `run.kind` |
+| `kind` | `view|preview|drill|export|ext` | Execution kind |
+| `status` | `running|succeeded|failed|cancelled|aborted` | Current/terminal state |
+| `completeness` | `complete|complete_empty|truncated`? | Только у succeeded |
+| `started_at`, `deadline_at` | timestamp | Всегда заданы |
+| `finished_at` | timestamp? | Null только у running |
+| `row_count`, `byte_count` | integer | Только отправленные data rows/bytes по framing contract |
+| `duration_ms` | integer? | Null у running, иначе неотрицательный |
+| `error_class` | string? | Только failed/cancelled/aborted |
+| `sql_hash` | sha256? | Null только у `kind=ext`; иначе hash фактически исполняемого canonical SQL |
+| `schema_fingerprint_seen` | sha256? | Descriptor hash, если был получен |
+
+Terminal combinations закрыты:
+
+| Outcome | `status` | `completeness` | `error_class` |
+|---|---|---|---|
+| Непустой normal result | `succeeded` | `complete` или `truncated` | null |
+| Пустой normal result | `succeeded` | `complete_empty` | null |
+| Validation/target/preflight error | `failed` | null | Соответствующий class |
+| Client disconnect или shutdown | `cancelled` | null | `cancelled` |
+| Reaper после deadline+grace | `aborted` | null | `deadline_reaper` |
+
+`GET run` отвечает 200 для любого сохранённого state, включая failed,
+cancelled и aborted. Только creator этого run или role admin может его читать;
+смена report ACL не лишает creator доступа к собственному audit outcome.
+
+### Run endpoints
+
+| Endpoint | Назначение и guard | Request | Success response | Ошибки до response start |
+|---|---|---|---|---|
+| `POST /api/v1/reports/{slug}/run` | session → CSRF → role any → `can_view` + current published revision | `RunRequest` | `200` NDJSON, run `kind=view` | `invalid_request`, `invalid_parameter`, `unauthenticated`, `csrf`, `denied`, `not_found`, `schema_drift`, `sql_rejected`, `byte_cap`, `driver`, `connection`, `queue_timeout`, `service_unavailable`, `timeout` |
+| `POST /api/v1/reports/{slug}/drill` | session → CSRF → role any → source/target `can_view` + immutable published link | `DrillRequest` | `200` NDJSON target result, run `kind=drill` | Те же classes, что у run; broken/publication/hash link даёт `denied` |
+| `GET /api/v1/runs/{trace_id}` | session → owner-or-admin check | Path UUID; без query/body | `200 RunStatus` | `unauthenticated`, `denied`, `not_found`, `service_unavailable` |
+
+View/drill/preview применяют одну disclosure policy: `secret` всегда `***`,
+`pii` — `***` без `can_view_pii`; masking выполняется server-side до cell/byte
+caps. Raw masked value не попадает в links, URL, logs или errors.
+
+## Export
+
+`ExportRequest` содержит обязательный `parameters: object<string,json>` и
+необязательные `sort: RunSortItem[]`, `bom: boolean` (default false).
+Offset/page size отсутствуют. Backend использует current published revision,
+`export_budget`, `result_cap=row_cap` и cursor fetch size 500.
+
+| Endpoint | Назначение и guard | Request | Success response | Ошибки до response start |
+|---|---|---|---|---|
+| `POST /api/v1/reports/{slug}/export` | session → CSRF → role any → `can_view` → `can_export` → `export_allowed=true` | `ExportRequest` | `200 text/csv`; header `X-SQLplus-Trace-Id` | `invalid_request`, `invalid_parameter`, `unauthenticated`, `csrf`, `denied`, `not_found`, `schema_drift`, `sql_rejected`, `byte_cap`, `driver`, `connection`, `queue_timeout`, `service_unavailable`, `timeout` |
+
+CSV — UTF-8, optional BOM, одна header row, RFC 4180 quoting и CRLF records.
+Disclosure mask идёт до type text, formula guard, `cell_cap` и quoting.
+Formula guard добавляет ASCII apostrophe к header/data field, начинающемуся
+на `=`, `+`, `-`, `@`. `numeric` не имеет exponent; timestamptz нормализуется
+в UTC `Z`; arrays используют PostgreSQL text; `bytea` — `\\x...`.
+
+Preflight до HTTP response start сериализует bounded header и не более одной
+bounded первой data row тем же кодом, что stream:
+
+- header не помещается либо source непуст и `header + first row` превышает
+  `byte_cap`: ни одного CSV byte, `application/json`, HTTP 422
+  `byte_cap`, run=`failed`, `row_count=0`;
+- source пуст и header помещается: header-only CSV,
+  `succeeded/complete_empty`;
+- первая row помещается: начинается CSV stream; любой последующий row/byte/
+  cell cap оставляет валидный CSV и даёт `succeeded/truncated`.
+
+CSV trailer запрещён. Mid-stream driver/connection error оставляет partial
+file и failed run. UI всегда читает `GET /api/v1/runs/{trace_id}` и принимает
+файл только после terminal `succeeded`; `completeness` заранее неизвестна.
+
+## Authoring
+
+Authoring invariant: role author/admin не заменяет resource rights.
+`can_edit` не даёт `can_publish`; connection use требуется для draft save,
+preview, seal, publish, retire и rollback. Preview использует ту же
+disclosure policy, поэтому даже privileged author не получает PII без
+`can_view_pii`. Immutable revision и её children не имеют write endpoints.
+
+### Authoring request/response schemas
+
+`PreviewRequest` содержит обязательные `version: integer` и
+`parameters: object<string,json>`. Preview использует fixed effective
+`page_size` profile (default 200), draft sort и `offset=0`; runtime overrides
+не принимаются.
+
+`SealRequest` содержит обязательный `version` и необязательный
+`note: string|null`. Header `Idempotency-Key` обязателен. Успех возвращает
+`RevisionDetail` и status 201 как при первом seal, так и при replay.
+
+`PublishRequest` содержит обязательный `revision_id` и необязательный
+`note: string|null`. `RetireRequest` содержит обязательный current
+`revision_id` и необязательный `note`. Оба требуют `Idempotency-Key`.
+`PublicationResult` содержит `event_id`, `report_id`, `revision_id`,
+`action: publish|retire`, `actor_id`, `at`, `published_revision_id: id?`;
+все поля обязательны.
+
+`RollbackRequest` содержит обязательные `version` и `revision_id`.
+Успех — полный `ReportDraft` с увеличенной version,
+`base_revision_id=revision_id`, пустыми preview fields; current publication
+не меняется.
+
+`PutReportAclRequest` содержит единственное обязательное поле
+`entries: ReportAclEntry[]`. Это full replacement. Principal unique; пустой
+набор допустим только если транзакция не удаляет последний effective
+`can_manage_acl`, иначе `409 conflict`. Response:
+`{report_id: id, entries: ReportAclEntry[]}`.
+
+`HistoryItem` содержит `revision: {revision_id, revision_no, sql_hash,
+param_contract_hash, schema_fingerprint, sealed_by, sealed_at, note}` и
+`publication_events: {event_id,action,actor_id,at,note}[]`.
+History response — `Page<HistoryItem>`, order `revision_no DESC`.
+
+`RevisionDiff` содержит обязательные `from_revision_id`, `to_revision_id`,
+`sql_unified_diff: string` и `changes`. `changes` — object с обязательными
+arrays `parameters`, `columns`, `links`, `settings`; каждый element имеет
+`op: add|remove|replace`, JSON Pointer `path`, `before: json?`, `after: json?`.
+
+### Authoring endpoints
+
+| Endpoint | Назначение и guard | Request | Success response | Ошибки |
+|---|---|---|---|---|
+| `GET /api/v1/reports/{slug}/draft` | session → role author/admin → `can_edit` | Path slug | `200 ReportDraft` | `unauthenticated`, `denied`, `not_found`, `service_unavailable` |
+| `PUT /api/v1/reports/{slug}/draft` | session → CSRF → role author/admin → `can_edit` → connection `can_use` | `PutDraftRequest` | `200 ReportDraft` с новой version | `invalid_request`, `unauthenticated`, `csrf`, `denied`, `not_found`, `conflict`, `service_unavailable` |
+| `POST /api/v1/reports/{slug}/preview` | session → CSRF → role author/admin → `can_edit` → connection `can_use` | `PreviewRequest` | `200` NDJSON, run `kind=preview`; descriptor атомарно обновляет draft columns/fingerprint | Index classes; version race после target даёт `draft_conflict`, unsupported descriptor — `driver` до header |
+| `POST /api/v1/reports/{slug}/seal` | session → CSRF → role author/admin → `can_edit` → connection `can_use` | `SealRequest` + `Idempotency-Key` | `201 RevisionDetail` | `invalid_request`, `unauthenticated`, `csrf`, `denied`, `not_found`, `conflict`, `idempotency_conflict`, `sql_rejected`, `service_unavailable` |
+| `POST /api/v1/reports/{slug}/publish` | session → CSRF → role author/admin → `can_publish` → connection `can_use` | `PublishRequest` + `Idempotency-Key` | `200 PublicationResult` | `invalid_request`, `unauthenticated`, `csrf`, `denied`, `not_found`, `conflict`, `idempotency_conflict`, `service_unavailable` |
+| `POST /api/v1/reports/{slug}/retire` | session → CSRF → role author/admin → `can_publish` → connection `can_use` | `RetireRequest` + `Idempotency-Key` | `200 PublicationResult` | Те же classes, что publish |
+| `GET /api/v1/reports/{slug}/acl` | session → role author/admin → `can_manage_acl` | Path slug | `200 {report_id,entries}` | `unauthenticated`, `denied`, `not_found`, `service_unavailable` |
+| `PUT /api/v1/reports/{slug}/acl` | session → CSRF → role author/admin → `can_manage_acl` | `PutReportAclRequest` | `200 {report_id,entries}` | `invalid_request`, `unauthenticated`, `csrf`, `denied`, `not_found`, `conflict`, `service_unavailable` |
+| `GET /api/v1/reports/{slug}/history` | session → role author/admin → `can_edit` | Query `cursor`, `limit` | `200 Page<HistoryItem>` | `invalid_request`, `unauthenticated`, `denied`, `not_found`, `service_unavailable` |
+| `GET /api/v1/reports/{slug}/revisions/{revision_id}` | session → role author/admin → `can_edit`; revision должна принадлежать slug | Path IDs | `200 RevisionDetail` | `unauthenticated`, `denied`, `not_found`, `service_unavailable` |
+| `GET /api/v1/reports/{slug}/revisions/{revision_id}/diff` | session → role author/admin → `can_edit` | Query `against_revision_id: id` optional; default previous revision | `200 RevisionDiff`, from=against, to=path revision | `invalid_request`, `unauthenticated`, `denied`, `not_found`, `service_unavailable` |
+| `POST /api/v1/reports/{slug}/rollback` | session → CSRF → role author/admin → `can_edit` → connection `can_use` | `RollbackRequest` | `200 ReportDraft` | `invalid_request`, `unauthenticated`, `csrf`, `denied`, `not_found`, `conflict`, `service_unavailable` |
+
+Seal требует successful preview после последнего shape change, точное
+соответствие placeholders/parameters, unique aliases, полный sort contract и
+valid links. Publish проверяет входящие и исходящие immutable link hashes под
+ordered report locks; несовместимость возвращает `409 conflict` со списком
+безопасных source/target slugs в `details` и ничего не меняет.
+
+## Admin
+
+Каждый `/api/v1/admin/*` endpoint использует guard session → CSRF для
+изменяющего method → `role=admin`. Report/connection operations вне admin
+namespace по-прежнему требуют их ACL. Admin responses не содержат
+`password_hash`, plaintext/ciphertext secrets, nonce/tag, environment variable
+name или extension `auth_ref`.
+
+### Users
+
+`AdminUser` содержит обязательные `user_id`, `login`, `display_name`, `role`,
+`is_active`, `failed_attempts`, `locked_until`, `password_changed_at`,
+`created_at`. `locked_until` nullable; остальные поля не null.
+
+`GET /api/v1/admin/users` принимает optional `role`, `is_active`, `search`,
+`cursor`, `limit`; search ищет login/display_name, порядок —
+`lower(login), user_id`. Ответ — `Page<AdminUser>`.
+
+`CreateUserRequest`:
+
+| Поле | Тип | Обяз. | Контракт |
+|---|---|---:|---|
+| `login` | string | да | 1..128, case-insensitive unique |
+| `display_name` | string | да | 1..256 |
+| `role` | `admin|author|viewer` | да | Initial role |
+| `temporary_password` | string | да | Write-only, никогда не возвращается |
+
+`PatchUserRequest` допускает только optional `display_name`, `role`,
+`is_active`; должен присутствовать хотя бы один field. Role change и
+deactivation revoke все sessions user в той же transaction. Reactivation не
+восстанавливает revoked sessions.
+
+`ResetLinkRequest` содержит optional `expires_in_seconds: integer` (default
+900, range 60..86400). `ResetLink` содержит обязательные `reset_url` и
+`expires_at`; bearer token появляется только в этом response, хранится как
+signed value и запрещён в logs. Token связывает `user_id`, expiry и текущее
+`password_changed_at`; успешный reset атомарно меняет `password_changed_at`,
+поэтому повтор и все ранее выпущенные links становятся невалидны без новой
+control-plane таблицы.
+
+| Endpoint | Request | Success response | Ошибки |
+|---|---|---|---|
+| `GET /api/v1/admin/users` | Query filters выше | `200 Page<AdminUser>` | `invalid_request`, `unauthenticated`, `denied`, `service_unavailable` |
+| `POST /api/v1/admin/users` | `CreateUserRequest` | `201 AdminUser` | `invalid_request`, `unauthenticated`, `csrf`, `denied`, `conflict`, `service_unavailable` |
+| `PATCH /api/v1/admin/users/{user_id}` | `PatchUserRequest` | `200 AdminUser` | `invalid_request`, `unauthenticated`, `csrf`, `denied`, `not_found`, `conflict`, `service_unavailable` |
+| `POST /api/v1/admin/users/{user_id}/reset-link` | `ResetLinkRequest` или `{}` | `201 ResetLink` | `invalid_request`, `unauthenticated`, `csrf`, `denied`, `not_found`, `service_unavailable` |
+
+Первый admin создаётся только CLI `sqlplus admin create`; HTTP bootstrap без
+существующей admin session отсутствует. Глобальный emergency revoke — только
+CLI `sqlplus sessions revoke-all`.
+
+### Connections и connection ACL
+
+`ConnectionAdmin` содержит обязательные `connection_id`, `name`, `host`,
+`port`, `dbname`, `username`, `sslmode`, `secret_provider`,
+`secret_configured`, `default_budget`, `max_concurrency`, `is_active`,
+`grant_audit`. `secret_configured` — boolean; `grant_audit` — object либо `{}`.
+Ни одна часть `secret_payload`, включая `env_var`, не возвращается.
+
+`ConnectionWrite` для create содержит:
+
+| Поле | Тип | Обяз. | Контракт |
+|---|---|---:|---|
+| `name`, `host`, `dbname`, `username` | string | да | Ограничения `DATA_MODEL.md` |
+| `port` | integer | нет | Default 5432, range 1..65535 |
+| `sslmode` | enum | нет | Default `prefer`; PostgreSQL values из модели |
+| `secret_provider` | `local_aead|env` | да | Выбирает exact shape `secret` |
+| `secret` | object | да | `local_aead`: `{password: string}`; `env`: `{env_var: string}`; write-only |
+| `default_budget` | object | нет | Default `{}`, только более строгие values |
+| `max_concurrency` | integer | нет | Default 4, range 1..32 |
+| `is_active` | boolean | нет | Default true |
+
+`PatchConnectionRequest` допускает optional `name`, `host`, `port`, `dbname`,
+`username`, `sslmode`, `default_budget`, `max_concurrency`, `is_active`.
+Ротация credential задаётся только парой `secret_provider` + `secret`; одно
+без другого — `invalid_request`. Должен присутствовать хотя бы один field.
+Connectivity/secret change инвалидирует старый target pool после возврата
+его leases и очищает stale `grant_audit`; audit запускается отдельным endpoint.
+
+`ConnectionTest` содержит `ok=true`, `latency_ms`, `server_version`.
+Failure возвращает envelope, а не `ok=false`. `GrantAudit` содержит:
+
+- `checked_at`, `server_version`, `current_user`;
+- booleans `superuser`, `createdb`, `can_temp`, `write_capability_warning`;
+- sorted arrays `schemas`, `tables`, `functions`, где каждый object содержит
+  canonical name и effective privileges.
+
+POST create выполняет тот же bounded connection test и grant audit до commit;
+неуспех не сохраняет secret/config. Write privileges дают warning, не reject.
+
+`PutConnectionAclRequest` содержит единственное обязательное
+`entries: ConnectionAclEntry[]` и полностью заменяет ACL. Response —
+`{connection_id: id, entries: ConnectionAclEntry[]}`.
+
+| Endpoint | Request | Success response | Ошибки |
+|---|---|---|---|
+| `GET /api/v1/admin/connections` | Optional `is_active`, `search`, `cursor`, `limit`; order `lower(name),connection_id` | `200 Page<ConnectionAdmin>` | `invalid_request`, `unauthenticated`, `denied`, `service_unavailable` |
+| `POST /api/v1/admin/connections` | `ConnectionWrite` | `201 ConnectionAdmin` с initial grant audit | `invalid_request`, `unauthenticated`, `csrf`, `denied`, `conflict`, `connection`, `service_unavailable`, `timeout` |
+| `GET /api/v1/admin/connections/{connection_id}` | Path id | `200 ConnectionAdmin` | `unauthenticated`, `denied`, `not_found`, `service_unavailable` |
+| `PATCH /api/v1/admin/connections/{connection_id}` | `PatchConnectionRequest` | `200 ConnectionAdmin` | `invalid_request`, `unauthenticated`, `csrf`, `denied`, `not_found`, `conflict`, `service_unavailable` |
+| `POST /api/v1/admin/connections/{connection_id}/test` | Без body | `200 ConnectionTest` | `unauthenticated`, `csrf`, `denied`, `not_found`, `connection`, `service_unavailable`, `timeout` |
+| `POST /api/v1/admin/connections/{connection_id}/grant-audit` | Без body | `200 GrantAudit`; object также сохраняется в connection | `unauthenticated`, `csrf`, `denied`, `not_found`, `connection`, `service_unavailable`, `timeout` |
+| `GET /api/v1/admin/connections/{connection_id}/acl` | Path id | `200 {connection_id,entries}` | `unauthenticated`, `denied`, `not_found`, `service_unavailable` |
+| `PUT /api/v1/admin/connections/{connection_id}/acl` | `PutConnectionAclRequest` | `200 {connection_id,entries}` | `invalid_request`, `unauthenticated`, `csrf`, `denied`, `not_found`, `service_unavailable` |
+
+Connection delete в v1 отсутствует: deactivate сохраняет revision/run audit и
+запрещает новые leases. Plaintext secret живёт только в request processing;
+`local_aead` сохраняется как AES-256-GCM envelope, `env` — как provider
+reference, и оба остаются write-only.
+
+### Run journal
+
+`GET /api/v1/admin/runs` принимает независимые optional filters:
+
+| Query field | Тип |
+|---|---|
+| `user_id`, `report_id`, `connection_id` | id |
+| `status` | `running|succeeded|failed|cancelled|aborted` |
+| `error_class` | Любой class из run model |
+| `completeness` | `complete|complete_empty|truncated` |
+| `trace_id` | uuid; exact match |
+| `started_from`, `started_to` | timestamp; полуинтервал `[from,to)` |
+| `cursor`, `limit` | Общая pagination |
+
+Порядок `started_at DESC, trace_id DESC`. Ответ `200 Page<AdminRun>`, где
+`AdminRun` — `RunStatus` плюс nullable `user_login`, `report_slug`,
+`connection_name`. Ошибки: `invalid_request`, `unauthenticated`, `denied`,
+`service_unavailable`. Journal показывает в том числе
+`schema_drift`, `timeout`, `cancelled` и `aborted/deadline_reaper`.
+
+### Extensions CRUD
+
+Admin namespace — единственный HTTP owner таблицы `extension`.
+`ExtensionAdmin` содержит обязательные `extension_id`, `kind`, `name`,
+`base_url`, `enabled`, `auth_configured`; `auth_ref` и provider details
+отсутствуют.
+
+`CreateExtensionRequest` содержит `kind: nl`, `name`, `base_url` как
+обязательные fields, optional `enabled` (default false) и optional write-only
+`auth: object|null`. `PatchExtensionRequest` допускает `name`, `base_url`,
+`enabled`, `auth`; хотя бы одно поле обязательно, `auth=null` очищает secret.
+`kind` неизменяем. Удалять enabled extension нельзя: сначала PATCH
+`enabled=false`, иначе `409 conflict`.
+
+| Endpoint | Request | Success response | Ошибки |
+|---|---|---|---|
+| `GET /api/v1/admin/extensions` | Optional `enabled`, `cursor`, `limit`; order `kind,lower(name),extension_id` | `200 Page<ExtensionAdmin>` | `invalid_request`, `unauthenticated`, `denied`, `service_unavailable` |
+| `POST /api/v1/admin/extensions` | `CreateExtensionRequest` | `201 ExtensionAdmin` | `invalid_request`, `unauthenticated`, `csrf`, `denied`, `conflict`, `service_unavailable` |
+| `GET /api/v1/admin/extensions/{extension_id}` | Path id | `200 ExtensionAdmin` | `unauthenticated`, `denied`, `not_found`, `service_unavailable` |
+| `PATCH /api/v1/admin/extensions/{extension_id}` | `PatchExtensionRequest` | `200 ExtensionAdmin` | `invalid_request`, `unauthenticated`, `csrf`, `denied`, `not_found`, `conflict`, `service_unavailable` |
+| `DELETE /api/v1/admin/extensions/{extension_id}` | Path id; body отсутствует | `204`, body отсутствует | `unauthenticated`, `csrf`, `denied`, `not_found`, `conflict`, `service_unavailable` |
+
+### Retention purge
+
+`PurgeRequest` содержит обязательный `entity: run|session`, optional
+`batch_size: integer` (default 1000, range 1..10000) и optional
+`dry_run: boolean` (default false). Backend читает `retention_policy.keep_days`
+и один раз вычисляет stable cutoff; arbitrary cutoff клиент не задаёт.
+
+`PurgeResult` содержит обязательные `entity`, `keep_days`, `cutoff`,
+`matched`, `deleted`, `has_more`. При dry-run `deleted=0`. Только terminal
+runs старше 180 дней и sessions старше 30 дней после effective expiry
+eligible; revisions, publication events и Git exports не удаляются.
+
+`POST /api/v1/admin/retention/purge` возвращает `200 PurgeResult`.
+Guard: session → CSRF → admin. Ошибки: `invalid_request`,
+`unauthenticated`, `csrf`, `denied`, `service_unavailable`.
+
+## Extensions runtime
+
+Core v1 предоставляет guarded route, но реальная NL integration остаётся
+независимым треком X1. Несконфигурированное/disabled расширение не ломает
+остальной продукт.
+
+`ExtAskRequest`:
+
+| Поле | Тип | Обяз. | Контракт |
+|---|---|---:|---|
+| `extension_name` | string | да | Case-insensitive name внутри path `kind` |
+| `question` | string | да | Непустой UTF-8 text, до 64 KiB |
+| `report_slug` | string? | нет | Optional draft context; требует `can_edit` на report |
+| `draft_version` | integer? | нет | Обязателен вместе с non-null `report_slug`; exact current version |
+
+`ExtAskResponse` содержит обязательные `trace_id`, `kind`,
+`extension_name`, `answer`, `suggested_draft`. `suggested_draft` nullable; при
+наличии содержит `title`, `description`, `sql_text`,
+`parameters: ParameterSpec[]`. Response сам ничего не сохраняет и никогда не
+исполняет suggested SQL; автор использует обычные create/PUT/preview endpoints.
+
+`POST /api/ext/{kind}/v1/ask`: guard session → CSRF → role author/admin →
+optional report `can_edit` → enabled extension. Success — `200
+ExtAskResponse`. Ошибки: `invalid_request`, `unauthenticated`, `csrf`,
+`denied`, `not_found`, `connection`, `extension_unavailable`,
+`service_unavailable`.
+
+Malformed path `kind` не совпадает с route и даёт `404 not_found`. Если
+well-formed kind/name не настроен, `details.reason=not_configured`; disabled
+даёт `disabled`; enabled, но `base_url` не отвечает, даёт `unreachable`. Все
+три lookup/service случая — JSON `503 extension_unavailable` до создания
+`run`, поэтому они не нарушают закрытый `run.error_class` domain. Успешно
+принятый upstream request может создать `run(kind=ext)`; его дальнейший
+network failure классифицируется как разрешённый model class `connection` и
+читается через status endpoint. `extension.auth_ref` никогда не передаётся
+browser и не логируется.
+
+## Health
+
+| Endpoint | Проверка | Success response | Ошибка |
+|---|---|---|---|
+| `GET /health/live` | Process/event loop способен обслужить request; без DB/network probes | `200 {status:"ok"}` | HTTP response отсутствует только при мёртвом process |
+| `GET /health/ready` | Assist pool выдаёт connection и current Alembic revision равна application head | `200 {status:"ready",checks:{assist:"ok",migrations:"ok"}}` | `503 service_unavailable` с теми же check keys и безопасным failure state |
+
+Ready намеренно не проверяет target pools или extensions и не доказывает их
+reuse. Оба endpoint публичны, не ставят session cookie и не раскрывают DSN,
+SQL exception или migration credentials.
+
+## Security operations CLI
+
+Ротация local AEAD key не имеет HTTP endpoint и выполняется только при
+остановленных API workers:
+
+`sqlplus secrets rotate --new-key-version <version> --new-key-env <ENV_NAME>`
+
+Текущий ключ читается из `SQLPLUS_SECRET_KEY`; `<ENV_NAME>` называет process
+environment variable с новым 32-byte key, но само значение ключа никогда не
+передаётся в argv. `version` — положительный integer, строго больше каждого
+сохранённого `key_version`. CLI берёт exclusive maintenance lock и в одной
+assist DB transaction блокирует и перешифровывает свежими nonces все
+`connection.secret_payload` с `secret_provider=local_aead` и все non-null
+`extension.auth_ref`. Env-provider references не меняются.
+
+Ошибка чтения/дешифрования/шифрования или database update откатывает всю
+transaction; смешанных key versions после ошибки нет. Success выводит только
+старую/новую versions и counts обработанных connection/extension rows, но не
+ключи, plaintext, ciphertext, nonce/tag или environment names. После commit
+operator назначает новый key активным `SQLPLUS_SECRET_KEY` до запуска API;
+backup assist DB без соответствующего key остаётся непригодным для
+восстановления секретов.
+
+## Git-format export/import
+
+Git-format в v1 является только admin CLI, HTTP endpoints для него нет:
+
+- `sqlplus revisions export --slug <slug> --revision-id <id> --output <path>`;
+- `sqlplus revisions import --input <path> --connection-id <id> --owner-id <id>`.
+
+Canonical UTF-8 file содержит report metadata, одну immutable revision и
+ordered parameters/columns/links с hash fields. Он не содержит ACL,
+publication events, run data, `bind_sql`, connection secrets или extension
+auth. Export записывает файл через temporary sibling и atomic replace; после
+успешной записи CLI делает upsert `git_export(revision_id, exported_at, path)`
+и тем самым хранит последний export path ревизии. Ошибка upsert завершает
+команду ненулевым code, а повтор той же команды безопасно обновляет запись.
+
+Import перепроверяет canonical SQL/hashes, создаёт unpublished report и sealed
+revision на указанном connection, но не publish-ит и не создаёт `git_export`:
+input path не является путём экспорта этой assist DB. Existing slug или
+неразрешимый link target завершает CLI без partial database transaction. Это
+позволяет на чистой assist DB получить тот же `sql_hash`; публикация
+выполняется обычным HTTP endpoint после ACL setup.
+
+## Сверка архитектурных возможностей
+
+| Источник | HTTP/CLI owner |
+|---|---|
+| `ARCHITECTURE.md` §3 identity/session | Auth и admin users |
+| §3 connection/ACL/secrets | Admin connections и connection ACL; secret write-only; `sqlplus secrets rotate` CLI |
+| §3 reports/draft/revisions/publication/ACL | Catalog и authoring endpoints; Git CLI |
+| §3 run/retention | Run status, admin journal, admin purge |
+| §4 governed execution | Run/preview/export schemas, NDJSON/CSV и error classes |
+| §5 drill | Separate immutable-link drill endpoint |
+| §6 authoring | Nested draft, preview, seal/publish, ACL/history/diff/rollback |
+| §7 security | Guard order, session/CSRF, disclosure, secret invariants и atomic key rotation CLI |
+| §8 frontend | Catalog/report/admin endpoints являются единственным data source SPA |
+| §9 extensions | Admin-only registry и guarded versioned ask route |
+| §10 operations | Live/ready, run outcomes, retention и export status |
+
+`DATA_MODEL.md` в этом срезе не изменялся. В `EXEC_PIPELINE.md` разрешён
+единственный новый runtime budget override: view-клиент может уменьшить
+`timeout_ms`, но не повысить resolved `statement_timeout`. Остальные API
+names, IDs, states, hashes, permissions, budgets и streaming outcomes
+используют существующие контракты этих документов.

@@ -608,14 +608,16 @@ Effective budget сохраняется целиком в `run.budget`. Resoluti
 2. более строгие значения `connection.default_budget`;
 3. более строгие значения sealed `report_revision.budget` либо
    `export_budget`;
-4. runtime `page_size` для view/drill, ограниченный effective `row_cap`;
-   preview использует profile `page_size`, export этот ключ не использует.
+4. runtime `page_size` для view/drill, ограниченный effective `row_cap`, и
+   optional `timeout_ms` для view, который может только уменьшить resolved
+   `statement_timeout`; preview использует profile `page_size`, export эти
+   runtime keys не использует.
 
 «Более строгий» для всех числовых caps/timeouts означает меньшее положительное
 значение. Повышение выше profile default запрещено. Автор в draft может только
 понижать `row_cap`, `byte_cap`, `cell_cap`, `timeout_ms` и
 `overall_timeout_ms`; остальные ключи меняет только admin. Viewer не меняет
-budget, кроме `page_size` у view/drill.
+budget, кроме `page_size` у view/drill и уменьшения `timeout_ms` у view.
 
 Hard ceilings v1 равны profile defaults для row/byte/cell/timeouts. Admin
 может задать `connection.max_concurrency` от 1 до 32; default в
