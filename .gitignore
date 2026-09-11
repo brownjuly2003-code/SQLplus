@@ -1,0 +1,35 @@
+# MyFlow run state and machine-local agent config
+/.myflow/
+/.claude/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+
+# Node / frontend builds
+node_modules/
+.vite/
+test-results/
+playwright-report/
+
+# Local data and secrets: Northwind (Ms-PL) is downloaded, never committed
+env/data/
+env/.cache/
+.env
+.env.*
+!.env.example
+pgpass.conf
+*.pgpass
+
+# Logs and temp
+*.log
+.tmp/
+
+# OS
+.DS_Store
+Thumbs.db

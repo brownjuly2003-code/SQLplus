@@ -1,0 +1,258 @@
+# SQLplus — план работ v3 (слайсы и граф зависимостей)
+
+Основание: `docs/ARCHITECTURE.md` v3, `docs/ADR-001-platform.md`, решения владельца `archive/answers.txt`, ревью `docs/reviews/REVIEW_sol.md` (проход 3). История: `archive/plan_v1.md`, `archive/plan_v2.md`.
+Размеры: S ≈ полдня, M ≈ 1–2 дня, L ≈ 3–4 дня одного человека с ИИ-ассистентом. 27 слайсов ядра + 1 опциональный трек; ориентир **45–70 рабочих дней** до релиз-кандидата, диапазон пересчитывается после S1c по результатам проб.
+Правила: один агент серийно; слайс = одна MyFlow-задача, один коммит, полный гейт; слайс закрыт только по наблюдаемому DoD. Простые слайсы (`opus-high`) — writer Opus high; остальные — оркестратор. Ревью-точки R обязательны. **Код продукта (`api/`, `web/`) появляется только после R1 и evidence gate S1c.** Пробы S1b живут в `spikes/` и в продукт не входят.
+
+## Граф зависимостей
+
+```mermaid
+graph TD
+  subgraph P0[Фаза 0 — без кода продукта]
+    S0a[S0a Acceptance contract] --> S1a[S1a Контракты · R1 sol]
+    S0b[S0b Среда PG16 Win+iMac] --> S0c[S0c Northwind + размножение]
+    S0c --> S1b
+    S1a --> S1b[S1b Пробы spikes]
+    S1b --> S1c[S1c Evidence gate · R1b sol]
+  end
+  subgraph P1[Фаза 1 — вертикальный срез]
+    S1c --> S2a[S2a Backend skeleton + миграции]
+    S2a --> S2b[S2b Auth и сессии]
+    S2b --> S2c[S2c Подключения, секреты, ACL]
+    S2a --> S3a[S3a Bind rewrite + AST-валидация]
+    S2c --> S3b[S3b Executor runtime]
+    S3a --> S3b
+    S3b --> S4a[S4a Каталог и draft-workspace API]
+    S4a --> S4b[S4b Seal, publish, ACL API]
+    S2b --> S5a[S5a Frontend foundation]
+    S4a --> S5b[S5b Каталог UI]
+    S5a --> S5b
+    S3b --> S6a[S6a Экран отчёта: форма, грид, URL]
+    S4b --> S6a
+    S5b --> S6a
+    S6a --> S6b[S6b График, состояния, a11y]
+    S6b --> S7a[S7a Редактор автора · R2 cxkm]
+    S7a --> S7b[S7b Связи, ACL, история]
+  end
+  subgraph P2[Фаза 2 — drill, экспорт, админ]
+    S7b --> S8[S8 Drill-down и URL path]
+    S6b --> S9[S9 Экспорт CSV]
+    S4b --> S10[S10 Админка, журнал, реестр расширений]
+    S5b --> S10
+    S2c --> S10
+  end
+  subgraph P3[Фаза 3 — готовность]
+    S8 --> S12[S12 Security audit · R3]
+    S9 --> S12
+    S10 --> S12
+    S8 --> S13[S13 Нагрузка и бюджеты]
+    S9 --> S13
+    S12 --> S14a[S14a Упаковка, миграции, бэкап, shutdown]
+    S13 --> S14a
+    S14a --> S14b[S14b CI, наблюдаемость, runbooks]
+    S14b --> S15[S15 Release candidate · R4 sol]
+  end
+  S7a -.-> X1[X1 NL-интеграция · опциональный трек]
+  S10 -.-> X1
+```
+
+Критический путь: S0a → S1a → S1b → S1c → S2a → S2b → S2c → S3b → S4a → S4b → S6a → S6b → S7a → S7b → S8 → S12 → S14a → S14b → S15.
+Порядок серийной работы: S0a, S0b, S0c, S1a, S1b, S1c, S2a, S2b, S2c, S3a, S3b, S4a, S5a, S5b, S4b, S6a, S6b, S7a, S7b, S8, S9, S10, S12, S13, S14a, S14b, S15; X1 — в любой момент после S7a и S10, не блокирует релиз.
+
+## Фаза 0 — Основание без кода продукта
+
+### S0a — Acceptance contract · S · `opus-high`
+- `docs/ACCEPTANCE.md`: 8 пунктов UX-контракта и 9 критериев современного интерфейса (ARCHITECTURE §8) как pass/fail; эталонный сценарий на Northwind «Продажи по месяцам и категориям → заказы за месяц по категории → строки заказа → Back → Back»; роли admin/author/viewer.
+- **Протокол измерений**: железо (Windows-машина и iMac отдельно), объём данных (Northwind ×100k и ×1M), 3 прогона warm-up, метрика p95 из 20 повторов, допустимая вариативность ±15 %, baseline памяти процесса до нагрузки.
+- **Протокол установки**: prerequisites (PostgreSQL 16 уже установлен, Python 3.13, Node 24), с какого состояния начинается отсчёт 30 минут.
+- Kill-criteria ADR (§«Две оси»): если после S1c доказанная capability по C2 или C5 ниже 4 — ADR пересматривается.
+- DoD: у каждого критерия процедура, порог, протокол; владелец утвердил файл.
+- Зависимости: нет.
+
+### S0b — Среда · S · `opus-high`
+- Windows: PostgreSQL 16.15 службой (EDB), кластер с базами `assist` и `northwind`, роли `assist_app` (rw на `assist`) и `northwind_ro` (`CONNECT`, `USAGE`, `SELECT`, `REVOKE TEMP`, `REVOKE EXECUTE` на пользовательские функции). iMac: Postgres.app 16, те же скрипты через ssh.
+- Репозиторий: `git init`, только `docs/`, `env/`, `spikes/`, `.gitignore`, `README.md`. `api/` и `web/` не создаются.
+- Скрипты `env/pg_init.sql`, `env/README.md`.
+- DoD: `psql` под `northwind_ro` читает, `CREATE TEMP TABLE` и `INSERT` падают; на iMac тот же скрипт проходит; `git log` содержит один коммит без кода продукта.
+- Зависимости: нет.
+
+### S0c — Northwind и размножение · S · `opus-high`
+- `env/northwind_fetch.py`: скачивает `pthom/northwind_psql` по закреплённому коммиту, проверяет sha256, ставит `env/NORTHWIND_LICENSE.md` (Ms-PL, происхождение). Данные **не хранятся в репо**.
+- `env/northwind_amplify.sql`: заказы ×N до 100k и 1M строк `order_details`, даты сдвигаются, ключи уникальны, статистика после `ANALYZE`.
+- DoD: обе базы (`×100k`, `×1M`) собираются на обеих машинах; объёмы совпадают с заявленными; `git status` не содержит данных.
+- Зависимости: S0b.
+
+### S1a — Контракты (только документы) · L · **R1: sol xhigh — design gate**
+- `docs/API.md`: все эндпоинты (auth, catalog, run, drill, export, `GET /runs/{trace_id}`, authoring: draft/seal/publish/acl/history, admin: users/connections/runs/extensions, `ext`, health) с телами запросов/ответов, кодами и `error_class`. Файла `openapi.yaml` нет — он генерируется в S2a из кода и сверяется с этим документом.
+- `docs/DATA_MODEL.md`: все таблицы ARCHITECTURE §3 как DDL-текст с CHECK, триггерами immutability, индексами; инварианты draft/seal/publish; `run` state machine с условным terminal-update.
+- `docs/EXEC_PIPELINE.md`: конвейер §4 по шагам, токенизатор `:name`, рекурсивные правила AST, sort contract, `byte_cap`/`cell_cap`, очередь и дедлайны, cancellation watcher, schema drift, дефолтные бюджеты.
+- `docs/SECURITY.md` v0: минимальный threat model STRIDE по §7, security-инварианты (автор = privileged data principal, disclosure policy, session state machine, секреты write-only), список негативных тестов по слайсам.
+- `docs/SCREENS.md`: 7 экранов текстом и ASCII-макетами, для каждого эндпоинты и URL-параметры.
+- `docs/EXTENSIONS.md`: контракт `POST {base_url}/v1/ask` и поведение при отсутствии сервиса.
+- DoD: R1 — sol-ревью без high-дефектов; medium либо исправлены, либо явно перенесены в `plan.md`; владелец утвердил `SCREENS.md`. **Ни одной строки кода.**
+- Зависимости: S0a.
+
+### S1b — Пробы (одноразовый код в `spikes/`) · M
+- По таблице ARCHITECTURE §12: токенизатор + `pglast` на корпусе ≥ 40 кейсов; psycopg `READ ONLY` + `SET LOCAL` + серверный курсор + `connection.cancel()` из другой задачи; **ASGI-over-socket spike** с реальным разрывом клиента, cancellation watcher, проверка `pg_stat_activity` и возврата соединения в пул; `byte_cap`/`cell_cap` на ячейке 50 МБ с замером памяти; AG Grid Infinite Row Model мини-приложение (unknown row count, reset при sort, отмена устаревших блоков, truncated); сборка hello-world `api`/`web` на Python 3.13 и Node 24 на Windows и iMac (wheels psycopg/pydantic-core, TS 7 vs 6, Vite 8).
+- Каждая проба — `spikes/<name>/README.md` с гипотезой, командой запуска, результатом pass/fail и цифрами.
+- DoD: все README заполнены; ни одна проба не импортируется из продукта (продукта ещё нет).
+- Зависимости: S1a, S0c.
+
+### S1c — Evidence gate · S · **R1b: sol, короткий**
+- Результаты S1b вносятся в контракты S1a; таблица «предположение → результат → изменение контракта» в `docs/EVIDENCE.md`; решение TS 7 vs 6 фиксируется; пересчёт оценок слайсов и диапазона дней; проверка kill-criteria ADR (S0a).
+- DoD: sol подтверждает, что контракты соответствуют доказанному; `plan.md` обновлён; владелец даёт «go» на код.
+- Зависимости: S1b.
+
+## Фаза 1 — Вертикальный срез
+
+### S2a — Backend skeleton и миграции · M
+- `api/`: `uv`-проект на Python 3.13, FastAPI, конфиг из env (`SQLPLUS_DATABASE_URL`, `SQLPLUS_SECRET_KEY`), структурные логи с `trace_id`, `/health/live`, `/health/ready`.
+- Alembic `0001` по `DATA_MODEL.md`: все таблицы §3 включая `extension`, `retention_policy`; триггеры immutability на `report_revision` и `revision_*`; CHECK на `run.status`/`completeness`.
+- Роутеры-заглушки для всех эндпоинтов `API.md` (501), чтобы сгенерированный `/openapi.json` сверялся с документом.
+- DoD: `uv run pytest` зелёный; `alembic upgrade head` затем `alembic downgrade base` затем `upgrade head` проходят на чистой базе; тест «`UPDATE report_revision` → ошибка триггера»; diff `/openapi.json` против `API.md` (скрипт) пуст по путям и кодам.
+- Зависимости: S1c.
+
+### S2b — Auth и сессии · M
+- argon2id; session state machine из §7: ротация при login, idle и absolute expiry, `revoked_at` (logout, logout-all, деактивация, смена пароля/роли), lockout `failed_attempts`/`locked_until`; CSRF-токен, привязанный к сессии; cookie `HttpOnly; Secure; SameSite=Lax`; роли как зависимость FastAPI.
+- CLI: `sqlplus admin create`, `sqlplus sessions revoke-all`, одноразовая ссылка сброса пароля.
+- DoD: негативные тесты: fixation, CSRF без токена → 403, 6-я попытка → 423 на 15 мин, смена пароля инвалидирует другие сессии, деактивированный пользователь → 401 на следующем запросе; `curl` без cookie → 401.
+- Зависимости: S2a.
+
+### S2c — Подключения, секреты, ACL подключений · M
+- Реестр: CRUD (admin), `secret_provider`/`secret_payload` как versioned AEAD envelope, поле write-only, `sqlplus secrets rotate`; `test connection`; пул на подключение (lazy, `max_concurrency`); **grant audit** при добавлении и по кнопке (схемы/таблицы/функции, `superuser`, `TEMP`), предупреждение при write-привилегиях; `connection_acl`.
+- DoD: секрет не встречается ни в одном ответе и логе (тест-grep по всем ответам и stdout); `secrets rotate` перешифровывает и старый ключ больше не расшифровывает; grant audit для `northwind_ro` показывает только `SELECT`; author без `connection_acl.can_use` → 403 на preview.
+- Зависимости: S2b.
+
+### S3a — Bind rewrite и AST-валидация · M
+- Токенизатор `:name` (строки, идентификаторы, комментарии, dollar-quoting, `::cast`) → `bind_sql`; `pglast` рекурсивная проверка (один statement, корень `SelectStmt`, DML в CTE/подзапросах, `INTO`, `FOR UPDATE/SHARE`, `COPY`, `LOCK`, deny-list функций).
+- Корпус S1b становится тестами; сообщение об ошибке с позицией.
+- DoD: корпус ≥ 40 кейсов зелёный, включая `:name` внутри строк и комментариев, `$tag$…$tag$`, `WITH d AS (DELETE …)`, multi-statement, unicode-идентификаторы.
+- Зависимости: S2a.
+
+### S3b — Executor runtime · L
+- Обёртка с маскированием и `sort_contract`; очередь с `queue_timeout_ms` и общий дедлайн; `BEGIN READ ONLY` + `SET LOCAL`; серверный курсор батчами; потоковая сериализация с инкрементальным `byte_cap` и `cell_cap`; cancellation watcher на разрыв клиента; `run` lifecycle (`running` → терминальный условный `UPDATE`), `deadline_at`, reaper; schema drift по описанию курсора; fail-closed при недоступном `assist`.
+- Классы ошибок §4.2 — каждый с тестом.
+- DoD: на Northwind ×100k: типы сохраняются (date, numeric, text, bool, uuid, array); `row_cap=500` → 500 строк и `truncated`; таймаут 100 мс → `timeout`; обрыв клиента → запрос исчезает из `pg_stat_activity` ≤ 5 с и соединение возвращено в пул; ячейка 50 МБ → `cell_cap`, память процесса не выше baseline + 150 МБ (протокол `ACCEPTANCE.md`); reaper и нормальное завершение не перезаписывают друг друга (тест с задержкой); `assist` остановлен → 503 без обращения к цели.
+- Зависимости: S2c, S3a.
+
+### S4a — Каталог и draft-workspace API · M
+- `report`, `report_draft` и дети: создать, редактировать с optimistic lock (`version`, 409), `preview` (только `can_edit` + `connection_acl.can_use`, уменьшенный бюджет), автозахват колонок и `schema_fingerprint`, проверка уникальности алиасов, эвристика уникальности `key_columns`, редактирование метаданных колонок и `sort_contract`.
+- Каталог: список по ACL и статусу, папки, поиск.
+- DoD: два параллельных `PUT` draft с одной `version` → один 200, один 409; preview возвращает колонки с типами; SELECT с дублирующимися алиасами → `sql_rejected` с именем колонки.
+- Зависимости: S3b.
+
+### S4b — Seal, publish, ACL, история · M
+- `seal` (одна транзакция, `sql_hash`, `param_contract_hash`), `publish`/`retire` через `publication_event` с `idempotency_key`, `report_acl` (`can_view`, `can_view_pii`, `can_export`, `can_edit`, `can_publish`, `can_manage_acl`), история ревизий, откат (draft из старой ревизии), блокировка публикации при несовместимом `param_contract_hash` у опубликованных источников drill; экспорт/импорт ревизий в Git-формат (CLI).
+- DoD: сценарий API-тестом: author создаёт draft → preview → seal → publish → viewer видит и запускает → новый draft → seal → publish → r1 retired, `publication_event` содержит 3 записи; повторный publish с тем же `idempotency_key` → тот же результат без второго события; `can_edit` без `can_publish` → 403 на publish; экспорт → импорт на чистой базе даёт тот же `sql_hash`.
+- Зависимости: S4a.
+
+### S5a — Frontend foundation · M
+- `web/`: Vite + React + TypeScript strict (версия по S1c), Tailwind 4 + shadcn/ui, TanStack Router + Query, `openapi-typescript` из `/openapi.json`, темы light/dark/system, командная палитра `Ctrl+K`, layout, login, 404/403.
+- DoD: `npm run build` без ошибок и предупреждений типов; Playwright «login → shell»; axe без критичных нарушений; скриншоты обеих тем в `docs/img/`.
+- Зависимости: S2b.
+
+### S5b — Каталог UI · S · `opus-high`
+- Список, папки, поиск, статусы; палитра открывает отчёт по названию.
+- DoD: Playwright «login → каталог → открыть отчёт по палитре» (отчёт пока заглушка); viewer не видит неопубликованные.
+- Зависимости: S5a, S4a.
+
+### S6a — Экран отчёта: форма, грид, URL · L
+- Маршрут `/r/$slug`: форма параметров из `revision_parameter`, `ReportGrid` на AG Grid Community Infinite Row Model по паттерну из S1b (`POST run` с `offset/sort`), состояние `params/sort/offset` в URL, пользовательская сортировка только по `sortable` с tie-breaker.
+- DoD: `ACCEPTANCE.md` п.1, 2, 7, 8 и критерии 1, 2, 5 на эталонном отчёте; смена сортировки сбрасывает кэш блоков и отменяет устаревшие запросы (Playwright с перехватом сети); открытие URL в новой вкладке даёт тот же экран.
+- Зависимости: S3b, S4b, S5b.
+
+### S6b — График, честные состояния, доступность · M
+- `ReportChart` (ECharts по `chart_config`); семь состояний: пусто, обрезано, таймаут, нет прав, неверный параметр, schema drift, очередь переполнена; клавиатурная навигация; axe AA.
+- DoD: по одному Playwright-тесту на состояние; критерии 3, 6, 8 `ACCEPTANCE.md`; p95 первой страницы на ×100k по протоколу S0a.
+- Зависимости: S6a.
+
+### S7a — Редактор автора · L · **R2: `/cxkm` ревью diff**
+- `/authoring/$slug`: CodeMirror 6 с PostgreSQL-подсветкой, параметры, предпросмотр (`ReportGrid` с preview-бюджетом), захват колонок → метаданные (label, format, visible, sortable, sensitivity, key), `sort_contract` с обязательным tie-breaker, визуализация и `chart_config` формой, seal и publish с подтверждением; конфликт версий → диалог.
+- DoD: `ACCEPTANCE.md` п.1 через UI: автор создаёт три эталонных отчёта Northwind без деплоя; seal без `sort_contract` → понятная ошибка; ошибка парсера показана с позицией; второй редактор получает 409 и видит чужие изменения.
+- Зависимости: S6b.
+
+### S7b — Связи, ACL, история ревизий · M
+- Редактор связей (колонка-триггер → целевой отчёт → mapping на параметры цели, проверка контракта), редактор ACL (только `can_manage_acl`), история ревизий с diff SQL, откат.
+- DoD: несовместимая цель показывается как ошибка до seal; ACL-редактор недоступен без `can_manage_acl`; откат создаёт draft из r1 с тем же `sql_text`.
+- Зависимости: S7a.
+
+## Фаза 2 — Drill, экспорт, администрирование
+
+### S8 — Drill-down и URL path · M
+- Backend `kind='drill'`: проверка (source published, target published, `target_param_contract_hash` = текущий контракт цели), иначе `denied`. UI: ячейки-ссылки, меню при нескольких связях, NULL → без ссылки; `path` ≤ 5 шагов, breadcrumb, Back восстанавливает параметры, сортировку и `offset`.
+- DoD: `ACCEPTANCE.md` п.3, 4: три уровня Northwind, Back×2, ссылка из адресной строки открывается коллегой; подмена `target` → 403; публикация цели с новым контрактом при живом источнике → 409 с перечнем источников; `pii`-колонка не предлагается как триггер.
+- Зависимости: S7b.
+
+### S9 — Экспорт CSV · M
+- `POST /reports/{slug}/export`: `can_export`, `export_budget`, потоковый ответ, disclosure policy, CSV-правила §10 (BOM, `numeric`, ISO 8601 с TZ, arrays/`bytea`, защита от formula injection), `run.kind=export`, отмена при разрыве; `GET /runs/{trace_id}` отдаёт финальную `completeness`; UI — кнопка и уведомление по статусу после завершения.
+- DoD: `ACCEPTANCE.md` п.6; ×1M с `row_cap=200k` → 200 000 строк данных, `GET /runs/{trace_id}` → `truncated`, UI показывает пометку; ячейка `=1+1` экспортируется как `'=1+1`; память процесса не выше baseline + 100 МБ по протоколу S0a; без `can_export` → 403; `pii` без `can_view_pii` замаскирован в файле.
+- Зависимости: S6b.
+
+### S10 — Админка, журнал, реестр расширений · M · `opus-high`
+- `/admin/users` (создание, деактивация, сброс пароля), `/admin/connections` (создание, grant audit, `connection_acl`, отключение; секрет вводится и не показывается), `/admin/runs` (фильтры по пользователю, отчёту, `status`, `error_class`, `completeness`, подключению; trace_id), `/admin/extensions` (единственный владелец CRUD `extension`), retention purge как admin-команда. Маршрут `/api/ext/{kind}/…` за guard с ответом 503 при отсутствии сервиса; вкладка «Спросить» скрыта при `enabled=false`.
+- DoD: admin заводит viewer и подключение и видит его первый запуск в журнале; author → `/admin/*` 403 и пункт меню скрыт; журнал показывает `aborted` от reaper и `timeout`; расширение выключено → вкладки нет; включено без сервиса → 503 и остальной продукт работает (Playwright).
+- Зависимости: S4b, S5b, S2c.
+
+### X1 — NL-интеграция (опциональный трек, не гейт релиза) · S
+- Прокси к внешнему сервису по `docs/EXTENSIONS.md` с таймаутом, `run.kind=ext`; вкладка «Спросить»: вопрос → ответ → таблица → «Сохранить как черновик» (создаёт draft с `sql_text`, открывает редактор); заглушка `env/nl_stub.py` только для тестов.
+- DoD: со стабом «сохранить как черновик» открывает редактор с SQL; после предпросмотра колонки захвачены; сервис недоступен → понятная ошибка.
+- Зависимости: S7a, S10. Никто от X1 не зависит.
+
+## Фаза 3 — Готовность к продакшену
+
+### S12 — Security audit · M · **R3: `/security-review` + sol**
+- `docs/SECURITY.md` v1: STRIDE дополнен, таблица «угроза → контроль → тест»; adversarial-корпус сверх слайсовых негативных тестов: SQL (multi-statement, `;` в строках, `SELECT … INTO`, DDL/DML в CTE, функции-обёртки, `pg_sleep` в бюджете), параметры (тип, размер, unicode), сортировка (инъекция имени), drill (подмена target/mapping/контракта), сессии, экспорт (обход ACL и бюджета), секреты (утечка в логах/ответах/бэкапе), disclosure policy во всех четырёх путях.
+- Заголовки (CSP без inline, HSTS), аудит зависимостей (`uv`, `npm audit`), лицензии, SBOM.
+- DoD: корпус зелёный; `/security-review` без high; sol без high; SBOM в артефактах.
+- Зависимости: S8, S9, S10.
+
+### S13 — Нагрузка и бюджеты · M
+- `docs/PERF.md` по протоколу S0a: ×1M; 5 одновременных пользователей; тяжёлый join без индекса → `timeout`; серия таймаутов → пул восстанавливается ≤ 10 с; `max_concurrency=2` и 5 запросов → очередь и `queue_timeout`; один пользователь не блокирует других (fairness); 3 параллельных экспорта — память; матрица PostgreSQL 16/17/18 для executor-тестов (iMac и Windows).
+- DoD: все пороги `ACCEPTANCE.md` pass с p95 и вариативностью; регрессия бюджетов защищена тестом.
+- Зависимости: S8, S9.
+
+### S14a — Упаковка, миграции, бэкап, shutdown · M · `opus-high`
+- `uv build`; статика frontend через FastAPI или nginx-пример; systemd-юнит; compose как альтернатива; `.env.example`; `docs/DEPLOY.md` с процедурой восстановления ключа секретов; graceful shutdown (503 новым, drain 30 с, cancel активным); retention purge по расписанию; Alembic upgrade/downgrade репетиция на копии; `pg_dump`/restore `assist` + `secrets` доступны после восстановления; экспорт ревизий в Git по cron.
+- DoD: restore на чистом кластере + ключ → приложение открывает подключения; SIGTERM во время долгого запроса → `run.status=cancelled`, процесс завершился ≤ 35 с; purge удаляет `run` старше `keep_days`; чистая установка по `DEPLOY.md` укладывается в 30 минут по протоколу S0a.
+- Зависимости: S12, S13.
+
+### S14b — CI, наблюдаемость, runbooks · M · `opus-high`
+- CI (GitHub Actions): `ruff`, `mypy`, pytest с PostgreSQL 16 service, `npm run build`, Playwright, аудит зависимостей и лицензий; Node остаётся 24 LTS до RC.
+- Метрики запусков по `status`/`error_class`/подключению, `/health/ready` проверяет пул `assist` и миграции; алерты §10; `docs/OPS.md`: runbooks (пул исчерпан, `assist` недоступен, ключ скомпрометирован, цель недоступна), репетиция RPO 24 ч / RTO 2 ч с замером.
+- DoD: CI зелёный на чистом раннере; RTO-репетиция уложилась в 2 ч и задокументирована; каждый алерт воспроизведён вручную один раз.
+- Зависимости: S14a.
+
+### S15 — Release candidate · M · **R4: sol финальная сверка**
+- Чистая установка на iMac по `DEPLOY.md`, Northwind, три эталонных отчёта через UI, полный прогон `ACCEPTANCE.md` вручную и Playwright.
+- Документация: `README.md` (5-минутный старт), `docs/AUTHORING.md`, `docs/ADMIN.md`, `docs/USER.md`, `CHANGELOG.md`, `docs/V2_GAPS.md` (тенанты как изменение модели, OIDC, keyset, чувствительные параметры, RLS, планировщик, NL-интеграция если X1 не сделан), тег `v1.0.0-rc1`.
+- DoD: acceptance на iMac 100 % pass; sol без high; владелец подписывает релиз.
+- Зависимости: S14b.
+
+## Ревью-точки
+
+| Точка | Когда | Кто | Что |
+|---|---|---|---|
+| R1 | конец S1a | sol xhigh | контракты, модель, конвейер, security-инварианты, экраны — **до любого кода** |
+| R1b | S1c | sol, короткий | соответствие контрактов результатам проб, kill-criteria ADR |
+| R2 | конец S7a | `/cxkm` | diff вертикального среза |
+| R3 | конец S12 | `/security-review` + sol | threat model и adversarial-корпус |
+| R4 | конец S15 | sol xhigh | документация, границы v1, готовность |
+
+## Риски и митигации
+
+| Риск | Митигация | Слайс |
+|---|---|---|
+| Пробы опровергают контракт (cancellation, byte_cap, AG Grid) | Пробы до кода; S1c переписывает контракты; kill-criteria ADR | S1b, S1c |
+| Frontend поглощает время владельца | 7 экранов заморожены, metadata-driven отчёт, типы из OpenAPI, ИИ-writer, Playwright | S1a, S5–S7 |
+| Токенизатор/`pglast` пропускает не-SELECT | корпус S1b → тесты S3a; `READ ONLY` и минимальные grants как вторая и третья линии; adversarial S12 | S3a, S2c, S12 |
+| Автор как privileged principal исследует лишнее | подключения по зонам данных, `connection_acl`, grant audit, журнал | S2c, S10 |
+| Бюджеты не спасают CPU цели | `statement_timeout`, `max_concurrency`, очередь, fairness-тест | S3b, S13 |
+| TypeScript 7 ломает тулчейн | Решение в S1c по пробе, fallback 6.x | S1b, S1c |
+| Схема цели меняется под опубликованным отчётом | `schema_fingerprint`, `schema_drift` в журнале и каталоге | S3b, S10 |
+| Секреты утекают или теряются | write-only AEAD envelope, тест-grep, `secrets rotate`, репетиция восстановления ключа | S2c, S14a |
+| Оценка 45–70 дней оптимистична | пересчёт после S1c; слайсы M/L дробятся на коммиты contract/schema/runtime/UI/verification | S1c |
+| Внешний NL-сервис меняет контракт | версия в URL, стаб в тестах, трек X1 вне релиза | X1 |
+
+## Журнал
+- 2026-09-10 — план v2 после решений владельца (FastAPI + React, `assist`, авторство в интерфейсе, Northwind, без Docker). `archive/plan_v2.md`.
+- 2026-09-10 — план v3 по третьему проходу sol (`docs/reviews/REVIEW_sol.md`): S0 и S1 разделены (acceptance / среда / данные; контракты → R1 → пробы → evidence gate), код продукта только после R1b; исправлены рёбра (S5b ← S4a, S8 ← S7b, владелец расширений — S10); NL вынесен в опциональный трек X1 вне критического пути; threat model перенесён в S1a; крупные слайсы разбиты (27 + X1); DoD переписаны под протоколы измерений S0a; оценка 45–70 дней с пересчётом после S1c. Следующий шаг — S0a.
