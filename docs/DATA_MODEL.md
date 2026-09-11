@@ -719,6 +719,7 @@ CREATE TABLE run (
                 'byte_cap',
                 'queue_timeout',
                 'schema_drift',
+                'draft_conflict',
                 'connection',
                 'driver',
                 'cancelled',
@@ -1090,10 +1091,13 @@ COMMIT;
    непустые уникальные aliases, sensitivity параметров none, валидные links и
    полный sort contract с tie-breaker из is_key.
 5. Убедиться, что d.sql_text уже равен своей NFC+LF-нормализации. Из этой
-   строки получить bind_sql токенизатором, рекурсивно проверить AST и
-   вычислить sql_hash. Из каноничных параметров и колонок вычислить остальные
-   два хэша по предыдущему разделу. В SQL ниже $3 — sql_hash от d.sql_text,
-   $4 — bind_sql, полученный из того же d.sql_text.
+   строки получить bind_sql и ordered_names токенизатором, потребовать точное
+   case-sensitive равенство множества ordered_names и имён draft_parameter,
+   затем рекурсивно проверить AST и вычислить sql_hash. Placeholder без
+   metadata и metadata без placeholder дают разные sql_rejected message keys;
+   seal INSERT не выполняется. Из каноничных параметров и колонок вычислить
+   остальные два хэша по предыдущему разделу. В SQL ниже $3 — sql_hash от
+   d.sql_text, $4 — bind_sql, полученный из того же d.sql_text.
 6. Вставить report_revision с revision_no = max + 1. Уникальные ограничения
    превращают ошибку реализации гонки в отказ, а не в две ревизии.
 7. Скопировать все три набора детей INSERT ... SELECT, включая is_key и
@@ -2259,6 +2263,9 @@ WHERE trace_id = '00000000-0000-0000-0000-000000000002';
 6. retention_policy материализует оба значения из §10: run=180 дней и
    session=30 дней после effective expiry LEAST(expires_at, idle_expires_at).
    revoked_at завершает доступ, но намеренно не сокращает срок хранения.
+7. Для optimistic race preview добавлен error_class=draft_conflict. Run уже
+   создан до target descriptor, а terminal failed обязан иметь класс; этот
+   outcome отличает HTTP 409 до streaming header от schema_drift цели.
 
 Новых таблиц относительно списка §3 нет. Остальные дополнительные id,
 ограничения и индексы — физическая реализация перечисленных сущностей, а не
