@@ -396,3 +396,283 @@ postgres  40147 julia    8u  IPv4 0x212bdb125ecb4f9f      0t0  TCP 127.0.0.1:543
 - `sysctl -n hw.memsize` → `8589934592` (8 GiB)
 - macOS `13.7.8`
 - `python3 --version` → `Python 3.9.6`
+
+## Northwind
+
+Три одинаковые по схеме базы на каждой машине: `northwind` (канон), `northwind_100k` (N = 47 → 101 285 строк `order_details`), `northwind_1m` (N = 465 → 1 002 075). После загрузки дампа `orders.order_id` и `order_details.order_id` расширяются до `integer`. Данные **не входят в git** (`env/data/` в `.gitignore`). Лицензия и список изменений: `env/NORTHWIND_LICENSE.md`.
+
+Закреплённый дамп `pthom/northwind_psql` коммит `cd0ef28d66369fbe177778e604e4be0f153c9e5c`:
+
+- URL: `https://raw.githubusercontent.com/pthom/northwind_psql/cd0ef28d66369fbe177778e604e4be0f153c9e5c/northwind.sql`
+- размер: 349 810 байт
+- SHA-256: `0ee30c01ba282f7194f38bf7f99cd6be0470b7ee5f67d0f7ca41fb058d735e0c`
+
+Схема клонов (детерминированно, `env/northwind_amplify.sql`): оригинал — строки с `order_id < 100000`; клон k = 1..N−1: `order_id' = order_id + k * 100000`, даты `order_date` / `required_date` / `shipped_date` сдвигаются на `k * 21` день (`NULL` остаётся `NULL`), все даты ≤ 2026-06-30. Справочники не клонируются.
+
+#### Windows
+
+Из корня репозитория (служба `postgresql-x64-16` на `localhost:5432`, пароли в pgpass):
+
+```powershell
+python env\build_northwind.py --host localhost --port 5432
+python env\verify_env.py --northwind
+```
+
+Только скачать дамп (без загрузки в кластер): `python env\northwind_fetch.py`.
+Пересоздать одну базу без размножения: `python env\northwind_fetch.py --load --db northwind`.
+
+#### iMac
+
+Писатель ssh/scp не открывает — эту последовательность выполняет оркестратор. Только **наш** кластер Postgres.app 16 на `localhost:5433`.
+
+Предустановленный PostgreSQL 14 (порт 55432) не трогать.
+
+Системный python3 3.9, без venv и pip. Логи скриптов — в stderr.
+
+С Windows скопировать в `~/sqlplus_env` (плоско, без каталога `env/`):
+
+- `env/northwind_fetch.py`
+- `env/northwind_amplify.sql`
+- `env/build_northwind.py`
+- `env/pg_grants_northwind.sql`
+- `env/verify_env.py`
+- `env/NORTHWIND_LICENSE.md`
+- `env/README.md`
+
+Затем на iMac:
+
+```bash
+cd ~/sqlplus_env
+python3 build_northwind.py --host localhost --port 5433
+python3 verify_env.py --host localhost --port 5433 --northwind
+```
+
+### Прогон build + verify — Windows
+
+Дата: **2026-09-11** (ремонт 2). Хост: эта машина, EDB PostgreSQL 16.15, `localhost:5432`.
+
+```powershell
+python env\build_northwind.py --host localhost --port 5432
+python env\verify_env.py --northwind
+```
+
+`build_northwind.py` (stdout; строки `NOTICE` amplify шли в stderr):
+
+```
+northwind elapsed_s=3.228 orders=830 order_details=2155 customers=91 products=77 categories=8
+northwind_100k elapsed_s=5.397 orders=39010 order_details=101285 customers=91 products=77 categories=8
+northwind_1m elapsed_s=57.979 orders=385950 order_details=1002075 customers=91 products=77 categories=8
+```
+
+`verify_env.py --northwind`:
+
+```
+PASS server_version_num
+PASS northwind_exists
+PASS northwind_orders
+PASS northwind_order_details
+PASS northwind_customers
+PASS northwind_products
+PASS northwind_categories
+PASS northwind_orders_order_id_integer
+PASS northwind_order_details_order_id_integer
+PASS northwind_ro_select_all_tables
+PASS northwind_ro_create_temp_denied
+PASS northwind_ro_insert_denied
+PASS northwind_ro_no_write_privileges
+PASS northwind_100k_exists
+PASS northwind_100k_orders
+PASS northwind_100k_order_details
+PASS northwind_100k_customers
+PASS northwind_100k_products
+PASS northwind_100k_categories
+PASS northwind_100k_orders_order_id_integer
+PASS northwind_100k_order_details_order_id_integer
+PASS northwind_100k_ro_select_all_tables
+PASS northwind_100k_ro_create_temp_denied
+PASS northwind_100k_ro_insert_denied
+PASS northwind_100k_ro_no_write_privileges
+PASS northwind_1m_exists
+PASS northwind_1m_orders
+PASS northwind_1m_order_details
+PASS northwind_1m_customers
+PASS northwind_1m_products
+PASS northwind_1m_categories
+PASS northwind_1m_orders_order_id_integer
+PASS northwind_1m_order_details_order_id_integer
+PASS northwind_1m_ro_select_all_tables
+PASS northwind_1m_ro_create_temp_denied
+PASS northwind_1m_ro_insert_denied
+PASS northwind_1m_ro_no_write_privileges
+SUMMARY: 37 passed, 0 failed
+```
+
+`verify_env.py` без флага (поведение S0b, после загрузки данных) — `SUMMARY: 13 passed, 0 failed`. `git status --porcelain` не показывает `env/data/`.
+
+#### Отрицательный контроль write-privileges (Windows)
+
+Живой прогон на PG16 `localhost:5432` после пересборки. База `nw_negctl_daec9b7f` (не одна из трёх northwind), таблицы `t1(id int)` и `t2(id int)`, затем `env/pg_grants_northwind.sql`. Каталожная проверка `_write_privileges` от суперпользователя; база снята в `finally`.
+
+```
+throwaway database: nw_negctl_daec9b7f
+after grants: PASS (no write privileges)
+after GRANT INSERT ON t1: FAIL public.t1:INSERT
+after GRANT UPDATE (id) ON t2: FAIL public.t2:UPDATE
+northwind after negctl: PASS (grants did not leak)
+dropped nw_negctl_daec9b7f
+```
+
+`GRANT UPDATE (id) ON t2` — права на отдельный столбец. ACL этой базы на `northwind` / `northwind_100k` / `northwind_1m` не перетекли (`pg_default_acl` и ACL объектов — per database).
+
+#### Повтор amplify на northwind_100k (Windows)
+
+Второй прогон `env/northwind_amplify.sql -v factor=47` на уже размноженной `northwind_100k` после пересборки. Скрипт в одной транзакции (`BEGIN` до `DROP CONSTRAINT`, `COMMIT` после проверки покрытия месяцев).
+
+```
+counts before: orders=39010 order_details=101285
+amplify exit: 3
+amplify error: ERROR: duplicate key value violates unique constraint "pk_orders" DETAIL: Key (order_id)=(110248) already exists.
+counts after: orders=39010 order_details=101285
+fk order_details -> orders: 1
+fk name: fk_order_details_orders
+```
+
+Счётчики не изменились; FK `fk_order_details_orders` на месте (откат снятия ограничения вместе со вставками).
+
+### Прогон build + verify — iMac
+
+Дата: **2026-09-11** (ремонт 2, прогон оркестратора 3; UTC `2026-09-11T11:51:17Z`–`2026-09-11T11:51:55Z`). Хост: iMac, Postgres.app 16.15, `localhost:5433`. Писатель ssh не открывает. Команды как на iMac из `~/sqlplus_env`.
+
+Слушатели PostgreSQL **до** (`2026-09-11T11:51:17Z`):
+
+```
+postgres  33454 julia    6u  IPv4 0x212bdb125cf8ac5f      0t0  TCP 127.0.0.1:55432 (LISTEN)
+postgres  40147 julia    7u  IPv6 0x212bdb03f402f707      0t0  TCP [::1]:5433 (LISTEN)
+postgres  40147 julia    8u  IPv4 0x212bdb125ecb4f9f      0t0  TCP 127.0.0.1:5433 (LISTEN)
+```
+
+```bash
+python3 build_northwind.py --host localhost --port 5433
+python3 verify_env.py --host localhost --port 5433 --northwind
+python3 verify_env.py --host localhost --port 5433
+```
+
+`build_northwind.py --host localhost --port 5433` (`2026-09-11T11:51:18Z`; `NOTICE` amplify — stderr):
+
+```
+[sqlplus-nw] dump present, SHA-256 ok
+[sqlplus-nw] recreating database northwind
+[sqlplus-nw] loading dump into northwind
+[sqlplus-nw] widening order_id to integer on northwind
+[sqlplus-nw] amplify factor=1 on northwind
+[sqlplus-nw] psql:/Users/julia/sqlplus_env/northwind_amplify.sql:43: NOTICE:  northwind amplify: factor=1, order_id += k * 100000, dates += k * 21 days, k=1..factor-1, originals order_id < 100000
+[sqlplus-nw] applying grants on northwind
+[sqlplus-nw] ANALYZE northwind
+[sqlplus-nw] pgpass upserted for northwind (password not printed)
+northwind elapsed_s=1.563 orders=830 order_details=2155 customers=91 products=77 categories=8
+[sqlplus-nw] recreating database northwind_100k
+[sqlplus-nw] loading dump into northwind_100k
+[sqlplus-nw] widening order_id to integer on northwind_100k
+[sqlplus-nw] amplify factor=47 on northwind_100k
+[sqlplus-nw] psql:/Users/julia/sqlplus_env/northwind_amplify.sql:43: NOTICE:  northwind amplify: factor=47, order_id += k * 100000, dates += k * 21 days, k=1..factor-1, originals order_id < 100000
+[sqlplus-nw] applying grants on northwind_100k
+[sqlplus-nw] ANALYZE northwind_100k
+[sqlplus-nw] pgpass upserted for northwind_100k (password not printed)
+northwind_100k elapsed_s=4.208 orders=39010 order_details=101285 customers=91 products=77 categories=8
+[sqlplus-nw] recreating database northwind_1m
+[sqlplus-nw] loading dump into northwind_1m
+[sqlplus-nw] widening order_id to integer on northwind_1m
+[sqlplus-nw] amplify factor=465 on northwind_1m
+[sqlplus-nw] psql:/Users/julia/sqlplus_env/northwind_amplify.sql:43: NOTICE:  northwind amplify: factor=465, order_id += k * 100000, dates += k * 21 days, k=1..factor-1, originals order_id < 100000
+[sqlplus-nw] applying grants on northwind_1m
+[sqlplus-nw] ANALYZE northwind_1m
+[sqlplus-nw] pgpass upserted for northwind_1m (password not printed)
+northwind_1m elapsed_s=26.726 orders=385950 order_details=1002075 customers=91 products=77 categories=8
+```
+
+`build exit code: 0`.
+
+`verify_env.py --host localhost --port 5433 --northwind` (`2026-09-11T11:51:51Z`):
+
+```
+PASS server_version_num
+PASS northwind_exists
+PASS northwind_orders
+PASS northwind_order_details
+PASS northwind_customers
+PASS northwind_products
+PASS northwind_categories
+PASS northwind_orders_order_id_integer
+PASS northwind_order_details_order_id_integer
+PASS northwind_ro_select_all_tables
+PASS northwind_ro_create_temp_denied
+PASS northwind_ro_insert_denied
+PASS northwind_ro_no_write_privileges
+PASS northwind_100k_exists
+PASS northwind_100k_orders
+PASS northwind_100k_order_details
+PASS northwind_100k_customers
+PASS northwind_100k_products
+PASS northwind_100k_categories
+PASS northwind_100k_orders_order_id_integer
+PASS northwind_100k_order_details_order_id_integer
+PASS northwind_100k_ro_select_all_tables
+PASS northwind_100k_ro_create_temp_denied
+PASS northwind_100k_ro_insert_denied
+PASS northwind_100k_ro_no_write_privileges
+PASS northwind_1m_exists
+PASS northwind_1m_orders
+PASS northwind_1m_order_details
+PASS northwind_1m_customers
+PASS northwind_1m_products
+PASS northwind_1m_categories
+PASS northwind_1m_orders_order_id_integer
+PASS northwind_1m_order_details_order_id_integer
+PASS northwind_1m_ro_select_all_tables
+PASS northwind_1m_ro_create_temp_denied
+PASS northwind_1m_ro_insert_denied
+PASS northwind_1m_ro_no_write_privileges
+SUMMARY: 37 passed, 0 failed
+```
+
+`verify --northwind exit code: 0`.
+
+`verify_env.py --host localhost --port 5433` без флага (проверки S0b после загрузки):
+
+```
+PASS server_version_num
+PASS northwind_ro_select_1
+PASS northwind_ro_select_probe
+PASS northwind_ro_create_temp_denied
+PASS northwind_ro_insert_probe_denied
+PASS northwind_ro_create_table_denied
+PASS northwind_ro_execute_denied
+PASS northwind_ro_execute_new_denied
+PASS assist_app_create_table
+PASS assist_app_insert
+PASS assist_app_select
+PASS assist_app_drop
+PASS northwind_ro_role_flags
+SUMMARY: 13 passed, 0 failed
+```
+
+`verify exit code: 0`.
+
+Дамп на iMac (`data/northwind.sql` в `~/sqlplus_env`):
+
+```
+-rw-------  1 julia  staff  349810 Sep 11 12:39 data/northwind.sql
+0ee30c01ba282f7194f38bf7f99cd6be0470b7ee5f67d0f7ca41fb058d735e0c  data/northwind.sql
+```
+
+Слушатель PostgreSQL 14 на `127.0.0.1:55432` сохраняет pid **33454** до и после прогона (кластер не трогали). Наш кластер — `127.0.0.1:5433` и `[::1]:5433`, pid 40147.
+
+Слушатели PostgreSQL **после** (`2026-09-11T11:51:55Z`):
+
+```
+postgres  33454 julia    6u  IPv4 0x212bdb125cf8ac5f      0t0  TCP 127.0.0.1:55432 (LISTEN)
+postgres  40147 julia    7u  IPv6 0x212bdb03f402f707      0t0  TCP [::1]:5433 (LISTEN)
+postgres  40147 julia    8u  IPv4 0x212bdb125ecb4f9f      0t0  TCP 127.0.0.1:5433 (LISTEN)
+```
+
+Счётчики совпадают с Windows по каждой базе: `northwind` 830/2155/91/77/8, `northwind_100k` 39010/101285/91/77/8, `northwind_1m` 385950/1002075/91/77/8 (`orders` / `order_details` / `customers` / `products` / `categories`).
