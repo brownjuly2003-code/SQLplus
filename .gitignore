@@ -13,6 +13,8 @@ __pycache__/
 
 # Node / frontend builds
 node_modules/
+/.tools/
+dist/
 .vite/
 test-results/
 playwright-report/

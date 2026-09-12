@@ -1,0 +1,30 @@
+{
+  "name": "sqlplus-toolchain-frontend-spike",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "npm run build:ts7",
+    "build:ts7": "node ./node_modules/typescript/bin/tsc --noEmit && vite build",
+    "build:ts6": "node ./node_modules/typescript6/bin/tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "5.102.8",
+    "@tanstack/react-router": "1.170.35",
+    "ag-grid-community": "36.1.0",
+    "ag-grid-react": "36.1.0",
+    "echarts": "6.1.0",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "tailwindcss": "4.3.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.3",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "6.1.1",
+    "typescript": "7.0.2",
+    "typescript6": "npm:typescript@6.0.3",
+    "vite": "8.3.0"
+  }
+}

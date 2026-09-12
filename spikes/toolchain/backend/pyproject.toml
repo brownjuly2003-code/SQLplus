@@ -1,0 +1,31 @@
+[project]
+name = "sqlplus-toolchain-backend-spike"
+version = "0.1.0"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "alembic",
+    "argon2-cffi",
+    "argon2-cffi-bindings==25.1.0",
+    "fastapi==0.141.*",
+    "httpx2",
+    "pglast",
+    "psycopg[binary]==3.3.*",
+    "psycopg-pool==3.3.*",
+    "pydantic==2.13.*",
+    "uvicorn",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+python_files = ["check_*.py"]
+
+[tool.ruff]
+target-version = "py313"

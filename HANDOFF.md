@@ -1,10 +1,18 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-09-12. S1aR завершён: независимое Astra xhigh R1 PASS.
-Следующий атомарный слайс — S1b1 (toolchain spike на Mac).
+Обновлено 2026-09-12. S1b1 завершён на Windows и Intel iMac.
+Следующий атомарный слайс — S1b2 (`:name` tokenizer + pglast validation).
 
 ## Проверенное состояние
 
+- S1b1: wheel-only Python 3.13 backend и Node 24 frontend PASS на обеих
+  машинах; pytest 5 passed, Ruff clean, TS 7.0.2 и 6.0.3 build clean.
+- Для Intel macOS закреплён `argon2-cffi-bindings==25.1.0`: у 26.1.0 нет
+  wheel. Рекомендация для S1c — TypeScript 6.0.3; evidence и цифры в
+  `spikes/toolchain/README.md`.
+- Финальный Mac snapshot `~/sqlplus_spikes/toolchain-s1b1-20260912-run2`:
+  `DONE status=0`; PG16 PID 24623 на 5433 и чужой PG14 PID 9086 на 55432
+  сохранились.
 - Полный проход семи контрактов, ARCHITECTURE, plan, CONTRACTS_INDEX и один
   focused verification: 13 findings исправлены, R1-A07 (severity 5) отложен.
 - R1-A07 блокирует chart/editor реализацию S6b/S7a до exact schema;
@@ -22,17 +30,18 @@
   — 1 passed, exit 0. Полный pytest на Windows не запускать: он вызывает bash shim.
 - SQL PREPARE smoke на Mac подтвердил стабильный integer для CAST 1/40000
   и nullable NULL. Psycopg renderer/runtime ещё не реализованы.
-- Код продукта не создавался. Push не выполнялся; scoped commit S1aR см. git log.
+- Код продукта не создавался. Push не выполнялся; scoped commits см. git log.
 
 ## Завершённые слайсы
 
 S0a `8abf08d`, S0b `ae64950`, S0c `3aefc0d`;
 S1a1 `79496ea`, S1a2 `a3471b5`, S1a3 `3709dfe`,
-S1a4 `cdfa37a`, S1a5 `315b898`. Описание результатов — `README.md`.
+S1a4 `cdfa37a`, S1a5 `315b898`, S1aR `cdf060f`, S1b1 — текущий коммит.
+Описание результатов — `README.md`.
 
-## Следующая работа: S1b1
+## Следующая работа: S1b2
 
-Источник задания — S1b1 в `.myflow/tasks.json`, затем S1b2–S1b5 → S1c → S1d.
+Источник задания — S1b2 в `.myflow/tasks.json`, затем S1b3–S1b5 → S1c → S1d.
 Не запускать старый MyFlow writer/config: исполнитель Codex, не Grok.
 S1b должен проверить уточнения R1: typed CAST, NULL и short grid blocks
 40+40+20 с EOF/error/abort controls (plan S1b, EXEC §§2/4/8).
@@ -46,12 +55,14 @@ Preview metadata/CAS regression controls — S4a; reset-mode — S5b;
   и подобное окружение; для этого использовать Mac. Не запускать локальные
   `bash`/WSL и не переносить старые shell-команды ожидания на Windows.
 - Windows: уже установлен EDB PostgreSQL 16.15, порт 5432.
-  Системный Node 22 не заменять.
+  Системный Node 22 не заменять; Node 24.21.0 лежит в `.tools/`.
 - iMac: `julia@192.168.1.133`, macOS 13.7.8, Intel Core i5-7500 3.40 GHz,
   RAM 8 GiB (`hw.memsize=8589934592`), системный Python 3.9.6.
 - Наш кластер iMac: Postgres.app 16.15, порт 5433,
   `~/Library/Application Support/Postgres/var-16-sqlplus`;
   бинарники `/Applications/Postgres.app/Contents/Versions/16/bin`.
+- iMac toolchain: Node 24.21.0 в `~/.local/node24`, uv 0.11.21 в
+  `~/.local/bin`, управляемый Python 3.13.13.
 - Не трогать чужой PostgreSQL 14 на `127.0.0.1:55432` и бота `~/atv2`.
   Исторические PID не считать текущими; перед экспериментом проверить
   слушатели, после — сохранность чужого кластера.
