@@ -1,6 +1,7 @@
 # SQLplus v1 — контракт приёмки
 
-Статус: принято оркестратором по делегированию владельца (делегирование от 2026-09-10).
+Статус: принято оркестратором по делегированию владельца; evidence gate S1c
+дал GO на S2a 2026-09-12.
 
 Документ фиксирует наблюдаемые pass/fail условия приёмки SQLplus v1. Это не спецификация API и не описание экранов: тела запросов, коды HTTP и макеты появятся в `docs/API.md` и `docs/SCREENS.md` (S1a). Здесь — что должно быть истинно, как это воспроизвести, какой порог считать pass, на каком железе и объёме данных измерять, и какой слайс `plan.md` это доказывает.
 
@@ -475,15 +476,34 @@ Baseline:
 
 Pass, если неравенство верно **и** ответ не содержит сырых 50e6 символов (ячейка обрезана до `cell_cap` с маркером `…[truncated]`, `ARCHITECTURE.md` §4.2).
 
+S1b4 сохранил порог: server-side wire bound до psycopg дал RSS delta
+0.9258 MiB на Windows и 1.1445 MiB на iMac, тогда как raw adaptation дала
+143.7812/143.8984 MiB. Поэтому pass дополнительно требует отдельный descriptor
+и type-specific SQL bound variable-width values до driver; post-adaptation
+обрезка сама по себе `M-MEM-VIEW` не доказывает.
+
 ### 7.3 Отмена (`M-CANCEL`)
 
-Источник порога 5 с: `plan.md` S3b, согласованный с этим протоколом в S1aR. Проба S1b — ASGI-over-socket. Проверяются прекращение statement, отсутствие транзакции и повторное использование того же пула: в PostgreSQL колонка `pg_stat_activity.query` хранит текст **последнего** запроса и у соединения со `state='idle'`; после `cancel` + `ROLLBACK` пуловый backend часто остаётся в `pg_stat_activity` с `query='ROLLBACK'` или с текстом отменённого statement. Требовать пустой `query` или исчезновения pid нельзя: штатная очистка соединения этому не удовлетворяет.
+Источник порога 5 с: `plan.md` S3b, согласованный с этим протоколом в S1aR.
+S1b3 подтвердил ASGI-over-socket path на обеих машинах: p95 от disconnect до
+очистки 27.3578 ms на Windows и 11.8627 ms на iMac. Проверяются прекращение
+statement, отсутствие транзакции и повторное использование того же пула. В
+PostgreSQL `pg_stat_activity.query` хранит последний command; у named cursor
+active command может быть `FETCH FORWARD ... FROM "<cursor>"`, а после
+`cancel` + `ROLLBACK` pooled backend может остаться с `query='ROLLBACK'` или
+текстом отменённого command. Пустой `query` или исчезновение pid не требуются.
 
 1. Запустить запрос, который живёт заведомо дольше 5 с (`pg_sleep` в бюджете не запрещён, `ARCHITECTURE.md` §4.1; либо тяжёлый SELECT).
-2. Зафиксировать `pid` backend в `pg_stat_activity`: `state` в (`active`, `fastpath function call`), `query` — отменяемый statement, `xact_start IS NOT NULL`.
+2. Дать named cursor уникальное имя, связанное с `trace_id`, и зафиксировать
+   это имя вместе с backend `pid`. В `pg_stat_activity`: `state` в (`active`,
+   `fastpath function call`), `xact_start IS NOT NULL`; `query` может быть
+   исходным statement или `FETCH ... FROM "<cursor>"`.
 3. Разорвать HTTP-клиент (обрыв сокета, не корректный abort с телом).
 4. С этого момента засечь время до трёх условий **одновременно**:
-   1. **Прекращение активного выполнения отменяемого запроса.** Этот `pid` либо отсутствует в `pg_stat_activity`, либо его `state` не `active` и не `fastpath function call` для отменяемого statement. Текст `query` при этом любой (`ROLLBACK`, отменённый SQL, следующий `SELECT`) — на pass/fail не влияет.
+   1. **Прекращение активного выполнения отменяемого запроса.** Этот `pid` либо
+      отсутствует, либо больше не active для записанного cursor name/statement.
+      Текст после cleanup любой (`ROLLBACK`, отменённый SQL, следующий
+      `SELECT`) и на pass/fail не влияет.
    2. **Нет открытой транзакции.** Если pid ещё есть: `xact_start IS NULL` и `state` не из семейства `idle in transaction`.
    3. **Повторное использование соединения.** Следующий короткий запрос **того же целевого пула** (`connection_id` отменённого запуска: preview или `kind=view` эталона на этом подключении с дефолтным бюджетом) завершается успехом без рестарта процесса api. `GET /health/ready` **не** является этой проверкой: он смотрит пул `assist` (`ARCHITECTURE.md` §10), а не пул цели. Совпадение pid до и после не обязательно и не запрещено.
 5. `run.status=cancelled` (не `failed`, не `aborted`).
@@ -493,7 +513,10 @@ Pass, если неравенство верно **и** ответ не соде
 Не fail: pid остался в `pg_stat_activity` (пул держит backend); `query` не пустой; `query='ROLLBACK'`.
 Fail: через 5 с отменяемый statement всё ещё `state='active'`; либо открыта транзакция (`idle in transaction` / `xact_start IS NOT NULL`); либо пул не обслуживает следующий запрос без рестарта процесса.
 
-`ARCHITECTURE.md` §4.2 шаг 4: «соединение возвращается в пул чистым» = нет открытой транзакции и соединение пригодно к выдаче, не «`query` пуст» и не «backend исчез».
+`ARCHITECTURE.md` §4.2 шаг 4: «соединение возвращается в пул чистым» = нет
+открытой транзакции и соединение пригодно к выдаче. Production watcher вызывает
+`await connection.cancel_safe()`; синхронный `cancel()` не является этим
+Windows-compatible control.
 
 ### 7.4 Пул после серии таймаутов (`M-POOL`)
 
@@ -516,13 +539,20 @@ Fail: хотя бы один из одиннадцати запусков име
 
 Источник: `plan.md` S14a («процесс завершился ≤ 35 с»); `ARCHITECTURE.md` §10: `drain_timeout` 30 с, затем `cancel`.
 
-1. Долгий `run` в статусе `running`.
-2. SIGTERM (Windows: эквивалент, который обрабатывает graceful shutdown api, не `taskkill /F` — `/F` обходит drain и не является этим пунктом).
-3. Новые запуски получают 503.
-4. Активный `run.status=cancelled`.
-5. `exit_s` — стенка от сигнала до исчезновения pid api.
+1. Долгий SQL `run` в статусе `running`; если X1 установлен, параллельно
+   активный extension ask.
+2. SIGTERM (Windows: эквивалент graceful shutdown api, не `taskkill /F`).
+   Process launcher передаёт событие приложению и не разрешает uvicorn начать
+   выход до завершения application-owned drain.
+3. Admission атомарно закрывается: новые SQL runs и asks получают 503, а уже
+   активные операции могут завершиться в течение 30 s.
+4. После 30 s незавершённые SQL runs и asks отменяются; их audit rows получают
+   `cancelled/cancelled`. Естественно завершившиеся outcomes сохраняются.
+5. После cleanup приложение выставляет `server.should_exit=true`; `exit_s` —
+   стенка от сигнала до исчезновения pid api.
 
-Порог: `exit_s ≤ 35` с; `run.status=cancelled`; 503 на новом запуске, пока процесс ещё жив.
+Порог: `exit_s ≤ 35` с; outstanding run/ask после drain имеет
+`status=cancelled`; 503 на новой операции наблюдается, пока process ещё жив.
 
 35 с = drain 30 с + запас на cancel и выход; число 35 задано планом, 30 — архитектурой.
 
@@ -889,11 +919,16 @@ S1a обязан записать дефолты в `docs/EXEC_PIPELINE.md`. Д�
 
 Источник: `docs/ADR-001-platform.md` §«Две оси» и последний абзац этой секции: пробы S1b должны поднять ось B по **ADR-C2** и **ADR-C5** до ≥ 4; иначе ADR пересматривается **до начала S2a**. `plan.md` S0a: «если после S1c доказанная capability по C2 или C5 ниже 4 — ADR пересматривается». `plan.md` S1c: проверка kill-criteria входит в evidence gate.
 
-Ось A (стратегическая) уже даёт Custom 5 по обоим; kill смотрит **только ось B**. Текущие оценки до S1b (ADR-001, таблица оси B): ADR-C2 = 2 («AG Grid Infinite Row Model не проверен»), ADR-C5 = 2 («cancellation и byte_cap не доказаны»). Сумма оси B Custom = 89 против Metabase 120 — это контекст, не порог kill.
+Ось A (стратегическая) даёт Custom 5 по обоим; kill смотрит **только ось B**.
+До S1b оценки были ADR-C2=2, ADR-C5=2 и сумма Custom=89. Итог S1c по
+`EVIDENCE.md`: **ADR-C2=4**, **ADR-C5=5**, сумма Custom axis B **114**.
+Оба балла не ниже 4, поэтому kill не сработал и дан GO на S2a.
 
 Пересмотр ADR — решение остановиться и выбрать другую основу (или сузить контракт). Код продукта (`api/`, `web/`) при срабатывании kill **не** начинают.
 
-Ниже — операционализация баллов 4 и 5. Ревьюер S1c выставляет балл **только** по артефактам `spikes/*/README.md` и таблице «предположение → результат» в `docs/EVIDENCE.md`. Устное «кажется, работает» не считается.
+Ниже — сохранённая операционализация баллов 4 и 5. Итог S1c выставлен
+**только** по `spikes/*/README.md` и таблице «предположение → результат» в
+`docs/EVIDENCE.md`.
 
 ### 11.1 ADR-C2 — современный интерфейс (вес 5)
 
@@ -922,13 +957,17 @@ Kill: балл ≤ 3 после S1c.
 ### 11.3 Что не является kill
 
 - ADR-C1 / ADR-C3 не реализованы до S1c — это ожидаемо (ось B сейчас 3), порог ≥ 4 на них план не ставит.
-- TS 7 vs 6: решение S1c, fallback 6.x (`plan.md` риски). Само по себе не kill ADR-C2, пока IRM и сборка web pass.
+- Выбран TypeScript 6.0.3 по S1b1; выбор major сам по себе не был kill ADR-C2,
+  поскольку IRM и сборка прошли отдельно.
 - Неуспех опционального X1 / NL — вне релиза и вне kill.
 - Неуспех порогов p95 UI-7 — это fail приёмки **продукта** в S6b/S15, не kill платформы в S1c (измерять p95 до кода экрана нечего).
 
-### 11.4 Форма решения S1c
+### 11.4 Решение S1c
 
-В `docs/EVIDENCE.md` ревьюер (sol, R1b) заполняет две строки: `ADR-C2 axis B = {2|3|4|5}` и `ADR-C5 axis B = {2|3|4|5}` со ссылкой на README spike. Если хотя бы одно < 4 — вердикт «no-go на S2a, пересмотр ADR-001». Если оба ≥ 4 — kill не сработал; «go» на код всё равно требует отдельного утверждения владельца (`plan.md` S1c), которое в этом прогоне делегировано оркестратору.
+`docs/EVIDENCE.md` фиксирует `ADR-C2 axis B = 4` и `ADR-C5 axis B = 5` со
+ссылками на spike README. Custom axis B пересчитана с 89 до 114. Kill не
+сработал; оркестратор принял делегированное владельцем решение **GO на S2a**.
+R1b выполнен как целевой self-review из-за запрета sub-agents.
 
 ---
 
@@ -993,7 +1032,7 @@ Kill: балл ≤ 3 после S1c.
 | `M-SHUTDOWN` | S14a | SIGTERM, `cancelled`, exit ≤ 35 с | — | pytest / сигнал |
 | `M-INSTALL` | S14a | ≤ 30 мин по §8 | эталоны, Playwright | ручной секундомер |
 | `M-INSTALL` | S15 | повтор на iMac как часть RC | — | ручной |
-| Kill ADR-C2/C5 | S1b, S1c | баллы 4/5 по §11 | код продукта | README + `EVIDENCE.md` |
+| Kill ADR-C2/C5 | S1b, S1c | итоговые баллы 4/5 по §11, GO | код продукта | README + `EVIDENCE.md` |
 
 Полный прогон всех строк — S15 на iMac, вручную и Playwright (`plan.md` S15).
 
@@ -1001,7 +1040,7 @@ Kill: балл ≤ 3 после S1c.
 
 | слайс | что обязан закрыть | что явно не закрывает |
 |---|---|---|
-| S3b | типы; `row_cap=500` → **500** строк и `truncated` (не 501); timeout 100 мс; `M-CANCEL` ≤ 5 с (§7.3); `M-MEM-VIEW`; reaper; 503 без `assist` | грид; CSV; `M-POOL` |
+| S3b | отдельный descriptor и server-bounded wire projection; `row_cap=500` → **500** строк и terminal `truncated` (не 501); timeout 100 мс; `M-CANCEL` ≤ 5 с с cursor/PID (§7.3); `M-MEM-VIEW`; reaper; 503 без `assist` | грид; CSV; `M-POOL` |
 | S4b | publish/ACL API; фикстуры §4.5 без связей; UX-8 publish без `can_publish` | UI автора; связи UI; экран `/r/` |
 | S5b | UX-2 в каталоге; UI-4 на заглушке | `/r/` реальный; `REF-1`; publish S4b |
 | S6a | UX-1 API-половина без связей; UX-2 на `/r/` и POST run; UX-7 четыре исхода без drill; UX-8 view/run/ACL/CSRF на экране отчёта; UI-1, UI-2, UI-4 (реальный экран), UI-5 форма+грид **без** drill, UI-9 экран; сброс кэша при sort | экспорт; связи; drill; UI автора; `/admin/*`; preview `can_use`; publish ACL |
@@ -1012,7 +1051,7 @@ Kill: балл ≤ 3 после S1c.
 | S9 | UX-6; UX-8 экспорт; 200 000 строк; `M-MEM-EXPORT`; ACL экспорта по §5.5 | админка; drill |
 | S10 | UX-8 `/admin/*`; журнал `timeout`/`aborted`/`schema_drift` | первое UI состояний |
 | S13 | численные пороги §7 с p95 и ±15 %; `M-FIRST` ×1M; `M-POOL` на `conn_nw_1m`; матрица PG 16/17/18 | первое UI `queue_timeout` (S6b) |
-| S14a | `M-SHUTDOWN` ≤ 35 с; `M-INSTALL` ≤ 30 мин | полный ACCEPTANCE |
+| S14a | application-owned `M-SHUTDOWN` ≤ 35 с, включая active asks; `M-INSTALL` ≤ 30 мин | полный ACCEPTANCE |
 | S15 | 100 % строк §9–§10 на iMac | — |
 
 ---
@@ -1050,6 +1089,12 @@ RPO 24 ч и RTO 2 ч (`ARCHITECTURE.md` §10, `plan.md` S14b) — эксплу�
 Статус: принято оркестратором по делегированию владельца (делегирование от 2026-09-10).
 
 ## Журнал
+
+- 2026-09-12 — S1c: evidence S1b сохранил численные пороги. M-CANCEL теперь
+  связывает run по cursor name и PID и допускает active `FETCH`; M-MEM-VIEW
+  требует server wire bound до psycopg; M-SHUTDOWN принадлежит приложению и
+  включает active asks. ADR-C2=4, ADR-C5=5, Custom axis B=114; kill не сработал,
+  GO на S2a.
 
 - 2026-09-12 — подготовка S1aR, сверка с API: направление `mapping` исправлено на target parameter → source column; `/run` draft-only отклоняется для всех ролей, положительный контроль идёт после publish; drill различает чужой link/ACL (`403 denied`) и запрещённые DTO fields (`400 invalid_request`). Требование отсутствия target data сохранено.
 

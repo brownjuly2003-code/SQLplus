@@ -1,6 +1,6 @@
 # SQLplus v1 — HTTP API
 
-Статус: контракт S1a. Документ задаёт внешний HTTP-контракт v1 для
+Статус: контракт S1a, уточнённый evidence gate S1c. Документ задаёт внешний HTTP-контракт v1 для
 `sqlplus-api`. Источники истины для модели и исполнения:
 `ARCHITECTURE.md`, `DATA_MODEL.md`, `EXEC_PIPELINE.md` и `ACCEPTANCE.md`.
 OpenAPI генерируется из кода в S2a и обязан совпадать с разделом
@@ -89,6 +89,10 @@ Role `admin` открывает `/admin/*`, но не обходит `report_acl
 Для `invalid_parameter` он содержит `name: string|null`: точное имя report
 parameter, `"sort"` для runtime sort либо null для ошибки всего parameters
 object. Значение rejected input в envelope не возвращается.
+Для `sql_rejected` `details` содержит стабильный `message_key` и обязательное
+`position`: `{byte: integer, line: integer, column: integer}|null`. pglast 8.4
+возвращает null для writable DML nodes, `LockingClause` и syntax error в EOF;
+отсутствие позиции в этих случаях не меняет `error_class`.
 Raw SQL values, passwords, secret envelopes и auth configuration в envelope
 не попадают. После NDJSON header ошибка идёт только error trailer при HTTP
 200. После CSV response start JSON/trailer невозможен; terminal outcome
@@ -130,8 +134,11 @@ normalized title и `report_id`; остальные lists — по своему 
 указанному в endpoint.
 
 Execution использует OFFSET pagination: `offset` default 0 и `page_size`
-default 100. Effective `page_size` не превышает `row_cap`. Snapshot между
-requests не удерживается; `complete` относится к одной странице.
+default 100. `row_cap` — абсолютная граница всего результата:
+`remaining_row_cap=row_cap-offset`, effective page size не превышает остаток.
+`offset >= row_cap` отклоняется как 400 `invalid_request` до обращения к
+target. Snapshot между requests не удерживается; `complete` относится к одной
+странице.
 
 ## Индекс эндпоинтов
 
@@ -488,8 +495,8 @@ metadata не возвращаются. Viewer получает `403 denied`, а
 |---|---|---:|---|
 | `parameters` | `object<string,json>` | да | Плоский object; exact names published contract |
 | `sort` | `RunSortItem[]` | нет | Sealed user-visible prefix; default sealed sort |
-| `offset` | integer | нет | 0; неотрицательный |
-| `page_size` | integer | нет | 100; положительный, ограничен effective `row_cap` |
+| `offset` | integer | нет | 0; неотрицательный и строго меньше effective `row_cap` |
+| `page_size` | integer | нет | 100; положительный, ограничен `row_cap-offset` |
 | `timeout_ms` | integer | нет | Effective `timeout_ms`; положительный и может только уменьшить resolved `statement_timeout` |
 
 `timeout_ms` является runtime override только для view-run. Значение выше
@@ -504,8 +511,8 @@ resolved budget отклоняется как `400 invalid_request`; приня�
 | `link_id` | id | да | `revision_link.id` внутри source revision |
 | `values` | `object<string,json>` | да | Source-row wire values для колонок immutable mapping; target и mapping клиент не передаёт |
 | `sort` | `RunSortItem[]` | нет | User sort уже target revision |
-| `offset` | integer | нет | 0 |
-| `page_size` | integer | нет | 100, bounded by drill `row_cap` |
+| `offset` | integer | нет | 0; строго меньше effective drill `row_cap` |
+| `page_size` | integer | нет | 100, bounded by `row_cap-offset` |
 
 Backend загружает link, target report и mapping из immutable revision,
 проверяет source/target publication, target `can_view` и точное совпадение
@@ -543,6 +550,13 @@ effective `size`.
 `truncation_reasons` из `page_size,row_cap,byte_cap,cell_cap` и `error=null`.
 Backend сначала закрывает target transaction и фиксирует conditional terminal
 update, затем отправляет trailer. Поэтому status endpoint сразу видит исход.
+
+Для datasource `row_cap` — terminal reason с
+`lastRow=offset+stats.row_count`. `page_size` и `byte_cap` без `row_cap`
+nonterminal при положительном progress: следующий request использует
+`offset+stats.row_count`. Единственный reason `cell_cap` terminal, потому что
+source этого block уже исчерпан; вместе с другим reason он наследует его смысл.
+`truncated` с нулевым progress запрещён как protocol failure.
 
 Если ошибка возникает после header, HTTP остаётся 200, partial block не
 принимается, а последняя record имеет:
@@ -1103,8 +1117,7 @@ input path не является путём экспорта этой assist DB.
 | §9 extensions | Admin-only registry и guarded versioned ask route |
 | §10 operations | Live/ready, run outcomes, retention и export status |
 
-`DATA_MODEL.md` в этом срезе не изменялся. В `EXEC_PIPELINE.md` разрешён
-единственный новый runtime budget override: view-клиент может уменьшить
-`timeout_ms`, но не повысить resolved `statement_timeout`. Остальные API
-names, IDs, states, hashes, permissions, budgets и streaming outcomes
-используют существующие контракты этих документов.
+S1c сохранил API names, IDs, states, hashes, permissions и budget keys, но
+уточнил nullable SQL position, абсолютный `row_cap` и terminal semantics
+`truncation_reasons`. View-клиент по-прежнему может только уменьшить
+`timeout_ms`, не повысить resolved `statement_timeout`.

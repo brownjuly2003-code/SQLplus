@@ -2287,20 +2287,25 @@ WHERE trace_id = '00000000-0000-0000-0000-000000000002';
 ограничения и индексы — физическая реализация перечисленных сущностей, а не
 новая capability.
 
-## Вопросы к пробам S1b
+## Выводы проб S1b для модели
 
-1. Корпус tokenizer/pglast должен подтвердить, что канонический pg_type можно
-   стабильно получать в одной строковой форме на Windows и iMac; иначе правило
-   schema/param hash уточняется в S1c без смены колонок.
-2. Sort spike должен проверить фактическую JSON-форму ordered items,
-   обязательное добавление is_key tie-breaker и false-reject control для
-   валидного составного ключа REF-3.
-3. ASGI cancellation spike должен дать измеряемый grace для reaper и показать,
-   какие timestamps доступны при disconnect; сам compare-and-set state machine
-   от результата не зависит.
-4. Cell-cap и streaming spikes должны подтвердить, что row_count/byte_count
-   можно обновить одним terminal UPDATE без промежуточной мутации terminal
-   строки.
+1. Корпус tokenizer/pglast подтвердил canonical allowlist типов и typed bind на
+   Windows и iMac. Отдельный descriptor query сохраняет исходный `pg_type`, а
+   bounded data projection его не меняет. Алгоритмы `schema_fingerprint` и
+   `param_contract_hash` и их хранимые поля остаются без изменений; descriptor
+   integration повторяется в S3a/S3b.
+2. AG Grid spike подтвердил ordered browser sort state, reset и round-trip, но
+   не SQL ordering. `is_key` и ordered `sort_contract` остаются обязательными;
+   добавление key tie-breaker и false-reject control REF-3 проверяются в S3b,
+   production URL codec — в S6a.
+3. S1b3 не выявила причины менять `reaper_grace_ms=5000`: наблюдаемая отмена
+   уложилась в `M-CANCEL`, а shutdown — в `M-SHUTDOWN`. Дополнительные timestamp
+   поля не нужны; `started_at`, `deadline_at`, `finished_at` и единый
+   compare-and-set terminal transition остаются контрактом S3b.
+4. Streaming spike считал `row_count` и `byte_count` инкрементально в процессе
+   и не потребовал промежуточной мутации `run`. Победитель записывает counters
+   одним conditional terminal UPDATE; точные counts и гонка с reaper остаются
+   обязательными integration tests S3b.
 
 ### R1: malformed connection secret env `{}`
 

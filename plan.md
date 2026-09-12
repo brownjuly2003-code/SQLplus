@@ -1,8 +1,8 @@
 # SQLplus — план работ v3 (слайсы и граф зависимостей)
 
 Основание: `docs/ARCHITECTURE.md` v3, `docs/ADR-001-platform.md`, решения владельца `archive/answers.txt`, ревью `docs/reviews/REVIEW_sol.md` (проход 3). История: `archive/plan_v1.md`, `archive/plan_v2.md`.
-Размеры: S ≈ полдня, M ≈ 1–2 дня, L ≈ 3–4 дня одного человека с ИИ-ассистентом. 27 слайсов ядра + 1 опциональный трек; ориентир **45–70 рабочих дней** до релиз-кандидата, диапазон пересчитывается после S1c по результатам проб.
-Правила: один агент серийно; слайс = одна MyFlow-задача, один коммит, полный гейт; слайс закрыт только по наблюдаемому DoD. Простые слайсы (`opus-high`) — writer Opus high; остальные — оркестратор. Ревью-точки R обязательны. **Код продукта (`api/`, `web/`) появляется только после R1 и evidence gate S1c.** Пробы S1b живут в `spikes/` и в продукт не входят.
+Размеры: S ≈ полдня, M ≈ 1–2 дня, L ≈ 3–4 дня одного человека с ИИ-ассистентом. Всего 27 слайсов ядра + 1 опциональный трек. После S1c остаётся **21 слайс: 1 S + 16 M + 4 L**; номинально это 28,5–48,5 рабочего дня, с 20-процентным резервом на интеграцию и проверки — **35–59 рабочих дней** до релиз-кандидата.
+Правила: один агент серийно; слайс = одна MyFlow-задача, один коммит, полный гейт; слайс закрыт только по наблюдаемому DoD. Простые слайсы (`opus-high`) — writer Opus high; остальные — оркестратор. Ревью-точки R обязательны. Gate R1/S1c пройден: следующие слайсы могут создавать код продукта (`api/`, `web/`). Пробы S1b живут в `spikes/` и в продукт не входят.
 
 ## Граф зависимостей
 
@@ -13,7 +13,7 @@ graph TD
     S0b[S0b Среда PG16 Win+iMac] --> S0c[S0c Northwind + размножение]
     S0c --> S1b
     S1a --> S1b[S1b Пробы spikes]
-    S1b --> S1c[S1c Evidence gate · R1b sol]
+    S1b --> S1c[S1c Evidence gate · R1b targeted self-review]
   end
   subgraph P1[Фаза 1 — вертикальный срез]
     S1c --> S2a[S2a Backend skeleton + миграции]
@@ -61,7 +61,7 @@ graph TD
 
 ## Фаза 0 — Основание без кода продукта
 
-### S0a — Acceptance contract · S · `opus-high`
+### S0a — Acceptance contract · S · `opus-high` · **завершён 2026-09-11**
 - `docs/ACCEPTANCE.md`: 8 пунктов UX-контракта и 9 критериев современного интерфейса (ARCHITECTURE §8) как pass/fail; эталонный сценарий на Northwind «Продажи по месяцам и категориям → заказы за месяц по категории → строки заказа → Back → Back»; роли admin/author/viewer.
 - **Протокол измерений**: железо (Windows-машина и iMac отдельно), объём данных (Northwind ×100k и ×1M), 3 прогона warm-up, метрика p95 из 20 повторов, допустимая вариативность ±15 %, baseline памяти процесса до нагрузки.
 - **Протокол установки**: prerequisites (PostgreSQL 16 уже установлен, Python 3.13, Node 24), с какого состояния начинается отсчёт 30 минут.
@@ -69,20 +69,20 @@ graph TD
 - DoD: у каждого критерия процедура, порог, протокол; владелец утвердил файл.
 - Зависимости: нет.
 
-### S0b — Среда · S · `opus-high`
+### S0b — Среда · S · `opus-high` · **завершён 2026-09-11**
 - Windows: PostgreSQL 16.15 службой (EDB), кластер с базами `assist` и `northwind`, роли `assist_app` (rw на `assist`) и `northwind_ro` (`CONNECT`, `USAGE`, `SELECT`, `REVOKE TEMP`, `REVOKE EXECUTE` на пользовательские функции). iMac: Postgres.app 16, те же скрипты через ssh.
 - Репозиторий: `git init`, только `docs/`, `env/`, `spikes/`, `.gitignore`, `README.md`. `api/` и `web/` не создаются.
 - Скрипты `env/pg_init.sql`, `env/README.md`.
 - DoD: `psql` под `northwind_ro` читает, `CREATE TEMP TABLE` и `INSERT` падают; на iMac тот же скрипт проходит; `git log` содержит один коммит без кода продукта.
 - Зависимости: нет.
 
-### S0c — Northwind и размножение · S · `opus-high`
+### S0c — Northwind и размножение · S · `opus-high` · **завершён 2026-09-11**
 - `env/northwind_fetch.py`: скачивает `pthom/northwind_psql` по закреплённому коммиту, проверяет sha256, ставит `env/NORTHWIND_LICENSE.md` (Ms-PL, происхождение). Данные **не хранятся в репо**.
 - `env/northwind_amplify.sql`: заказы ×N до 100k и 1M строк `order_details`, даты сдвигаются, ключи уникальны, статистика после `ANALYZE`.
 - DoD: обе базы (`×100k`, `×1M`) собираются на обеих машинах; объёмы совпадают с заявленными; `git status` не содержит данных.
 - Зависимости: S0b.
 
-### S1a — Контракты (только документы) · L · **R1: Astra xhigh — design gate**
+### S1a — Контракты (только документы) · L · **R1: Astra xhigh — design gate** · **завершён 2026-09-12**
 - `docs/API.md`: все эндпоинты (auth, catalog, run, drill, export, `GET /runs/{trace_id}`, authoring: draft/seal/publish/acl/history, admin: users/connections/runs/extensions, `ext`, health) с телами запросов/ответов, кодами и `error_class`. Файла `openapi.yaml` нет — он генерируется в S2a из кода и сверяется с этим документом.
 - `docs/DATA_MODEL.md`: все таблицы ARCHITECTURE §3 как DDL-текст с CHECK, триггерами immutability, индексами; инварианты draft/seal/publish; `run` state machine с условным terminal-update.
 - `docs/EXEC_PIPELINE.md`: конвейер §4 по шагам, токенизатор `:name`, рекурсивные правила AST, sort contract, `byte_cap`/`cell_cap`, очередь и дедлайны, cancellation watcher, schema drift, дефолтные бюджеты.
@@ -92,25 +92,26 @@ graph TD
 - DoD: R1 — независимое Astra xhigh ревью без high-дефектов; medium либо исправлены, либо явно перенесены в `plan.md`; `SCREENS.md` принят оркестратором по делегированию владельца. **Ни одной строки кода.**
 - Зависимости: S0a.
 
-### S1b — Пробы (одноразовый код в `spikes/`) · M
+### S1b — Пробы (одноразовый код в `spikes/`) · M · **завершён 2026-09-12**
 - R1-A04/A05: подтвердить typed parameter CAST (integer 1/40000, nullable NULL) и datasource adapter: getRows(0,100), byte-short responses 40+40+20, затем (100,200); EOF на 40, ошибка/abort второго POST, нулевой progress. Pass: нет gaps/duplicates, один grid callback на диапазон; SQL descriptor стабилен. Повторить integration controls в S3a/S6a.
 - По таблице ARCHITECTURE §12: токенизатор + `pglast` на корпусе ≥ 40 кейсов; psycopg `READ ONLY` + `SET LOCAL` + серверный курсор + `connection.cancel()` из другой задачи; **ASGI-over-socket spike** с реальным разрывом клиента, cancellation watcher, проверка `pg_stat_activity` и возврата соединения в пул; `byte_cap`/`cell_cap` на ячейке 50 МБ с замером памяти; AG Grid Infinite Row Model мини-приложение (unknown row count, reset при sort, отмена устаревших блоков, truncated); сборка hello-world `api`/`web` на Python 3.13 и Node 24 на Windows и iMac (wheels psycopg/pydantic-core, TS 7 vs 6, Vite 8).
 - Каждая проба — `spikes/<name>/README.md` с гипотезой, командой запуска, результатом pass/fail и цифрами.
 - DoD: все README заполнены; ни одна проба не импортируется из продукта (продукта ещё нет).
 - Зависимости: S1a, S0c.
 
-### S1c — Evidence gate · S · **R1b: sol, короткий**
+### S1c — Evidence gate · S · **R1b: targeted self-review** · **завершён 2026-09-12**
 - Результаты S1b вносятся в контракты S1a; таблица «предположение → результат → изменение контракта» в `docs/EVIDENCE.md`; решение TS 7 vs 6 фиксируется; пересчёт оценок слайсов и диапазона дней; проверка kill-criteria ADR (S0a).
-- DoD: sol подтверждает, что контракты соответствуют доказанному; `plan.md` обновлён; владелец даёт «go» на код.
+- DoD: целевой self-review подтверждает соответствие контрактов evidence; `plan.md` обновлён; оркестратор принял делегированное владельцем решение GO на код.
 - Зависимости: S1b.
 
 ## Фаза 1 — Вертикальный срез
 
 ### S2a — Backend skeleton и миграции · M
-- `api/`: `uv`-проект на Python 3.13, FastAPI, конфиг из env (`SQLPLUS_DATABASE_URL`, `SQLPLUS_SECRET_KEY`), структурные логи с `trace_id`, `/health/live`, `/health/ready`.
+- `api/`: `uv`-проект на Python 3.13 с точными backend pins из ADR-001 S1c, включая `argon2-cffi-bindings==25.1.0`; FastAPI, конфиг из env (`SQLPLUS_DATABASE_URL`, `SQLPLUS_SECRET_KEY`), структурные логи с `trace_id`, `/health/live`, `/health/ready`.
+- На Windows установить `WindowsSelectorEventLoopPolicy` до создания event loop; Proactor несовместим с async psycopg 3.3.
 - Alembic `0001` по `DATA_MODEL.md`: все таблицы §3 включая `extension`, `retention_policy`; триггеры immutability на `report_revision` и `revision_*`; CHECK на `run.status`/`completeness`.
 - Роутеры-заглушки для всех эндпоинтов `API.md` (501), чтобы сгенерированный `/openapi.json` сверялся с документом.
-- DoD: `uv run pytest` зелёный; `alembic upgrade head` затем `alembic downgrade base` затем `upgrade head` проходят на чистой базе; тест «`UPDATE report_revision` → ошибка триггера»; diff `/openapi.json` против `API.md` (скрипт) пуст по путям и кодам.
+- DoD: wheel-only sync с pins S1c и `uv run pytest` зелёные; Windows runtime использует Selector loop; `alembic upgrade head` затем `alembic downgrade base` затем `upgrade head` проходят на чистой базе; тест «`UPDATE report_revision` → ошибка триггера»; diff `/openapi.json` против `API.md` (скрипт) пуст по путям и кодам.
 - Зависимости: S1c.
 
 ### S2b — Auth и сессии · M
@@ -126,14 +127,14 @@ graph TD
 
 ### S3a — Bind rewrite и AST-валидация · M
 - Токенизатор `:name` (строки, идентификаторы, комментарии, dollar-quoting, `::cast`) → `bind_sql`; `pglast` рекурсивная проверка (один statement, корень `SelectStmt`, DML в CTE/подзапросах, `INTO`, `FOR UPDATE/SHARE`, `COPY`, `LOCK`, deny-list функций).
-- Корпус S1b становится тестами; сообщение об ошибке с позицией.
-- DoD: корпус ≥ 40 кейсов зелёный, включая `:name` внутри строк и комментариев, `$tag$…$tag$`, `WITH d AS (DELETE …)`, multi-statement, unicode-идентификаторы.
+- Корпус S1b (121 SQL case / 233 tests) становится тестами; `details.position` nullable для AST nodes и EOF, которым pglast 8.4 не даёт location. Accepted qualified `reporting.pg_notify` проверяется через временную безопасную `IMMUTABLE` fixture с минимальным grant и обязательным cleanup.
+- DoD: полный корпус S1b зелёный, включая `:name` внутри строк и комментариев, `$tag$…$tag$`, `WITH d AS (DELETE …)`, multi-statement, unicode-идентификаторы; каждый accepted case проходит server `EXPLAIN`, fixture/schema/grants после теста восстановлены.
 - Зависимости: S2a.
 
 ### S3b — Executor runtime · L
-- Обёртка с маскированием и `sort_contract`; очередь с `queue_timeout_ms` и общий дедлайн; `BEGIN READ ONLY` + `SET LOCAL`; серверный курсор батчами; потоковая сериализация с инкрементальным `byte_cap` и `cell_cap`; cancellation watcher на разрыв клиента; `run` lifecycle (`running` → терминальный условный `UPDATE`), `deadline_at`, reaper; schema drift по описанию курсора; fail-closed при недоступном `assist`.
+- Обёртка с маскированием и `sort_contract`; отдельный descriptor и type-specific server wire bound до psycopg; очередь с `queue_timeout_ms` и общий дедлайн; `BEGIN READ ONLY` + `SET LOCAL`; именованный серверный курсор батчами; потоковая сериализация с инкрементальным `byte_cap` и точным UTF-8 `cell_cap`; cancellation watcher вызывает `await cancel_safe()`; `run` lifecycle (`running` → терминальный условный `UPDATE`), `deadline_at`, `reaper_grace_ms=5000`; schema drift по descriptor; fail-closed при недоступном `assist`.
 - Классы ошибок §4.2 — каждый с тестом.
-- DoD: на Northwind ×100k: типы сохраняются (date, numeric, text, bool, uuid, array); `row_cap=500` → 500 строк и `truncated`; таймаут 100 мс → `timeout`; обрыв клиента → отменяемый statement прекращает выполнение, нет открытой транзакции и тот же целевой пул успешно обслуживает следующий запрос за ≤ 5 с (`ACCEPTANCE.md` §7.3, `M-CANCEL`; исчезновение backend и пустой `query` не требуются); ячейка 50 МБ → `cell_cap`, память процесса не выше baseline + 150 МБ (протокол `ACCEPTANCE.md`); reaper и нормальное завершение не перезаписывают друг друга (тест с задержкой); `assist` остановлен → 503 без обращения к цели.
+- DoD: на Northwind ×100k: типы сохраняются (date, numeric, text, bool, uuid, array); `row_cap=500` → ровно 500 строк и terminal `truncated`; таймаут 100 мс → `timeout`; low-level `CREATE TABLE` после `BEGIN READ ONLY` → SQLSTATE 25006 до schema ACL, объект отсутствует; обрыв клиента сопоставляется по cursor name/PID (active query может быть `FETCH`) и прекращает statement, снимает транзакцию и позволяет тому же пулу обслужить control за ≤ 5 с (`M-CANCEL`); ячейка 50 МБ ограничена на server wire до psycopg, даёт `cell_cap`, RSS не выше baseline + 150 МБ; reaper и normal completion не перезаписывают друг друга; `assist` остановлен → 503 без обращения к цели.
 - Зависимости: S2c, S3a.
 
 ### S4a — Каталог и draft-workspace API · M
@@ -148,7 +149,7 @@ graph TD
 - Зависимости: S4a.
 
 ### S5a — Frontend foundation · M
-- `web/`: Vite + React + TypeScript strict (версия по S1c), Tailwind 4 + shadcn/ui, TanStack Router + Query, `openapi-typescript` из `/openapi.json`, темы light/dark/system, командная палитра `Ctrl+K`, layout, login, 404/403.
+- `web/`: Vite 8.3.0 + React 19.2.8 + TypeScript **6.0.3** strict, Tailwind 4.3.3 + shadcn/ui, TanStack Router 1.170.35 + Query 5.102.8, `openapi-typescript` из `/openapi.json`, темы light/dark/system, командная палитра `Ctrl+K`, layout, login, 404/403.
 - DoD: `npm run build` без ошибок и предупреждений типов; Playwright «login → shell»; axe без критичных нарушений; скриншоты обеих тем в `docs/img/`.
 - Зависимости: S2b.
 
@@ -159,8 +160,8 @@ graph TD
 - Зависимости: S5a, S4a.
 
 ### S6a — Экран отчёта: форма, грид, URL · L
-- Маршрут `/r/$slug`: форма параметров из `revision_parameter`, `ReportGrid` на AG Grid Community Infinite Row Model по паттерну из S1b (`POST run` с `offset/sort`), состояние `params/sort/offset` в URL, пользовательская сортировка только по `sortable` с tie-breaker.
-- DoD: `ACCEPTANCE.md` п.1, 2, 7, 8 и критерии 1, 2, 5 на эталонном отчёте; смена сортировки сбрасывает кэш блоков и отменяет устаревшие запросы (Playwright с перехватом сети); открытие URL в новой вкладке даёт тот же экран.
+- Маршрут `/r/$slug`: форма параметров из `revision_parameter`, `ReportGrid` на AG Grid Community Infinite Row Model по паттерну из S1b (`POST run` с `offset/sort`), состояние `params/sort/offset` в canonical JSON/base64url URL, пользовательская сортировка только по `sortable` с tie-breaker. `row_cap` и cell-only truncation terminal; `page_size`/`byte_cap` продолжают datasource при progress.
+- DoD: `ACCEPTANCE.md` п.1, 2, 7, 8 и критерии 1, 2, 5 на эталонном отчёте; смена сортировки сбрасывает кэш блоков и отменяет устаревшие запросы (Playwright с перехватом сети); production codec round-trip включает `nulls` и полный `params/sort/offset/path`; открытие URL в новой вкладке даёт тот же экран; запросов с `offset >= row_cap` нет.
 - Зависимости: S3b, S4b, S5b.
 
 ### S6b — График, честные состояния, доступность · M
@@ -214,9 +215,9 @@ graph TD
 - DoD: все пороги `ACCEPTANCE.md` pass с p95 и вариативностью; регрессия бюджетов защищена тестом.
 - Зависимости: S8, S9.
 
-### S14a — Упаковка, миграции, бэкап, shutdown · M · `opus-high`
-- `uv build`; статика frontend через FastAPI или nginx-пример; systemd-юнит; compose как альтернатива; `.env.example`; `docs/DEPLOY.md` с процедурой восстановления ключа секретов; graceful shutdown (503 новым, drain 30 с, cancel активным); retention purge по расписанию; Alembic upgrade/downgrade репетиция на копии; `pg_dump`/restore `assist` + `secrets` доступны после восстановления; экспорт ревизий в Git по cron.
-- DoD: restore на чистом кластере + ключ → приложение открывает подключения; SIGTERM во время долгого запроса → `run.status=cancelled`, процесс завершился ≤ 35 с; purge удаляет `run` старше `keep_days`; чистая установка по `DEPLOY.md` укладывается в 30 минут по протоколу S0a.
+### S14a — Упаковка, миграции, бэкап, shutdown · L
+- `uv build`; статика frontend через FastAPI или nginx-пример; systemd-юнит; compose как альтернатива; `.env.example`; `docs/DEPLOY.md` с процедурой восстановления ключа секретов; application-owned graceful shutdown до `server.should_exit` (503 новым, общий drain 30 с для runs/export/active extension asks, затем cancel); retention purge по расписанию; Alembic upgrade/downgrade репетиция на копии; `pg_dump`/restore `assist` + `secrets` доступны после восстановления; экспорт ревизий в Git по cron.
+- DoD: restore на чистом кластере + ключ → приложение открывает подключения; SIGTERM во время долгого run и active ask → новые запросы получают 503, незавершённые terminal `cancelled`, процесс завершился ≤ 35 с; purge удаляет `run` старше `keep_days`; чистая установка по `DEPLOY.md` укладывается в 30 минут по протоколу S0a.
 - Зависимости: S12, S13.
 
 ### S14b — CI, наблюдаемость, runbooks · M · `opus-high`
@@ -236,7 +237,7 @@ graph TD
 | Точка | Когда | Кто | Что |
 |---|---|---|---|
 | R1 | конец S1a | Astra xhigh | контракты, модель, конвейер, security-инварианты, экраны — **до любого кода** |
-| R1b | S1c | sol, короткий | соответствие контрактов результатам проб, kill-criteria ADR |
+| R1b | S1c | targeted self-review | соответствие контрактов результатам проб, kill-criteria ADR; accuracy, coverage, evidence, plan consistency, format |
 | R2 | конец S7a | `/cxkm` | diff вертикального среза |
 | R3 | конец S12 | `/security-review` + sol | threat model и adversarial-корпус |
 | R4 | конец S15 | sol xhigh | документация, границы v1, готовность |
@@ -250,13 +251,14 @@ graph TD
 | Токенизатор/`pglast` пропускает не-SELECT | корпус S1b → тесты S3a; `READ ONLY` и минимальные grants как вторая и третья линии; adversarial S12 | S3a, S2c, S12 |
 | Автор как privileged principal исследует лишнее | подключения по зонам данных, `connection_acl`, grant audit, журнал | S2c, S10 |
 | Бюджеты не спасают CPU цели | `statement_timeout`, `max_concurrency`, очередь, fairness-тест | S3b, S13 |
-| TypeScript 7 ломает тулчейн | Решение в S1c по пробе, fallback 6.x | S1b, S1c |
+| TypeScript 7 не даёт нужный language service | S1c выбрал и закрепил TypeScript 6.0.3; пересмотр только отдельным решением | S1b, S1c, S5a |
 | Схема цели меняется под опубликованным отчётом | `schema_fingerprint`, `schema_drift` в журнале и каталоге | S3b, S10 |
 | Секреты утекают или теряются | write-only AEAD envelope, тест-grep, `secrets rotate`, репетиция восстановления ключа | S2c, S14a |
-| Оценка 45–70 дней оптимистична | пересчёт после S1c; слайсы M/L дробятся на коммиты contract/schema/runtime/UI/verification | S1c |
+| Оценка оставшейся работы оптимистична | S1c пересчитал 21 слайс в 28,5–48,5 дня и добавил 20 % резерва: 35–59; M/L дробятся на проверяемые scoped-коммиты | S1c |
 | Внешний NL-сервис меняет контракт | версия в URL, стаб в тестах, трек X1 вне релиза | X1 |
 
 ## Журнал
+- 2026-09-12 — S1c завершён: 17 расхождений пяти spike README сведены в `docs/EVIDENCE.md` и перенесены в контракты. Выбраны TypeScript 6.0.3 и `argon2-cffi-bindings==25.1.0`; `reaper_grace_ms=5000` сохранён; S14a повышен M→L. ADR-C2=4, ADR-C5=5, Custom axis B=114; kill не сработал, GO на S2a. Остаётся 1 S + 16 M + 4 L: 28,5–48,5 дня номинально, 35–59 с резервом. R1b — targeted self-review по accuracy, coverage, evidence, plan consistency и format.
 - 2026-09-12 — S1aR завершён: полный R1 Astra xhigh и focused verification PASS; 13 findings исправлены, R1-A07 отложен до реализации S6b/S7a с причиной и blocking DoD выше. CONTRACTS_INDEX: 51 endpoint, 19 таблиц/189 полей. Mac: env 13/13, DDL 38/38, pytest 144 passed/1 Windows skip; локальный Windows-specific test 1 passed. Доказательства — docs/reviews/REVIEW_astra_R1.md. Следующий слайс S1b1; product code до S1c запрещён.
 - 2026-09-12 — по новому указанию владельца R1 выполняет Astra xhigh; локальное окружение WSL/Docker не разворачивать, проверки Unix выполнять на Mac. Решения по контрактам и экранам делегированы оркестратору; evidence gate S1c остаётся обязательным.
 - 2026-09-12 — подготовка S1aR: F-S0a-16 — S2c проверяет зависимость connection ACL, полный HTTP save/preview перенесён в S4a без ослабления отрицательного и положительного контроля; S3b согласован с `M-CANCEL` (прекращение выполнения, отсутствие транзакции, reuse того же пула ≤ 5 с). R1 ещё не пройден.

@@ -198,7 +198,7 @@ def test_data_model_names_every_architecture_table() -> None:
     assert "erDiagram" in text
     assert "Инвариант" in text
     assert "Изменения относительно ARCHITECTURE §3" in text
-    assert "Вопросы к пробам S1b" in text
+    assert "Выводы проб S1b для модели" in text
 
 
 def test_cli_help_runs() -> None:

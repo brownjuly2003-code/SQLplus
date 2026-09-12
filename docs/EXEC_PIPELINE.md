@@ -1,6 +1,7 @@
 # SQLplus v1 — governed execution pipeline
 
-Статус: контракт S1a2 для реализации S3a/S3b, S6a, S8 и S9. Документ
+Статус: контракт S1a2, уточнённый evidence gate S1c, для реализации S3a/S3b,
+S6a, S8 и S9. Документ
 описывает исполнение `view`, `preview`, `drill` и `export`; product code в этом
 слайсе не создаётся.
 
@@ -305,9 +306,10 @@ Descriptor связывает `__sqlplus_descriptor_limit=0`; data wrapper св�
 zero-parameter ветки, которая отправила бы сохранённое `%%` в PostgreSQL без
 placeholder conversion.
 
-Это правило provisional до psycopg-spike: S1b должен доказать, что оператор
-`%`, LIKE-pattern, quoted text и comments доходят до PostgreSQL без изменения
-через service mapping как при непустом, так и при пустом author mapping.
+S1b2 подтвердил правило на обеих целевых машинах: оператор `%`, LIKE-pattern,
+quoted text и comments дошли до PostgreSQL без изменения через непустой
+service mapping как при наличии, так и при отсутствии author parameters.
+Удвоение применяется только к `bind_sql`; `parse_sql` и `sql_text` не меняются.
 
 ## 3. Рекурсивная AST-валидация
 
@@ -368,23 +370,37 @@ Qualified `pg_catalog.pg_notify(...)` и unqualified `pg_notify(...)`
 безопасных пользовательских функций с совпавшим leaf-name и не применяется к
 schema-independent family `dblink`.
 
+Integration corpus создаёт этот positive control как временную
+`reporting.pg_notify(text,text) RETURNS void IMMUTABLE` fixture, выдаёт
+`EXECUTE` только тестовой target role и выполняет server `EXPLAIN`. Fixture
+создаётся отдельным privileged setup, не кодом приложения; teardown обязан
+вернуть schema, function и grants в исходное состояние и проверяется даже при
+падении case. AST-only исключение для этого accepted case не допускается.
+
 ### 3.3 Ошибка и позиция
 
-До обращения к target любая lexical, parse или AST ошибка возвращает:
+До обращения к target любая lexical, parse или AST ошибка возвращает API
+error envelope:
 
 ```json
 {
   "error_class": "sql_rejected",
-  "message": "one_select_statement_required",
-  "position": {"byte": 17, "line": 2, "column": 5}
+  "message": "SQL отклонён",
+  "details": {
+    "message_key": "one_select_statement_required",
+    "position": {"byte": 17, "line": 2, "column": 5}
+  },
+  "trace_id": "018f47e2-6d2c-7a70-8d6b-1dc93f124001"
 }
 ```
 
 `byte` — 0-based offset в исходном UTF-8 `sql_text`; line/column — 1-based
-Unicode coordinates. Message — стабильный machine-readable key, не сырая
-ошибка parser. Для запрета без точной AST location position указывает начало
-запрещённого node; если pglast не дал location, поле равно `null`, но это
-должен отдельно зафиксировать S1b.
+Unicode coordinates. `details.message_key` — стабильный machine-readable key,
+не сырая ошибка parser. Для запрета без точной AST location position указывает начало
+запрещённого node. pglast 8.4 не сообщает location для `InsertStmt`,
+`UpdateStmt`, `DeleteStmt`, `MergeStmt`, `LockingClause` и syntax error в EOF;
+для них `position=null`. `SELECT INTO` указывает location target `RangeVar`,
+а `FuncCall.location` отображается через исходную UTF-8 карту.
 
 Позитивный control corpus включает SELECT с CTE без DML, set operations,
 LATERAL, nested block comments, quoted identifiers, повторными параметрами,
@@ -532,14 +548,22 @@ LIMIT %(__sqlplus_descriptor_limit)s;
 
 `__sqlplus_descriptor_limit` всегда равен integer 0. Его cursor description
 проверяется до отправки NDJSON header (§10). Затем строится data wrapper.
+Descriptor и wire projection намеренно разделены: первый сохраняет исходный
+`pg_type`, второй может вернуть bounded text для variable-width значения, не
+меняя header contract.
 Идентификаторы создаются только через `psycopg.sql.Identifier`;
 direction/nulls выбираются из enum, а limits — bind values. Строковая
 конкатенация клиентских имён запрещена.
 
 ```sql-example
 SELECT
-    q."visible_column" AS "visible_column",
-    CASE WHEN false THEN q."masked_column" ELSE NULL END AS "masked_column"
+    left(q."visible_text"::text, %(__sqlplus_cell_chars)s)
+        AS "visible_text",
+    q."fixed_integer" AS "fixed_integer",
+    left(encode(q."visible_bytea", 'base64'), %(__sqlplus_cell_chars)s)
+        AS "visible_bytea",
+    CASE WHEN false THEN q."masked_column"::text ELSE NULL END
+        AS "masked_column"
 FROM (
     <bind_sql>
 ) AS q
@@ -550,9 +574,22 @@ LIMIT %(__sqlplus_limit)s
 OFFSET %(__sqlplus_offset)s;
 ```
 
+`__sqlplus_cell_chars=effective_cell_cap+1`. Для text/varchar и `json/jsonb`
+bounded expression использует PostgreSQL text; `bytea` — RFC 4648 base64 без
+переносов строк; array — `to_json(array)::text`. Переносы, которые может
+добавить PostgreSQL base64 encoder, удаляются до `left`. Complete bounded
+array после psycopg разбирается обратно как JSON array; oversized bytea/array
+остаётся строковым marker и отмечается в `truncated_cells`. Fixed-width types
+и NULL не переводятся в text. S3b проверяет production expressions для каждого
+разрешённого variable-width family и совпадение header `pg_type` с отдельным
+descriptor.
+
 `__sqlplus_limit` связывается с `query_limit`, а не с cursor batch size. Для
-view/preview/drill `result_cap = min(effective_page_size, effective_row_cap)` и
-`query_limit = result_cap + 1`. Для export client page отсутствует:
+view/preview/drill `remaining_row_cap = effective_row_cap - offset` (request с
+`offset >= effective_row_cap` отклоняется до target),
+`result_cap = min(effective_page_size, remaining_row_cap)` и
+`query_limit = result_cap + 1`. Поэтому `row_cap` ограничивает всю выдачу по
+absolute offset, а не каждый HTTP block отдельно. Для export client page отсутствует:
 `result_cap = effective_row_cap`, `query_limit = effective_row_cap + 1`.
 Служебная строка `+1` определяет наличие продолжения, но никогда не
 сериализуется. Offset — integer `0..2147483647`; отрицательное/нецелое значение
@@ -564,7 +601,8 @@ Projection содержит только `revision_column.visible=true`. Для
 `CASE WHEN false THEN q.col ELSE NULL END`; serializer по server-side mask
 bitmap заменяет этот NULL строкой `***`. Поэтому raw value не выходит из SQL
 wrapper, а header сохраняет исходный `pg_type` и ставит `masked=true`.
-Маскирование происходит до `cell_cap`, JSON/CSV serialization и `byte_cap`.
+Маскирование происходит до type-specific wire bound, точного `cell_cap`,
+JSON/CSV serialization и `byte_cap`.
 
 ### 5.2 Нормализация сортировки
 
@@ -660,6 +698,12 @@ connection/user limits подмешиваются в `run.budget` для ауд�
 
 ## 7. Исполнение и ограничение памяти
 
+На Windows launcher до создания asyncio loop устанавливает
+`asyncio.WindowsSelectorEventLoopPolicy()` и проверяет, что runtime использует
+`SelectorEventLoop`: psycopg 3.3 не поддерживает `ProactorEventLoop`. На macOS
+используется стандартный loop. Эта настройка принадлежит process entry point,
+а не request handler.
+
 ### 7.1 Pool и очередь
 
 На каждый active `connection.id` создаётся lazy `psycopg_pool` с `min_size=0`
@@ -698,22 +742,27 @@ descriptor query открывается named server-side cursor для data wra
 ### 7.3 Rows, cells и bytes
 
 Backend вызывает fetch не более чем по 500 строк, но сериализует по одной
-строке и не собирает полную страницу. Порядок обработки каждой ячейки:
+строке и не собирает полную страницу. Для variable-width cell устойчивый
+порядок такой:
 
-1. psycopg adaptation из target type;
-2. server-side mask bitmap (`***` уже не содержит raw value);
-3. incremental UTF-8 encoding;
-4. если encoded cell больше `cell_cap`, оставить prefix, который вместе с
+1. отдельный descriptor уже зафиксировал исходный `pg_type`;
+2. data wrapper применяет server-side mask, затем type-specific text projection
+   из §5.1 и `left(..., cell_cap+1)` **до** передачи value в psycopg;
+3. psycopg получает не более `cell_cap+1` PostgreSQL characters; worst case
+   UTF-8 для одного входа — примерно `4 × (cell_cap+1)` bytes;
+4. Python выполняет incremental UTF-8 encoding и точный byte check;
+5. если encoded cell больше `cell_cap`, оставить prefix, который вместе с
    UTF-8 `…[truncated]` укладывается в cap и не разрезает code point;
-5. сериализовать row в JSON/CSV и проверить remaining `byte_cap` до отправки.
+6. сериализовать row в JSON/CSV и проверить remaining `byte_cap` до отправки.
 
 Cell truncation ставит page completeness `truncated`. Для binary/нестрокового
 значения marker становится строковым wire value, а обязательный массив
 `row.truncated_cells` содержит zero-based position этой колонки. Массив для
 каждой row отсортирован, не содержит повторов и пуст, если обрезки нет; header
-остаётся неизменяемым descriptor и runtime-флагов не содержит. Driver всё же
-может один раз материализовать огромную ячейку; S1b обязан доказать предел RSS
-на `repeat('x', 50e6)`.
+остаётся неизменяемым descriptor и runtime-флагов не содержит. Нельзя сначала
+получить raw variable-width value в driver и затем обрезать: S1b4 показал RSS
+delta около 144 MiB для одной 50 MB cell против 0.9258 MiB Windows и
+1.1445 MiB iMac при server bound.
 
 Для NDJSON `byte_count` — число UTF-8 bytes header и успешно отправленных row
 records, включая LF separators, но без trailer; serializer заранее резервирует
@@ -744,10 +793,19 @@ streaming header.
 Это page-level результат. `complete` при `offset>0` ничего не утверждает о
 предыдущих страницах. Изменение target между OFFSET-запросами может дать
 повторы или пропуски; snapshot между HTTP requests в v1 не удерживается.
-`truncated` — успешный, но non-final datasource block: он не утверждает, что
-source исчерпан. Даже если причиной был только `cell_cap` на физически последнем
-block, клиент оставляет row count неизвестным; следующий пустой block даст
-`complete_empty` и установит точную границу.
+Финальность определяется `truncation_reasons`, а не одним completeness:
+
+- `row_cap` — terminal: клиент принимает rows, ставит
+  `lastRow=offset+row_count` (на последовательной выдаче это effective
+  `row_cap`) и больше не запрашивает этот result;
+- `page_size` или `byte_cap` без `row_cap` — nonterminal при положительном
+  progress; следующий request начинает с `offset+row_count`;
+- один `cell_cap` без `page_size`, `row_cap` и `byte_cap` означает, что source
+  исчерпан, поэтому block terminal с `lastRow=offset+row_count`; вместе с иной
+  причиной он наследует её terminal/nonterminal смысл.
+
+`page_size` и `row_cap` взаимоисключающие причины одной строки `cap+1`.
+`truncated` с нулевым progress запрещён как protocol failure.
 
 ## 8. NDJSON streaming contract
 
@@ -801,18 +859,24 @@ Datasource обрабатывает успешный trailer так:
 - `complete` принимает rows и передаёт AG Grid конечный
   `lastRow=offset+row_count`;
 - `complete_empty` передаёт `lastRow=offset` и завершает datasource;
-- `truncated` накапливает rows внутри текущего `getRows(startRow,endRow)`
-  и показывает truncation indicator. До заполнения всего grid block adapter
-  делает следующий bounded POST с `offset=startRow+accumulated_count`,
-  `page_size=endRow-startRow-accumulated_count`. Только полный grid block
-  передаётся success callback с unknown lastRow; EOF передаёт накопленный
-  неполный block с конечным lastRow. Ошибка отбрасывает весь текущий block.
-  Нулевой progress при truncated — protocol failure, без повторного запроса.
-  Abort/sort change отменяет всю последовательность запросов этого getRows.
+- `truncated/row_cap` принимает rows, показывает terminal cap indicator и
+  передаёт конечный `lastRow=offset+row_count`;
+- `truncated` только из-за `cell_cap` также terminal: rows принимаются с cell
+  indicator и конечным `lastRow`;
+- `truncated/page_size` или `truncated/byte_cap` накапливает rows внутри
+  текущего `getRows(startRow,endRow)` и показывает truncation indicator. До
+  заполнения grid block adapter делает следующий bounded POST с
+  `offset=startRow+accumulated_count` и оставшимся `page_size`. Только полный
+  block передаётся success callback с unknown `lastRow`; EOF передаёт
+  накопленный неполный block с конечным `lastRow`;
+- ошибка отбрасывает весь текущий block. Нулевой progress при nonterminal
+  truncated — protocol failure. Abort/sort change отменяет всю
+  последовательность; старый AG Grid request получает `failCallback()`, а
+  generation guard игнорирует его поздний completion.
 
-Следовательно, `truncated` сам по себе никогда не останавливает datasource и
-не вызывает fail callback. Остановка происходит только когда source исчерпан
-(`complete`/`complete_empty`) либо при error trailer/transport failure.
+Datasource останавливается на `complete`, `complete_empty`, terminal
+`truncated/row_cap`, terminal cell-only truncation либо error. Причины
+`page_size`/`byte_cap` сами по себе продолжают выдачу.
 
 Если ошибка произошла после header, HTTP status уже остаётся 200, но последняя
 валидная строка — error trailer:
@@ -841,7 +905,7 @@ waiter, освобождает уже занятый user slot и выполня
 UPDATE: `cancelled/cancelled` для disconnect/shutdown либо `failed/timeout` для
 overall deadline. Ни DNS/connect, ни pool reset в этой ветке нет. Гонку с
 выдачей lease выигрывает ровно одна сторона; после выдачи connection watcher
-вызывает `connection.cancel()` из отдельного execution context и выполняет
+вызывает `await connection.cancel_safe()` из отдельной asyncio task и выполняет
 полный cleanup ниже.
 
 Cleanup обязателен в следующем порядке:
@@ -865,14 +929,22 @@ target pool успешен без restart API. `run.status=cancelled`. Pool back
 `ROLLBACK`; исчезновение pid и пустая query не требуются. `/health/ready`
 проверяет assist pool и не является доказательством reuse target pool.
 
+Named cursor получает уникальное имя, связанное с `trace_id`; test harness
+запоминает это имя и backend PID. Во время fetch `pg_stat_activity.query`
+может содержать `FETCH FORWARD ... FROM "<cursor>"`, поэтому сопоставление не
+требует видимого исходного SELECT.
+
 ### 9.2 Graceful shutdown
 
-После SIGTERM admission gate атомарно переходит в `draining`; новые view,
+Process launcher перехватывает SIGTERM/Windows equivalent и передаёт событие
+приложению; стандартный signal handler uvicorn не начинает выход раньше
+приложения. Admission gate атомарно переходит в `draining`; новые view,
 preview, drill и export получают 503 и target connection не берётся. Уже
 активным runs даётся 30 секунд. Завершившиеся штатно сохраняют outcome; после
 30 секунд всем оставшимся посылается cancel с cause `shutdown`, они получают
-`run.status=cancelled`. Process должен завершиться не позднее 35 секунд от
-сигнала. Export подчиняется тем же правилам.
+`run.status=cancelled`. Только после drain/cancel и terminal updates launcher
+ставит `server.should_exit=true`. Process должен завершиться не позднее 35
+секунд от сигнала. Export и active extension asks подчиняются тем же правилам.
 
 ## 10. Schema drift
 
@@ -912,9 +984,11 @@ concurrent PUT/preview и проигрыш terminal CAS отмене/reaper не
 флаг. Для выборки используются `run_revision_started_idx` и
 `run_error_started_idx`; admin journal показывает исходный drift run.
 
-Canonical OID-to-name mapping остаётся обязательной пробой S1b: результат
-должен совпасть на Windows и iMac, включая built-ins и массив output. При
-refutation S1c меняет алгоритм fingerprint, а не молча принимает OID.
+S1b4 подтвердил разделение descriptor и bounded data projection, но не полный
+canonical OID-to-name mapping для built-ins, typmods, domains и массивов.
+S3b обязан проверить одинаковые canonical `{name, pg_type}` на Windows и iMac;
+OID в fingerprint не входит. Unsupported user/extension type отклоняется до
+header как `failed/driver`.
 
 ## 11. Жизненный цикл `run` и fail-closed
 
@@ -965,9 +1039,9 @@ Reaper страхует crashed worker. Каждая reaper-операция о�
 stable cutoff `operation_now - reaper_grace` и передаёт его параметром в SQL
 из `DATA_MODEL.md`; raw `clock_timestamp()` в predicate запрещён.
 
-Provisional `reaper_grace_ms=5000`. S1b должен подтвердить, что этого хватает
-для cancel + rollback + pool reset на обеих dev-машинах; S1c меняет число по
-измерению. Reaper пишет `aborted/deadline_reaper`, а не `cancelled`.
+`reaper_grace_ms=5000`. S1b3 подтвердил запас: raw-socket cancel p95
+27.3578 ms на Windows и 11.8627 ms на iMac, с закрытой transaction и успешным
+reuse target pool. Reaper пишет `aborted/deadline_reaper`, а не `cancelled`.
 
 ## 12. Error classes
 
@@ -1071,92 +1145,54 @@ run становится failed; клиент не должен импортир
 после закрытия потока всегда читает status endpoint и явно показывает
 truncation/error.
 
-## 14. Вопросы к пробам S1b
+## 14. Evidence S1b и обязательные product controls
 
-Каждый вопрос имеет наблюдаемый pass criterion; «не упало» без проверки
-результата не считается доказательством.
+Полная таблица «предположение → результат → изменение контракта» находится в
+`EVIDENCE.md`. Пробы не импортируются продуктом; доказанные свойства повторяются
+integration tests соответствующего слайса.
 
-1. **Tokenizer + pglast corpus.** Не менее 40 positive/negative cases покрывают
-   все states, nested block comments, dollar tags, casts, Unicode adjacency,
-   repeated names, `arr[:n]`, `arr[(:n)]`, terminal `;`/EOF comment, DML CTE,
-   INTO, locks, multiple statements, missing/unused parameter metadata и
-   forbidden left adjacency `x:p`/`1:p`/`é:p`, а также author `$1`/`$2`.
-   Positive controls содержат `SELECT 1 AS x$1` и `$n` внутри standard/E
-   strings, line/block comments и dollar quotes. Pass: каждая positive форма
-   принята, terminal trivia не попадает в embeddable forms, каждая negative
-   отклонена с ожидаемым исходным byte offset/message key; standalone native
-   placeholder, adjacency и metadata mismatch не создают исполняемый bind.
-2. **Psycopg `%`.** Выполнить SELECT с author parameters и без них: modulo,
-   LIKE, `%` внутри standard/E/dollar strings и comments; обе ветки проходят
-   через wrapper service mapping. Pass: PostgreSQL видит ровно исходный `%`,
-   mapping связывает author/service values, ни один valid control не получает
-   false reject.
-3. **Две SQL-формы.** Для каждого corpus case сравнить token spans bind/parse,
-   ordinals и server behavior. Pass: `parse_sql` имеет тот же AST shape, что
-   statement после psycopg binding, а Unicode position map возвращает исходный
-   colon/node.
-4. **Function names.** Проверить unqualified и `pg_catalog` deny names,
-   schema-qualified `public.dblink_exec`/`extensions.dblink`, quoted
-   identifiers и safe `reporting.pg_notify` с совпавшим leaf-name. Pass: все
-   `dblink` family cases отклонены независимо от schema, остальные deny cases
-   отклонены рекурсивно, safe qualified control принят.
-5. **Canonical pg_type и output wire.** Снять cursor description built-ins,
-   typmods, user/extension types и output arrays на Windows и iMac. Тем же
-   normalizer выполнить exact controls `date(1996, 7, 1)` и
-   `Decimal("1.25")`, затем реальный REF-1 с колонками `month date` и
-   `sales_amount numeric`. Pass: одинаковые `{name, pg_type}` дают одинаковый
-   fingerprint; OID различия не влияют; header REF-1 содержит соответственно
-   `wire_type=date` и `wire_type=decimal-string`, а exact row tokens равны
-   `"1996-07-01"` и `"1.25"`. Instrumented input JSON encoder в обоих местах —
-   `str`, не `date`/`Decimal`; negative control
-   `json.dumps(Decimal("1.25"))` падает с `TypeError`, но pipeline control
-   выдаёт строку. Каждый type из таблицы §4.1 имеет control, допустимый array
-   сохраняет shape/NULL, а user-defined type даёт JSON 502
-   `failed/driver/run.unsupported_output_type` до header.
-6. **READ ONLY/pool/cursor.** На Northwind выполнить `BEGIN READ ONLY`, все
-   `SET LOCAL`, named cursor и fetch batches. Отдельно снять bind values для
-   view/preview/drill и export. Pass: первые используют
-   `query_limit=min(page_size,row_cap)+1`, export — `row_cap+1`, при этом cursor
-   во всех режимах fetch-ит не более 500 строк; SELECT успешен, DML/DDL
-   rejected, после COMMIT/ROLLBACK тот же pool выполняет короткий query без
-   leaked transaction settings.
-7. **ASGI disconnect (M-CANCEL).** Реальный socket client рвёт долгий request;
-   отдельный case рвёт request во время ожидания user/connection slot. Pass за
-   ≤5 с: statement не active, transaction закрыта, тот же target pool
-   обслуживает короткий query, run cancelled; queued case не получает lease и
-   не запускает SQL, pid/query могут сохраниться.
-8. **Cell/byte memory.** `repeat('x', 50e6)` проходит serializer. Pass:
-   cell marker корректен, UTF-8 не повреждён, page truncated, peak RSS не выше
-   baseline +150 MiB, полная page не материализуется. NDJSON control впервые
-   обрезает non-string ячейку с индексом `k` не в первой row. Pass: статический
-   header не имеет runtime-флага, предыдущие rows содержат
-   `truncated_cells=[]`, поздняя row — `truncated_cells=[k]` и marker в
-   `values[k]`, trailer содержит `cell_cap` и `completeness=truncated`.
-   Отдельные export controls задают caps: (a) header помещается, первая bounded
-   row вместе с ним — нет; (b) source пуст и header помещается; (c) header и
-   первая row помещаются, следующая row — нет. Pass для (a): ни одного CSV byte,
-   JSON 422, `failed/byte_cap`, `row_count=0`; для (b): ровно header-only CSV и
-   `succeeded/complete_empty`; для (c): валидный CSV с одной data row и
-   `succeeded/truncated`. S9 повторяет эти три outcome как integration tests
-   endpoint и сверяет terminal state через `GET /runs/{trace_id}`.
-9. **NDJSON + AG Grid.** Mini-app использует unknown row count, block size 100,
-   reset при sort, stale-request cancellation и error trailer. Pass: partial
-   block без trailer не принимается, `cap+1` не уезжает в browser; успешный
-   `truncated` block принимается с truncation indicator и unknown `lastRow`,
-   после него запрашивается следующий offset. Datasource останавливается только
-   после `complete`/`complete_empty` либо error trailer.
-10. **Schema drift до header.** Изменить name/type target output после seal.
-    Pass: header/rows не отправлены, run=`failed/schema_drift`, seen hash
-    сохранён; после восстановления успешный run снимает derived catalog flag.
-11. **Deadline и reaper grace.** Отдельно истечь queue, statement и overall
-    deadlines, затем имитировать crashed worker. Pass: классы не смешиваются,
-    conditional UPDATE имеет одного победителя, измеренный cleanup помещается
-    в provisional grace 5 с либо S1c фиксирует большее доказанное число.
-12. **Large-page sort.** REF-3 на ×100k: wrapper использует validated identifiers,
-    `LIMIT cap+1`, OFFSET и обязательный composite tie-breaker; отдельный case
-    просит sort непосредственно по key-column. Pass: key всегда один раз и в
-    полном contract suffix, клиент получает ровно 500 rows и truncated при
-    `row_cap=500`, 501-я не сериализована; смена sort сбрасывает stale block.
+1. **Tokenizer, pglast и две SQL-формы — доказано.** 121 case и 233 tests PASS
+   на Windows и iMac, включая states, Unicode positions, DML CTE, locks,
+   multiple statements, deny-list, metadata mismatch и совпадение фактически
+   отправленного psycopg SQL с `parse_sql`. S3a переносит корпус целиком.
+2. **Psycopg `%` — доказано.** Авторский `%` удваивается только в `bind_sql`;
+   обе ветки с author binds и без них получают service mapping. S3a сохраняет
+   exact modulo/LIKE/string/comment controls.
+3. **Function false-positive control — доказано с fixture.** S3a создаёт
+   временную `reporting.pg_notify(text,text) IMMUTABLE` только privileged test
+   setup, выдаёт минимальный `EXECUTE`, выполняет server `EXPLAIN` и проверяет
+   teardown schema/function/grants даже после failure. Приложение fixture не
+   создаёт; AST-only исключения нет.
+4. **Canonical output types — частично доказано.** S1b4 подтвердил отдельный
+   descriptor и type-specific bounded projection. Полный OID-to-name/wire
+   corpus из §10.2, REF-1 и unsupported-type pre-header error остаются DoD S3b.
+5. **READ ONLY, pool, cursor и Windows loop — доказано.** На обеих машинах
+   прошли transaction GUC, named cursor и reuse. S2a ставит Selector policy до
+   создания Windows loop; S3b проверяет абсолютный `row_cap`,
+   `remaining_row_cap`, fetch ≤500 и export `row_cap+1`.
+6. **ASGI disconnect — доказано.** Direct cancel и raw-socket cases PASS на
+   обеих машинах. S3b использует `await cancel_safe()`, связывает run с cursor
+   name и backend PID, допускает active `FETCH`, закрывает transaction и
+   подтверждает reuse того же target pool по `M-CANCEL`.
+7. **Cell/byte memory — доказано для алгоритма.** S1b4 подтвердил SQL bound до
+   psycopg и точный Python UTF-8 cap: 50 MB cell дала RSS delta 0.9258 MiB на
+   Windows и 1.1445 MiB на iMac. S3b повторяет text/json/jsonb, bytea и array
+   expressions, descriptor fidelity, marker и `truncated_cells`; S9 повторяет
+   три CSV boundary outcome.
+8. **NDJSON browser adapter — доказано на Windows.** Шесть Playwright cases
+   подтвердили framing, unknown/final `lastRow`, sort reset, abort/stale guard,
+   terminal `row_cap` и клавиатуру. `page_size`/`byte_cap` продолжают выдачу при
+   progress; `row_cap` и cell-only truncation завершают datasource. S6a
+   повторяет это с product API и обязательным canonical JSON/base64url codec.
+9. **SQL ordering и schema drift — не доказаны synthetic UI.** S3b проверяет
+   validated identifiers, composite tie-breaker, absolute LIMIT/OFFSET и drift
+   до header; S6a проверяет browser reset/abort поверх реального endpoint.
+10. **Reaper grace — подтверждено.** `reaper_grace_ms=5000` имеет большой запас
+    против cancel p95 27.3578 ms Windows / 11.8627 ms iMac. S3b всё равно
+    проверяет гонку conditional terminal UPDATE с crashed-worker reaper.
+11. **Shutdown ownership — доказано.** Application-owned admission drain,
+    cancel после 30 s и только затем `server.should_exit` прошли на обеих
+    машинах; production lifecycle и active extension asks проверяет S14a.
 
 ## Изменения DATA_MODEL
 
@@ -1182,4 +1218,5 @@ truncation/error.
 - NDJSON framing, mid-stream errors, cancellation, drift и run ownership
   определены до уровня реализации;
 - export фиксирует CSV representation, formula guard и status lookup;
-- все недоказанные runtime assumptions вынесены в S1b с pass criteria.
+- результаты S1b и оставшиеся product integration controls разделены в §14 и
+  `EVIDENCE.md`; недоказанные свойства не считаются завершёнными.

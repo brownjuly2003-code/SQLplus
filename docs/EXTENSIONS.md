@@ -364,6 +364,12 @@ Disconnect browser отменяет pending provider operation. Если audit r
 создан, он заканчивается `cancelled/cancelled`; HTTP response обычно
 отсутствует. Timeout/failure не оставляет background retry/task.
 
+Application-owned shutdown сначала атомарно закрывает admission: новые asks
+получают 503 без provider send. Уже active asks входят в общий 30-second drain
+вместе с view/preview/drill/export; завершившиеся сохраняют свой outcome, а
+оставшиеся после deadline отменяются как `cancelled/cancelled`. Только после
+их cleanup и terminal updates launcher выставляет `server.should_exit`.
+
 ## 7. Error mapping и стадия audit
 
 Proxy не делает unaudited provider call. Для точного различения disabled/down

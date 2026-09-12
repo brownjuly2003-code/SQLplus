@@ -1,8 +1,10 @@
 # SQLplus v1 — индекс контрактов
 
-Статус: S1aR, design gate R1 PASS с отложенным R1-A07. Индекс предназначен для реализации
-S2a–S10 и проверки трассируемости. Он не заменяет документы-владельцы и не
-объявляет пробы S1b или приёмку продукта пройденными.
+Статус: S1c, evidence gate и целевой R1b PASS с отложенным R1-A07. Все 17
+расхождений проб и их disposition записаны в [EVIDENCE.md](EVIDENCE.md);
+ADR-C2=4, ADR-C5=5, Custom axis B=114, дан GO на S2a. Индекс предназначен для
+реализации S2a–S10 и проверки трассируемости. Он не заменяет
+документы-владельцы и не объявляет приёмку продукта пройденной.
 
 ## 1. Владельцы определений
 
@@ -167,7 +169,7 @@ registry — `enabled`, discovery — `kind`; diff — `against_revision_id`.
 | NDJSON Trailer | type=trailer, completeness, stats: {duration_ms,row_count,byte_count}, truncation_reasons, error | EXEC_PIPELINE §8 |
 | Stream error | error_class, message_key, retryable | EXEC_PIPELINE §§8, 12 |
 | Output wire_type | integer, integer-string, decimal-string, number, boolean, string, date, timestamp, timestamptz, uuid, base64, json-text, array&lt;wire_type(T)&gt; SQL NULL → JSON null | EXEC_PIPELINE §5.1 |
-| truncation_reasons | page_size, row_cap, byte_cap, cell_cap | EXEC_PIPELINE §§7–8 |
+| truncation_reasons | page_size, row_cap, byte_cap, cell_cap; `row_cap` и cell-only terminal, `page_size`/`byte_cap` nonterminal, `cell_cap` с другой причиной наследует её смысл | EXEC_PIPELINE §§7–8 |
 | UpstreamAskRequest | question, connection_context, draft_context | EXTENSIONS §4 |
 | DraftContext / SuggestedDraft | title, description, sql_text, parameters: ParameterSpec[] | EXTENSIONS §§4–5 |
 | ConnectionContext | dialect=postgresql, server_major, schemas, truncated | EXTENSIONS §4.3 |
@@ -253,7 +255,7 @@ SI-06, SI-08, SI-12, SI-18. API фиксирует guards каждого endpoin
 | max_concurrency | 4, admin range 1..32 | connection.max_concurrency |
 | max_concurrent_runs | 4, admin range 1..16 | Global admin config |
 | fetch_size | 500, уменьшается до оставшегося query_limit | Executor constant, не budget key |
-| reaper_grace_ms | 5000 provisional | EXEC_PIPELINE §11.3; подтверждение S1b/S1c |
+| reaper_grace_ms | 5000 | EXEC_PIPELINE §11.3; сохранено evidence gate S1c |
 | ext connect_timeout_ms / schema_context_timeout_ms / overall_timeout_ms | 3000 / 5000 / 30000 | EXTENSIONS §§6–7; fixed internal run budget |
 
 Payload caps NL принадлежат EXTENSIONS §§3–5: question 64 KiB, schema context
@@ -339,7 +341,7 @@ connection/extension/git_export/revision aggregates → SECURITY SI-14–SI-16,
 SEC-S2C-06/08 → operator → ACCEPTANCE S11/S14a. UI-3/UI-5/UI-8 относятся к
 общей оболочке всех семи экранов (SCREENS §11), отдельного API у них нет.
 
-## 7. Журнал сверки и R1
+## 7. Журнал сверки, R1 и S1c
 
 Typed parameter renderer — EXEC §§2/4 (canonical CAST); reset fragment и
 форма — API ResetLink / SCREENS §3; ext t0/decrypt — EXTENSIONS §§6–8.
@@ -364,4 +366,9 @@ S6b и блокирует chart/editor реализацию; причина и D
 Независимое R1: Astra xhigh по указанию владельца от 2026-09-12.
 Результат и disposition — docs/reviews/REVIEW_astra_R1.md: полный проход и
 focused verification завершены, 13 findings исправлены, A07 отложен в plan S6b.
-Открытых high нет. Runtime evidence gate S1c остаётся обязательным.
+Открытых high нет.
+
+S1c: пять spike README дали 17 расхождений, все отражены в
+[EVIDENCE.md](EVIDENCE.md) и документах-владельцах. R1b выполнен как целевой
+self-review по accuracy, coverage, evidence, plan consistency и format;
+ADR-C2=4 и ADR-C5=5 проходят kill-criteria, поэтому GO на S2a остаётся в силе.

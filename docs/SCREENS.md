@@ -71,6 +71,10 @@ wire type. В v1 в URL допустимы только parameters с `sensitivi
 `pii`/`secret` cells, raw rows, SQL, question, answer, tokens и credentials в
 URL, browser history и breadcrumb запрещены.
 
+S1b5 проверил reload только на упрощённом `column:direction` codec. Поэтому
+описанный canonical JSON/base64url codec, поле `nulls` и восстановление полного
+`params/sort/offset/path` остаются обязательным product Playwright control S6a.
+
 При запуске отчёта форма сначала меняет `params` и сбрасывает `offset=0` одним
 navigation commit. Infinite scroll обновляет `offset` через `replace`, чтобы
 не создавать history entry на каждый block. Сортировка обновляет `sort`,
@@ -312,12 +316,20 @@ tabs остаются сверху, AG Grid получает собственн�
 unknown row count; ECharts только из `chart_config`. `cacheBlockSize=100` по
 default API page. Новый sort отменяет старый fetch и запрашивает offset 0;
 partial block без trailer отбрасывается. `complete_empty` показывает
-`run.empty`. `truncated` принимает полученные rows, показывает
-`run.truncated`; adapter добирает диапазон текущего getRows несколькими POST
-по EXEC_PIPELINE §8 и передаёт полный grid block с unknown row count.
-Short response по byte_cap не сдвигает grid indices и не пропускает строки.
-Datasource завершается
-только при `complete`, `complete_empty` либо error trailer/transport failure.
+`run.empty`. `truncated` принимает полученные rows и показывает
+`run.truncated`, а финальность определяет по `truncation_reasons`:
+
+- `row_cap` terminal и задаёт конечный `lastRow=offset+row_count`;
+- один `cell_cap` без `page_size`, `row_cap` и `byte_cap` terminal, потому что
+  source исчерпан; вместе с другой причиной он наследует её смысл;
+- `page_size` или `byte_cap` без `row_cap` nonterminal при положительном
+  progress. Adapter добирает диапазон текущего `getRows` несколькими POST по
+  EXEC_PIPELINE §8 и передаёт полный grid block с unknown row count.
+
+Short response по `byte_cap` не сдвигает grid indices и не пропускает строки.
+Datasource завершается при `complete`, `complete_empty`, terminal
+`truncated/row_cap`, terminal cell-only truncation либо error
+trailer/transport failure.
 
 R1-A07: exact visualization/chart_config/column format schema ещё не задана;
 blocking DoD plan S6b требует закрыть её до реализации chart и формы S7a.
