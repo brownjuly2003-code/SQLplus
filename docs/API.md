@@ -142,6 +142,7 @@ requests не удерживается; `complete` относится к одн�
 | PUT | /api/v1/auth/password | session + CSRF | 200 | 400 invalid_request, 401 unauthenticated, 403 csrf, 503 service_unavailable |
 | POST | /api/v1/auth/password/reset | reset token | 204 | 400 invalid_request, 503 service_unavailable |
 | GET | /api/v1/reports | session + row ACL | 200 | 400 invalid_request, 401 unauthenticated, 503 service_unavailable |
+| GET | /api/v1/connections | author/admin + connection ACL | 200 | 400 invalid_request, 401 unauthenticated, 403 denied, 503 service_unavailable |
 | POST | /api/v1/reports | author/admin + connection ACL | 201 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 conflict, 503 service_unavailable |
 | GET | /api/v1/reports/{slug} | report ACL | 200 | 401 unauthenticated, 403 denied, 404 not_found, 503 service_unavailable |
 | GET | /api/v1/reports/{slug}/draft | author/admin + can_edit | 200 | 401 unauthenticated, 403 denied, 404 not_found, 503 service_unavailable |
@@ -151,6 +152,7 @@ requests не удерживается; `complete` относится к одн�
 | POST | /api/v1/reports/{slug}/publish | author/admin + can_publish + connection ACL | 200 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 conflict, 409 idempotency_conflict, 503 service_unavailable |
 | POST | /api/v1/reports/{slug}/retire | author/admin + can_publish + connection ACL | 200 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 conflict, 409 idempotency_conflict, 503 service_unavailable |
 | GET | /api/v1/reports/{slug}/acl | author/admin + can_manage_acl | 200 | 401 unauthenticated, 403 denied, 404 not_found, 503 service_unavailable |
+| GET | /api/v1/reports/{slug}/acl/principals | author/admin + can_manage_acl | 200 | 400 invalid_request, 401 unauthenticated, 403 denied, 404 not_found, 503 service_unavailable |
 | PUT | /api/v1/reports/{slug}/acl | author/admin + can_manage_acl | 200 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 conflict, 503 service_unavailable |
 | GET | /api/v1/reports/{slug}/history | author/admin + can_edit | 200 | 400 invalid_request, 401 unauthenticated, 403 denied, 404 not_found, 503 service_unavailable |
 | GET | /api/v1/reports/{slug}/revisions/{revision_id} | author/admin + can_edit | 200 | 401 unauthenticated, 403 denied, 404 not_found, 503 service_unavailable |
@@ -179,7 +181,8 @@ requests не удерживается; `complete` относится к одн�
 | PATCH | /api/v1/admin/extensions/{extension_id} | admin + CSRF | 200 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 conflict, 503 service_unavailable |
 | DELETE | /api/v1/admin/extensions/{extension_id} | admin + CSRF | 204 | 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 conflict, 503 service_unavailable |
 | POST | /api/v1/admin/retention/purge | admin + CSRF | 200 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 503 service_unavailable |
-| POST | /api/ext/{kind}/v1/ask | author/admin + enabled extension | 200 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 503 connection, 503 extension_unavailable, 503 service_unavailable |
+| GET | /api/v1/extensions | author/admin + enabled registry | 200 | 400 invalid_request, 401 unauthenticated, 403 denied, 503 service_unavailable |
+| POST | /api/ext/{kind}/v1/ask | author/admin + connection ACL + enabled extension | 200 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 503 connection, 503 extension_unavailable, 503 service_unavailable |
 | GET | /health/live | public | 200 | — |
 | GET | /health/ready | public | 200 | 503 service_unavailable |
 
@@ -452,6 +455,16 @@ Catalog invariant: viewer получает только reports с непуст�
 `{report: ReportCard, revision: RevisionView?}`. SQL draft читается только
 через authoring endpoint.
 
+Для выбора подключения перед Ask, в create-report и «Сохранить как черновик»
+существует отдельная безопасная проекция `ConnectionChoice`: обязательные
+`connection_id: id` и `name: string`. `GET /api/v1/connections` принимает
+optional `search`, `cursor`, `limit`, доступен только role author/admin и
+возвращает `200 Page<ConnectionChoice>` только для active connections с
+effective `connection_acl.can_use=true`; порядок —
+`lower(name),connection_id`. Host, database, username, grants, budgets и secret
+metadata не возвращаются. Viewer получает `403 denied`, а отсутствие доступных
+строк — пустую страницу, не отказ.
+
 ## Run и drill
 
 ### Request schemas
@@ -654,6 +667,12 @@ disclosure policy, поэтому даже privileged author не получае
 `can_manage_acl`, иначе `409 conflict`. Response:
 `{report_id: id, entries: ReportAclEntry[]}`.
 
+`AclPrincipalChoice` содержит обязательные `user_id`, `login`,
+`display_name`, `role`. Scoped-справочник возвращает только active users и не
+содержит auth/session fields. Query `search`, `cursor`, `limit` следует общей
+pagination; search ищет login/display_name, порядок —
+`lower(login),user_id`.
+
 `HistoryItem` содержит `revision: {revision_id, revision_no, sql_hash,
 param_contract_hash, schema_fingerprint, sealed_by, sealed_at, note}` и
 `publication_events: {event_id,action,actor_id,at,note}[]`.
@@ -675,6 +694,7 @@ arrays `parameters`, `columns`, `links`, `settings`; каждый element име
 | `POST /api/v1/reports/{slug}/publish` | session → CSRF → role author/admin → `can_publish` → connection `can_use` | `PublishRequest` + `Idempotency-Key` | `200 PublicationResult` | `invalid_request`, `unauthenticated`, `csrf`, `denied`, `not_found`, `conflict`, `idempotency_conflict`, `service_unavailable` |
 | `POST /api/v1/reports/{slug}/retire` | session → CSRF → role author/admin → `can_publish` → connection `can_use` | `RetireRequest` + `Idempotency-Key` | `200 PublicationResult` | Те же classes, что publish |
 | `GET /api/v1/reports/{slug}/acl` | session → role author/admin → `can_manage_acl` | Path slug | `200 {report_id,entries}` | `unauthenticated`, `denied`, `not_found`, `service_unavailable` |
+| `GET /api/v1/reports/{slug}/acl/principals` | session → role author/admin → `can_manage_acl`; справочник scoped к редактируемому report | Query `search`, `cursor`, `limit` | `200 Page<AclPrincipalChoice>` | `invalid_request`, `unauthenticated`, `denied`, `not_found`, `service_unavailable` |
 | `PUT /api/v1/reports/{slug}/acl` | session → CSRF → role author/admin → `can_manage_acl` | `PutReportAclRequest` | `200 {report_id,entries}` | `invalid_request`, `unauthenticated`, `csrf`, `denied`, `not_found`, `conflict`, `service_unavailable` |
 | `GET /api/v1/reports/{slug}/history` | session → role author/admin → `can_edit` | Query `cursor`, `limit` | `200 Page<HistoryItem>` | `invalid_request`, `unauthenticated`, `denied`, `not_found`, `service_unavailable` |
 | `GET /api/v1/reports/{slug}/revisions/{revision_id}` | session → role author/admin → `can_edit`; revision должна принадлежать slug | Path IDs | `200 RevisionDetail` | `unauthenticated`, `denied`, `not_found`, `service_unavailable` |
@@ -826,7 +846,13 @@ Admin namespace — единственный HTTP owner таблицы `extensio
 
 `CreateExtensionRequest` содержит `kind: nl`, `name`, `base_url` как
 обязательные fields, optional `enabled` (default false) и optional write-only
-`auth: object|null`. Non-null `auth` содержит ровно
+`auth: object|null`. `base_url` обязан разбираться как absolute `http`/`https`
+URL с непустым parsed hostname; URL-компоненты username и password должны оба
+отсутствовать, включая пустой userinfo delimiter. Нарушение даёт `400
+invalid_request` до записи row. Runtime делает URL-aware join: удаляет trailing
+`/` только из parsed path, добавляет `/v1/ask`, сохраняет исходный query после
+нового path и отбрасывает fragment; строковая конкатенация полного URL
+запрещена. Non-null `auth` содержит ровно
 `{"type":"bearer","token":"<non-empty string>"}`; единственный `type` v1 —
 `bearer`, а весь object шифруется в `extension.auth_ref`.
 `PatchExtensionRequest` допускает `name`, `base_url`, `enabled`, `auth`; хотя бы
@@ -863,33 +889,68 @@ Core v1 предоставляет guarded route, но реальная NL integ
 независимым треком X1. Несконфигурированное/disabled расширение не ломает
 остальной продукт.
 
+`EnabledExtension` содержит обязательные `extension_id`, `kind`, `name` и не
+содержит `base_url`, `auth_ref` или `auth_configured`. `GET
+/api/v1/extensions` принимает optional `kind`, `cursor`, `limit`, доступен
+только role author/admin и возвращает `200 Page<EnabledExtension>` из строк с
+`enabled=true`; порядок — `kind,lower(name),extension_id`. Сейчас допустим
+только `kind=nl`. Этот endpoint — единственный browser-сигнал для показа
+вкладки «Спросить»; admin CRUD не используется как discovery API.
+
 `ExtAskRequest`:
 
 | Поле | Тип | Обяз. | Контракт |
 |---|---|---:|---|
 | `extension_name` | string | да | Case-insensitive name внутри path `kind` |
 | `question` | string | да | Непустой UTF-8 text, до 64 KiB |
+| `connection_id` | id | да | Active connection с effective `connection_acl.can_use=true` |
 | `report_slug` | string? | нет | Optional draft context; требует `can_edit` на report |
 | `draft_version` | integer? | нет | Обязателен вместе с non-null `report_slug`; exact current version |
 
+До создания ext-run API вычисляет `params_hash` как lowercase SHA-256 от
+RFC 8785/JCS UTF-8 serialization validated `ExtAskRequest` после NFC. Object
+содержит ровно три обязательных поля и только присутствующие optional fields;
+wire types не меняются. Поэтому hash доступен до catalog projection;
+последующий server-built `connection_context` и весь `UpstreamAskRequest` в
+него не входят.
+
 После всех guards API вызывает `POST {base_url}/v1/ask`. JSON
-`UpstreamAskRequest` содержит ровно два обязательных поля:
+`UpstreamAskRequest` содержит ровно три обязательных поля:
 
 | Поле | Тип | Контракт |
 |---|---|---|
 | `question` | string | Точное validated значение `ExtAskRequest.question` |
+| `connection_context` | `ConnectionContext` | Server-built безопасная проекция выбранного target |
 | `draft_context` | object\|null | Null, если `report_slug` отсутствует; иначе draft exact `draft_version`, загруженный только после `can_edit` |
 
 Non-null `draft_context` содержит ровно `title`, `description`, `sql_text` и
-`parameters: ParameterSpec[]`. `kind`, `extension_name`, `report_slug`,
-`draft_version`, connection metadata, `columns`, `links`, rows и любые другие
-fields upstream не отправляются.
+`parameters: ParameterSpec[]`. При наличии draft его `connection_id` обязан
+совпасть с request `connection_id`, иначе `400 invalid_request` до provider
+call.
+
+`ConnectionContext` содержит ровно `dialect: postgresql`,
+`server_major: positive integer`, `schemas: SchemaContextSchema[]` и
+`truncated: boolean`. `SchemaContextSchema` содержит `name` и ordered
+`relations`; relation содержит `name`,
+`kind: table|view|materialized_view|foreign_table` и ordered `columns`;
+column содержит `name`, canonical `pg_type` и `nullable: boolean`. API строит
+эту проекцию bounded read-only catalog query под выбранной target role после
+connection ACL: не более 64 schemas, 512 relations и 8192 columns суммарно,
+не более 512 KiB canonical JSON. Порядок — canonical schema/relation name и
+column ordinal; достижение любого cap ставит `truncated=true`.
+
+`kind`, `extension_name`, `report_slug`, `draft_version`, `connection_id`,
+connection name/host/port/database/username/sslmode, grants/budgets,
+`schema_fingerprint`, functions, captured report `columns`, `links`, parameter
+runtime values, user/session/ACL fields, rows/cells и любые secrets upstream
+не отправляются. Catalog projection читает только metadata объектов, видимых
+target role, и никогда не читает user-table rows.
 
 Полный case-insensitive набор outbound headers:
 
 | Header | Когда | Значение |
 |---|---|---|
-| `Host` | всегда | Authority из configured `base_url` |
+| `Host` | всегда | Parsed hostname (IPv6 в `[]`) плюс `:port`, если port явно задан; userinfo отсутствует |
 | `Content-Length` | всегда | Decimal length exact UTF-8 JSON body в bytes |
 | `Content-Type` | всегда | `application/json; charset=utf-8` |
 | `Accept` | всегда | `application/json` |
@@ -902,27 +963,57 @@ Proxy строит headers заново; транспорт может сфор�
 `Referer`, `User-Agent`, `Forwarded`, `X-Forwarded-*` и любой не перечисленный
 header.
 
-`ExtAskResponse` содержит обязательные `trace_id`, `kind`,
-`extension_name`, `answer`, `suggested_draft`. `suggested_draft` nullable; при
-наличии содержит `title`, `description`, `sql_text`,
-`parameters: ParameterSpec[]`. Response сам ничего не сохраняет и никогда не
-исполняет suggested SQL; автор использует обычные create/PUT/preview endpoints.
+Outbound transport использует connect timeout 3000 ms и единый overall
+deadline 30000 ms от начала DNS до validation response. Автоматические retry
+запрещены: один browser request создаёт не более одного upstream POST. Client
+не может менять эти budgets. Полная stage/error semantics определена в
+`EXTENSIONS.md` §§6–7.
+
+Успешный upstream HTTP 200 возвращает `UpstreamAskResponse` с допустимыми
+top-level fields `answer` и optional nullable `suggested_draft`; unknown и
+duplicate fields запрещены. `answer` содержит обязательные `sql_text: string`,
+`explanation: string` и optional `warnings: string[]`; отсутствие warnings
+нормализуется в `[]`. Отсутствующий `suggested_draft` нормализуется в null;
+non-null object содержит обязательные `title`, `description`, `sql_text`,
+`parameters: ParameterSpec[]`, причём его `sql_text` побайтово совпадает с
+`answer.sql_text`.
+
+До materialization API ограничивает transfer-decoded upstream body 1 MiB
+(1 048 576 bytes); `Content-Encoding` допускается только absent/`identity`.
+После JSON parse действуют caps: `answer.sql_text` — 1..262144 UTF-8 bytes,
+`explanation` — до 65536 UTF-8 bytes, `warnings` — до 32 непустых строк по
+4096 UTF-8 bytes; non-null suggested draft — title 1..256 characters после
+trim, description до 65536 UTF-8 bytes и не более 128 `ParameterSpec`.
+Превышение любого cap — invalid upstream response: `503 connection`,
+`details.reason=invalid_response`, run=`failed/connection`.
+
+Browser `ExtAnswer` всегда содержит обязательные `sql_text: string`,
+`explanation: string` и `warnings: string[]`. `ExtAskResponse` содержит
+обязательные `trace_id`, `kind`, `extension_name`, `answer: ExtAnswer`,
+`suggested_draft`; последнее поле всегда присутствует и nullable. Response сам
+ничего не сохраняет и никогда не исполняет suggested SQL; browser отображает
+text escaped, а автор использует обычные create/PUT/preview endpoints.
 
 `POST /api/ext/{kind}/v1/ask`: guard session → CSRF → role author/admin →
-optional report `can_edit` → enabled extension. Success — `200
+optional report `can_edit` → selected active connection `can_use` → enabled
+extension. Success — `200
 ExtAskResponse`. Ошибки: `invalid_request`, `unauthenticated`, `csrf`,
 `denied`, `not_found`, `connection`, `extension_unavailable`,
 `service_unavailable`.
 
 Malformed path `kind` не совпадает с route и даёт `404 not_found`. Если
 well-formed kind/name не настроен, `details.reason=not_configured`; disabled
-даёт `disabled`; enabled, но `base_url` не отвечает, даёт `unreachable`. Все
-три lookup/service случая — JSON `503 extension_unavailable` до создания
-`run`, поэтому они не нарушают закрытый `run.error_class` domain. Успешно
-принятый upstream request может создать `run(kind=ext)`; его дальнейший
-network failure классифицируется как разрешённый model class `connection` и
-читается через status endpoint. `extension.auth_ref` никогда не передаётся
-browser и не логируется.
+даёт `disabled`; enabled, но DNS/connect/TLS не завершились до передачи
+request, даёт `unreachable`. Все три lookup/connect случая — JSON `503
+extension_unavailable` до создания `run`, поэтому они не нарушают закрытый
+`run.error_class` domain. После connect API вычисляет `params_hash` из
+validated `ExtAskRequest` и фиксирует `run(kind=ext)` до передачи HTTP request,
+с selected `connection_id`, затем под отдельным 5000 ms budget строит bounded
+catalog projection. Failure target metadata, последующий timeout/reset,
+upstream status не 200 или invalid response даёт JSON `503 connection`, а run
+— `failed/connection`; raw provider status/body не возвращается. Success даёт
+`succeeded/complete`. `extension.auth_ref` никогда не передаётся browser и не
+логируется.
 
 ## Health
 

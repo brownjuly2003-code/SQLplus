@@ -1,0 +1,599 @@
+# SQLplus v1 — контракт экранов
+
+Статус: контракт S1a5 до реализации frontend. Документ замораживает ровно
+семь экранов SQLplus v1, их маршруты, URL-state, роли, HTTP-вызовы и
+наблюдаемые состояния. Он предназначен для frontend/backend-разработчиков,
+reviewers и QA.
+
+Источники истины: `ARCHITECTURE.md` §§5, 6, 8, 9; `API.md`;
+`EXEC_PIPELINE.md`; `SECURITY.md`; `ACCEPTANCE.md` §§9–10. HTTP status,
+request/response schema и `error_class` определяет `API.md`; этот документ
+определяет только browser navigation и presentation. Слова «должен», «только»
+и «запрещено» нормативны.
+
+## 1. Замороженный набор и маршруты
+
+| № | Экран | TanStack Router path | Кто видит |
+|---:|---|---|---|
+| 1 | Login | `/login` | Anonymous; active session немедленно уходит на безопасный `redirect` или `/` |
+| 2 | Catalog | `/` | `viewer`, `author`, `admin`; строки уже отфильтрованы backend ACL |
+| 3 | Report | `/r/$slug` | Любая authenticated role с применимым `can_view`; unpublished metadata — только editor с `can_edit` |
+| 4 | Author editor | `/authoring/new`, `/authoring/$slug` | `author`/`admin`; existing report требует `can_edit`, отдельные действия — свои capabilities |
+| 5 | Revision history | `/authoring/$slug/history` | `author`/`admin` + `can_edit` |
+| 6 | Admin | `/admin/users`, `/admin/connections`, `/admin/runs`, `/admin/extensions` | Только `admin` |
+| 7 | «Спросить» | `/ask` | `author`/`admin`, только когда discovery вернул enabled `kind=nl` |
+
+`/403` и catch-all 404 — системные result pages, а не восьмой и девятый
+экраны. Links и ACL входят вкладками в Author editor; Revision history остаётся
+отдельным экраном из-за собственного списка, diff и rollback flow.
+
+### 1.1 Typed path и search schema
+
+Все route modules задают `validateSearch`; невалидный search не приводится
+молча к другому смыслу. Он показывает `route.invalid_search`, не вызывает
+execution API и предлагает удалить query string. Default values
+канонизируются и не записываются в URL.
+
+```ts
+type UrlScalar = string | number | boolean | null
+type UrlParams = Record<string, UrlScalar>
+type UrlSort = Array<{
+  column: string
+  direction: 'asc' | 'desc'
+  nulls: 'first' | 'last'
+}>
+type PathFrame = {
+  slug: string
+  params: UrlParams
+  sort: UrlSort
+  offset: number
+}
+```
+
+| Path | Search schema | Default и ограничение |
+|---|---|---|
+| `/login` | `{redirect?: string}` | Только same-origin path, начинающийся с `/`; иначе `/` |
+| `/` | `{folder?: string, status?: 'published'|'draft'|'retired', search?: string, cursor?: string}` | Пустые строки и первый cursor опускаются |
+| `/r/$slug` | `{params?: UrlParams, sort?: UrlSort, offset?: number, path?: PathFrame[]}` | `params={}`, sealed sort, `offset=0`, `path=[]`; `offset` — integer ≥ 0, `path.length ≤ 5` |
+| `/authoring/new` | `{connection_id?: id}` | ID остаётся decimal string; SQL/secret никогда не входят в URL |
+| `/authoring/$slug` | `{tab?: 'design'|'columns'|'visualization'|'links'|'acl', params?: UrlParams}` | `tab='design'`, `params={}`; params относятся только к Preview |
+| `/authoring/$slug/history` | `{cursor?: string, revision_id?: id, against_revision_id?: id}` | Выбранная revision и сторона diff shareable; default diff — с предыдущей revision |
+| `/admin/users` | `{role?: 'admin'|'author'|'viewer', is_active?: boolean, search?: string, cursor?: string}` | Exact API filters |
+| `/admin/connections` | `{is_active?: boolean, search?: string, cursor?: string, connection_id?: id}` | `connection_id` выбирает detail drawer, не раскрывает secret |
+| `/admin/runs` | `{user_id?: id, report_id?: id, connection_id?: id, status?: RunStatus, error_class?: string, completeness?: Completeness, trace_id?: uuid, started_from?: timestamp, started_to?: timestamp, cursor?: string}` | Exact API filters; timestamps RFC 3339 UTC |
+| `/admin/extensions` | `{enabled?: boolean, cursor?: string, extension_id?: id}` | `extension_id` выбирает detail drawer |
+| `/ask` | `{extension?: string, connection_id?: id, report_slug?: string, draft_version?: number}` | `connection_id` выбирается до ask; `report_slug` и positive integer `draft_version` присутствуют вместе, а context фиксирует ту же connection |
+
+Objects/arrays search-кодек TanStack Router сериализует как canonical JSON с
+base64url без padding. Decoder ограничивает decoded search 64 KiB. Ключи
+`params` сверяются с `RevisionView.parameters`; значения сериализуются в их
+wire type. В v1 в URL допустимы только parameters с `sensitivity=none`.
+`pii`/`secret` cells, raw rows, SQL, question, answer, tokens и credentials в
+URL, browser history и breadcrumb запрещены.
+
+При запуске отчёта форма сначала меняет `params` и сбрасывает `offset=0` одним
+navigation commit. Infinite scroll обновляет `offset` через `replace`, чтобы
+не создавать history entry на каждый block. Сортировка обновляет `sort`,
+сбрасывает block cache и `offset=0`, отменяет устаревший request. Drill делает
+`push`: текущие `slug/params/sort/offset` добавляются в `path`, а target
+становится текущим route. На глубине 5 следующий drill запрещён с
+`report.drill_depth_limit`; frontend никогда не отбрасывает старый frame
+молча. Browser Back и breadcrumb восстанавливают frame без локального store.
+
+## 2. Общая оболочка
+
+После login все экраны используют один shell. Header остаётся видимым, sidebar
+сворачивается, main landmark содержит единственный `h1`. Активная role влияет
+на видимость navigation, но не заменяет backend guard.
+
+```text
+┌────────────────────────────────────────────────────────────────────────────┐
+│ SQLplus   [⌘ Найти отчёт  Ctrl+K]        [light|dark|system]  [Имя ▾]      │
+├──────────────┬─────────────────────────────────────────────────────────────┤
+│ Каталог      │ Breadcrumb                                                  │
+│ Авторство *  │                                                             │
+│ Спросить  *  │                         main                                │
+│ Админка   ** │                                                             │
+└──────────────┴─────────────────────────────────────────────────────────────┘
+* author/admin и соответствующий discovery/ACL; ** только admin
+```
+
+- shadcn/ui: `Button`, `Input`, `Form`, `Dialog`, `AlertDialog`, `Sheet`,
+  `Tabs`, `Command`, `Breadcrumb`, `DropdownMenu`, `Select`, `Checkbox`,
+  `Switch`, `Tooltip`, `Skeleton`, `Alert`, `Toast` и semantic table wrappers.
+- Theme switch имеет modes `light`, `dark`, `system`, хранит выбор в
+  `localStorage` key `sqlplus-theme`, а `system` слушает
+  `prefers-color-scheme`. Все цвета идут только через shadcn tokens.
+- `Ctrl+K` всегда открывает `Command`; поиск вызывает ACL-filtered catalog и
+  никогда не показывает viewer draft/retired. `Escape` закрывает overlay,
+  focus возвращается инициатору. На macOS acceptance всё равно посылает
+  `Control+K`; `Meta+K` может быть дополнительным alias.
+- Первый tab stop — skip-link к `main`, затем header, breadcrumb, actions,
+  форма и content. Dialog/Sheet удерживает focus только пока открыт; после
+  mutation focus переходит к alert/toast или первому invalid field.
+- Динамические статусы объявляются через `aria-live="polite"`; destructive и
+  blocking errors — через `role="alert"`. ECharts canvas имеет accessible
+  name/description, а те же данные доступны в соседней таблице.
+- Desktop contract — viewport ≥1280 px. При меньшей ширине sidebar становится
+  Sheet, action rows переносятся, формы становятся одноколоночными; таблица не
+  превращается в cards и прокручивается по горизонтали внутри main.
+
+### 2.1 Shell HTTP calls
+
+| METHOD PATH | Когда вызывается |
+|---|---|
+| `GET /api/v1/auth/me` | Root loader каждого cold load; 401 очищает client auth state и ведёт на `/login?redirect=...` |
+| `GET /api/v1/auth/csrf` | После reload перед первой authenticated mutation, если token не сохранён только в memory; повтор после session rotation |
+| `POST /api/v1/auth/logout` | User подтверждает «Выйти»; затем cookie/client cache очищаются и открывается `/login` |
+| `POST /api/v1/auth/logout-all` | User подтверждает «Выйти на всех устройствах» |
+| `GET /api/v1/reports?search=...&limit=...` | Debounced Command search; cache key включает principal и filters |
+| `GET /api/v1/extensions?kind=nl&limit=100` | Только для `author`/`admin` при shell load; единственный сигнал показа `/ask` |
+
+### 2.2 User-visible message keys
+
+UI показывает стабильный key и локализованный текст, но не raw database,
+driver или provider message. `details.message_key` из API выбирает более
+точный key, а неизвестный key падает в безопасный `common.error`.
+
+| Key | Текст v1 |
+|---|---|
+| `common.loading` | «Загрузка…» |
+| `common.error` | «Не удалось выполнить действие. Код: {trace_id}.» |
+| `service.unavailable` | «SQLplus временно недоступен. Повторите позже.» |
+| `request.invalid` | «Запрос содержит неверные данные.» |
+| `route.invalid_search` | «Параметры ссылки неверны. Откройте экран без них.» |
+| `route.forbidden` | «Недостаточно прав для этого раздела.» |
+| `route.not_found` | «Страница не найдена.» |
+| `auth.invalid` | «Неверный логин или пароль.» |
+| `auth.locked` | «Вход временно заблокирован. Повторите позже.» |
+| `catalog.empty` | «Доступных отчётов нет.» |
+| `catalog.no_matches` | «По вашему запросу ничего не найдено.» |
+| `catalog.schema_drift` | «Схема источника изменилась.» |
+| `run.empty` | «По заданным параметрам строк нет.» |
+| `run.truncated` | «Показана не вся выборка. Уточните параметры или используйте экспорт.» |
+| `run.timeout` | «Превышено время выполнения. Измените параметры и повторите.» |
+| `run.denied` | «Недостаточно прав для этого действия.» |
+| `run.invalid_parameter` | «Проверьте параметр «{name}».» (`name=null` → «Проверьте параметры отчёта.») |
+| `run.schema_drift` | «Схема источника изменилась. Обратитесь к автору отчёта.» |
+| `run.queue_timeout` | «Очередь занята. Повторите позже.» |
+| `run.connection_unavailable` | «Источник данных недоступен. Повторите позже.» |
+| `run.unsupported_output_type` | «Отчёт вернул неподдерживаемый тип данных.» |
+| `run.driver_error` | «Источник не смог вернуть результат. Код: {trace_id}.» |
+| `run.byte_cap_too_small` | «Результат не помещается в установленный лимит.» |
+| `run.sql_rejected` | «SQL не прошёл проверку.» |
+| `draft.conflict` | «Черновик изменён в другой сессии. Перезагрузите его перед сохранением.» |
+| `run.draft_conflict` | «Версия черновика изменилась во время предпросмотра. Перезагрузите черновик и повторите.» |
+| `draft.empty_columns` | «Сначала выполните предпросмотр, чтобы захватить колонки.» |
+| `history.empty` | «У отчёта пока нет ревизий.» |
+| `admin.empty` | «Записей с такими фильтрами нет.» |
+| `extension.none_enabled` | «Доступных расширений нет.» |
+| `extension.no_suggestion` | «Ответ получен без черновика для сохранения.» |
+| `extension.unreachable` | «Сервис подсказок недоступен. Остальные разделы SQLplus работают.» |
+| `extension.timeout` | «Сервис подсказок не ответил за 30 секунд.» |
+| `extension.connection_context` | «Не удалось прочитать схему выбранного источника. Повторите позже.» |
+| `extension.upstream_error` | «Сервис подсказок вернул ошибку. Повторите позже.» |
+| `extension.invalid_response` | «Сервис подсказок вернул неподдерживаемый ответ.» |
+| `report.drill_depth_limit` | «Достигнута максимальная глубина переходов: 5.» |
+
+Для `503 connection` extension proxy frontend нормативно отображает
+`details.reason`: `unreachable` → `extension.unreachable`, `timeout` →
+`extension.timeout`, `connection_context` → `extension.connection_context`,
+`upstream_status` → `extension.upstream_error`, `invalid_response` →
+`extension.invalid_response`. Неизвестный reason остаётся `common.error`; raw
+provider status/body не показываются.
+
+### 2.3 Применимость обязательных состояний
+
+`—` означает, что экран не выполняет такой класс операции; он не должен
+имитировать это состояние. `schema drift` и `queue full` в Admin являются
+строками журнала, а не ошибками загрузки admin page.
+
+| Экран | loading | empty | truncated | timeout | denied | invalid parameter | schema drift | queue full | прочая error |
+|---|---|---|---|---|---|---|---|---|---|
+| Login | `common.loading` | — | — | — | — | `request.invalid` | — | — | `auth.invalid`, `auth.locked`, `service.unavailable` |
+| Catalog | `common.loading` | `catalog.empty` / `catalog.no_matches` | — | — | — | `request.invalid` | badge `catalog.schema_drift` | — | `common.error` |
+| Report | `common.loading` | `run.empty` | `run.truncated` | `run.timeout` | `run.denied` | `run.invalid_parameter` | `run.schema_drift` | `run.queue_timeout` | соответствующий `run.*`, затем `common.error` |
+| Author editor | `common.loading` | `draft.empty_columns` | `run.truncated` в Preview | `run.timeout` | `run.denied` | `run.invalid_parameter` | —: Preview захватывает новый fingerprint | `run.queue_timeout` | `draft.conflict`, `run.draft_conflict`, остальные `run.*`, `common.error` |
+| Revision history | `common.loading` | `history.empty` | — | — | `run.denied` | `request.invalid` | — | — | `common.error` |
+| Admin | `common.loading` | `admin.empty` | run-row `truncated` | connection test `run.timeout` | `route.forbidden` / `run.denied` | `request.invalid` | run-row `run.schema_drift` | run-row `run.queue_timeout` | `common.error` |
+| «Спросить» | `common.loading` | `extension.none_enabled` / `extension.no_suggestion` | — | `extension.timeout` | `run.denied` | `request.invalid` | — | — | `extension.unreachable`, `extension.connection_context`, `extension.upstream_error`, `extension.invalid_response`, `common.error` |
+
+## 3. Экран 1 — Login
+
+Назначение: создать новую server session без раскрытия существования login.
+Route: `/login`; search — только validated `redirect`. Роль до успеха —
+anonymous.
+
+```text
+┌────────────────────────────────────────────────────────────────────────────┐
+│                                  SQLplus                                   │
+│                         ┌──────────────────────┐                           │
+│                         │ Вход                 │                           │
+│                         │ Логин    [________]  │                           │
+│                         │ Пароль   [________]  │                           │
+│                         │ [ Войти ]            │                           │
+│                         │ alert / trace_id     │                           │
+│                         └──────────────────────┘                           │
+└────────────────────────────────────────────────────────────────────────────┘
+```
+
+Narrow: card занимает ширину viewport с 16 px gutters; порядок полей и кнопки
+не меняется.
+
+Компоненты: shadcn `Card`, `Form`, `Input`, `Label`, `Button`, `Alert`,
+`Skeleton`. Первый focus — login; `Tab` → password → submit; `Enter` submit.
+После 400/401/423 focus идёт в alert, затем возвращается к login; текст для
+unknown login и wrong password одинаков (`auth.invalid`).
+
+| METHOD PATH | Момент вызова |
+|---|---|
+| `GET /api/v1/auth/me` | Loader проверяет уже active session; при 200 route заменяется на безопасный redirect |
+| `POST /api/v1/auth/login` | Единственный submit формы; success сохраняет CSRF только в memory и делает `replace` на redirect/`/` |
+
+## 4. Экран 2 — Catalog
+
+Назначение: показать только доступные отчёты, folder/status/search и открыть
+один metadata-driven Report. Route `/`; URL-state точно соответствует filters
+таблицы §1.1. Viewer никогда не получает draft/retired; author/admin видит их
+только с `can_edit`.
+
+```text
+┌────────────────────────────────────────────────────────────────────────────┐
+│ Catalog                                      [ + Новый отчёт ] author/admin│
+├──────────────┬─────────────────────────────────────────────────────────────┤
+│ Folders      │ [Поиск________________] [Status ▾]                          │
+│ • Все        │ ┌──────────────────────┬──────────┬─────────┬─────────────┐ │
+│ • Sales      │ │ Название             │ Folder   │ Status  │ Состояние   │ │
+│ • Operations │ ├──────────────────────┼──────────┼─────────┼─────────────┤ │
+│              │ │ Продажи по месяцам   │ Sales    │ publish │ ready       │ │
+│              │ │ Заказы               │ Sales    │ draft   │ drift       │ │
+│              │ └──────────────────────┴──────────┴─────────┴─────────────┘ │
+│              │                                      [Показать ещё]        │
+└──────────────┴─────────────────────────────────────────────────────────────┘
+```
+
+Narrow: folders становятся `Select`, filters переносятся в две строки,
+catalog table прокручивается горизонтально. Компоненты: `Input`, `Select`,
+`Button`, `Badge`, `Skeleton`, `Alert`, semantic table; Command использует те
+же cards/cache.
+
+Focus: search → folder → status → first result → pagination/action. `ArrowUp`
+и `ArrowDown` двигают Command results; catalog rows остаются обычными links и
+активируются `Enter`. При изменении filter cursor удаляется. Drift — видимый
+badge `catalog.schema_drift`, не пустой список.
+
+| METHOD PATH | Момент вызова |
+|---|---|
+| `GET /api/v1/reports` | Loader и каждое debounced изменение `folder/status/search`; cursor — только «Показать ещё» |
+| `GET /api/v1/reports/{slug}` | Prefetch по focus/hover и затем loader Report; не используется для обхода list ACL |
+| `GET /api/v1/connections` | Только после перехода в create flow, не для viewer catalog |
+
+## 5. Экран 3 — Report
+
+Назначение: один metadata-driven renderer `/r/$slug` для любого report:
+параметры, Table/Chart, drill, breadcrumb, export и честные execution states.
+Route/search определены §1.1; SQL и per-report компоненты отсутствуют.
+
+```text
+┌────────────────────────────────────────────────────────────────────────────┐
+│ Catalog / Продажи / Заказы                    [Экспорт CSV] [Изменить *]   │
+├────────────────────────────────────────────────────────────────────────────┤
+│ Параметры: [from_date____] [to_date____]                 [ Выполнить ]     │
+│ [Таблица] [График]                                                        │
+│ ┌────────────────────────────────────────────────────────────────────────┐ │
+│ │ AG Grid: server blocks, sticky header, sortable columns               │ │
+│ │ month       category              sales_amount                        │ │
+│ │ 2026-01     Beverages ↗           12 345,67                           │ │
+│ └────────────────────────────────────────────────────────────────────────┘ │
+│ status / completeness / trace_id                                          │
+└────────────────────────────────────────────────────────────────────────────┘
+* только can_edit
+```
+
+Narrow: parameter form становится одной колонкой, actions уходят в overflow,
+tabs остаются сверху, AG Grid получает собственный horizontal scroll и высоту
+не менее 50 vh. Chart идёт под form и не заменяет доступную grid table.
+
+Компоненты: shadcn `Form`, typed inputs, `Button`, `Tabs`, `Breadcrumb`,
+`DropdownMenu`, `Alert`, `Toast`; AG Grid Community **Infinite Row Model** с
+unknown row count; ECharts только из `chart_config`. `cacheBlockSize=100` по
+default API page. Новый sort отменяет старый fetch и запрашивает offset 0;
+partial block без trailer отбрасывается. `complete_empty` показывает
+`run.empty`. `truncated` принимает полученные rows, показывает
+`run.truncated`, сохраняет unknown row count, не передаёт конечный `lastRow` и
+разрешает следующий block с `offset + row_count`. Datasource завершается
+только при `complete`, `complete_empty` либо error trailer/transport failure.
+
+Focus: breadcrumb → fields в `position` order → Выполнить → view tabs → grid →
+export. AG Grid использует стандартные arrows/Home/End/PageUp/PageDown.
+`Enter` на единственном link запускает drill; при нескольких links открывает
+keyboard menu; `Escape` закрывает его. После run focus остаётся на initiator,
+а alert объявляется live. NULL trigger не является link.
+
+| METHOD PATH | Момент вызова |
+|---|---|
+| `GET /api/v1/reports/{slug}` | Route loader получает card, capabilities и current `RevisionView`; revision null не запускает grid |
+| `POST /api/v1/reports/{slug}/run` | Submit параметров и каждый требуемый Infinite block; body берётся только из URL-state |
+| `POST /api/v1/reports/{slug}/drill` | Activation server-provided `links[]`; client отправляет только `source_revision_id`, `link_id`, row values и target paging/sort |
+| `POST /api/v1/reports/{slug}/export` | Явное подтверждение Export; button видим только при `can_export && export_allowed` |
+| `GET /api/v1/runs/{trace_id}` | После завершения download до принятия файла; terminal `succeeded` сообщает completeness, failed удаляет partial file |
+
+403 никогда не превращается в empty grid. 409 `schema_drift`, 503
+`queue_timeout` и 504 `timeout` используют отдельные keys из §2.2. Любой
+`trace_id` можно скопировать, но viewer не получает admin journal link.
+
+## 6. Экран 4 — Author editor
+
+Назначение: создать report и редактировать единственный mutable draft,
+выполнить Preview, захватить columns, настроить presentation/links/ACL, затем
+seal/publish. Routes `/authoring/new` и `/authoring/$slug`; вкладки `links` и
+`acl` находятся здесь. Роль `author`/`admin`; каждый existing report требует
+`can_edit`, publish и ACL дополнительно проверяют свои capabilities.
+
+```text
+┌────────────────────────────────────────────────────────────────────────────┐
+│ Author / sales_by_month_category        [Сохранить] [Preview] [Seal ▾]    │
+├───────────────────────────────┬────────────────────────────────────────────┤
+│ [Design][Columns][Chart]      │ Preview                                    │
+│ [Links][ACL]                  │ ┌────────────────────────────────────────┐ │
+│ SQL (CodeMirror 6)            │ │ AG Grid Community / honest state       │ │
+│ ┌───────────────────────────┐ │ └────────────────────────────────────────┘ │
+│ │ SELECT ... :from_date     │ │ schema fingerprint / warnings             │
+│ └───────────────────────────┘ │                                            │
+│ Parameters / sort / budgets   │                                            │
+└───────────────────────────────┴────────────────────────────────────────────┘
+```
+
+Narrow: editor и preview складываются вертикально; resizable split исчезает,
+tabs прокручиваются горизонтально. CodeMirror имеет минимум 12 строк, preview
+grid — собственный scroll. Компоненты: CodeMirror 6 PostgreSQL mode;
+`Tabs`, `Form`, `Input`, `Select`, `Checkbox`, `Table`, `Dialog`, `AlertDialog`,
+`Button`, `Alert`; AG Grid Community для Preview; ECharts preview для chart.
+
+`Ctrl+S` делает PUT draft, `Ctrl+Enter` — Preview после successful save;
+`Ctrl+K` остаётся global palette. Tab order начинается с title/actions, затем
+active tab. CodeMirror доступен как textbox с label. Validation focus идёт к
+первому field или SQL parser position. Seal, publish, retire и replacement ACL
+требуют confirm dialog; focus после успеха возвращается action и объявляет
+новую version/revision.
+
+| METHOD PATH | Момент вызова |
+|---|---|
+| `GET /api/v1/connections` | New-report loader и connection selector; только safe active `can_use` choices |
+| `POST /api/v1/reports` | Submit `/authoring/new`; success заменяет route на `/authoring/$slug` |
+| `GET /api/v1/reports/{slug}/draft` | Editor loader/reload после conflict |
+| `PUT /api/v1/reports/{slug}/draft` | Явное Save/Ctrl+S; full replacement с current `version` |
+| `POST /api/v1/reports/{slug}/preview` | Явное Preview/Ctrl+Enter после save; обновляет columns/fingerprint и показывает NDJSON result |
+| `POST /api/v1/reports/{slug}/seal` | Подтверждённый Seal после valid preview/sort/links; новый `Idempotency-Key` на semantic action |
+| `POST /api/v1/reports/{slug}/publish` | Подтверждённый Publish только при `can_publish`; replay использует тот же key/body |
+| `POST /api/v1/reports/{slug}/retire` | Подтверждённый Retire current publication при `can_publish` |
+| `GET /api/v1/reports?status=published&search=...` | Debounced target picker при первом открытии/поиске во вкладке Links |
+| `GET /api/v1/reports/{slug}` | После выбора target получает current param contract; target/mapping всё равно проверяет backend |
+| `GET /api/v1/reports/{slug}/acl` | Lazy load вкладки ACL при `can_manage_acl` |
+| `GET /api/v1/reports/{slug}/acl/principals` | Debounced active-user picker внутри ACL tab |
+| `PUT /api/v1/reports/{slug}/acl` | Подтверждённая полная замена ACL; 409 не меняет локальную source of truth |
+
+После SQL/parameter/column-shape change UI очищает captured preview state,
+пока сервер не вернёт новый draft/preview. Preview `truncated` — честное
+ограничение preview, не доказательство полного результата. PUT `409 conflict`
+показывает `draft.conflict`, а Preview `409 draft_conflict` — точный
+`run.draft_conflict`; оба блокируют повторную запись до reload/ручного merge.
+Editor всегда показывает предупреждение SI-01: author с `can_use` —
+privileged data principal.
+
+## 7. Экран 5 — Revision history
+
+Назначение: отдельный audit-oriented список immutable revisions, publication
+events, SQL/metadata diff и безопасный rollback в новый draft. Route
+`/authoring/$slug/history`; роль `author`/`admin` + `can_edit`.
+
+```text
+┌────────────────────────────────────────────────────────────────────────────┐
+│ Author / report / History                                  [К редактору]   │
+├──────────────────────────┬─────────────────────────────────────────────────┤
+│ r7  published  12 Sep    │ Diff r6 → r7                                   │
+│ r6  retired    11 Sep    │ ┌─────────────────────────────────────────────┐ │
+│ r5              9 Sep    │ │ - old SQL                                  │ │
+│ [Показать ещё]           │ │ + new SQL                                  │ │
+│                          │ └─────────────────────────────────────────────┘ │
+│                          │ parameters / columns / links / settings         │
+│                          │                           [Создать draft из r6] │
+└──────────────────────────┴─────────────────────────────────────────────────┘
+```
+
+Narrow: revision list становится верхним selector, diff — ниже; unified diff
+имеет horizontal scroll без изменения whitespace. Компоненты: `Breadcrumb`,
+`List`/semantic table, `Select`, CodeMirror 6 read-only diff, `Tabs`,
+`AlertDialog`, `Button`, `Badge`, `Skeleton`, `Alert`.
+
+Focus: revision list → against selector → diff tabs → rollback. Arrow keys в
+list выбирают row, Enter обновляет typed URL. Rollback dialog сообщает, что
+publication не изменится; после success route заменяется на editor и focus
+идёт к status alert.
+
+| METHOD PATH | Момент вызова |
+|---|---|
+| `GET /api/v1/reports/{slug}/history` | Loader и «Показать ещё» по cursor |
+| `GET /api/v1/reports/{slug}/revisions/{revision_id}` | Выбор revision для полного read-only detail |
+| `GET /api/v1/reports/{slug}/revisions/{revision_id}/diff` | После выбора revision/against; default against — previous |
+| `GET /api/v1/reports/{slug}/draft` | Перед rollback получает current optimistic version |
+| `POST /api/v1/reports/{slug}/rollback` | Явное подтверждение; создаёт новый draft workspace, не publish |
+
+Empty history — `history.empty`; 403 — отдельная Forbidden page, не пустой
+list. Diff всегда escaped text; ни одна revision не имеет write endpoint.
+
+## 8. Экран 6 — Admin
+
+Назначение: один admin shell с четырьмя route-tabs: Users, Connections, Runs,
+Extensions. Retention purge — action на Runs. Route guard проверяет role до
+загрузки данных; hidden menu не считается защитой.
+
+```text
+┌────────────────────────────────────────────────────────────────────────────┐
+│ Admin  [Users] [Connections] [Runs] [Extensions]                          │
+├────────────────────────────────────────────────────────────────────────────┤
+│ Filters: [search/status/error/...]                         [ + Создать ]   │
+│ ┌────────────────────────────────────────────────────────────────────────┐ │
+│ │ dense admin table / selected detail drawer                            │ │
+│ │ safe fields only; secret/auth shows «configured», never value         │ │
+│ └────────────────────────────────────────────────────────────────────────┘ │
+│ [Показать ещё]                                      status / trace_id      │
+└────────────────────────────────────────────────────────────────────────────┘
+```
+
+Narrow: route-tabs становятся scrollable tablist, filters открываются в Sheet,
+detail — full-width Sheet. Admin tables сохраняют columns и horizontal scroll.
+Компоненты: `Tabs`, `DataTable`/semantic table, `Form`, `Dialog`, `AlertDialog`,
+`Sheet`, `Badge`, `Input`, `Select`, `Switch`, `Button`, `Skeleton`, `Alert`,
+`Toast`. Secret/password/token inputs очищаются сразу после response и никогда
+не попадают в cache, URL или toast.
+
+Focus: route tab → filters → primary action → table → row actions → pagination.
+CRUD dialog получает initial focus на первом field; generated reset URL — на
+одноразовой read-only control с copy button и предупреждением. `Delete`
+никогда не является shortcut; disable/delete/purge требуют explicit dialog.
+
+### 8.1 Users calls
+
+| METHOD PATH | Момент вызова |
+|---|---|
+| `GET /api/v1/admin/users` | Route loader, filter change и cursor |
+| `POST /api/v1/admin/users` | Подтверждённое создание с write-only temporary password |
+| `PATCH /api/v1/admin/users/{user_id}` | Save display name/role/activity; deactivation/role change подтверждается |
+| `POST /api/v1/admin/users/{user_id}/reset-link` | Явный one-time reset action; URL показывается только в этом response |
+
+### 8.2 Connections calls
+
+| METHOD PATH | Момент вызова |
+|---|---|
+| `GET /api/v1/admin/connections` | Route loader, filter change и cursor |
+| `GET /api/v1/admin/connections/{connection_id}` | Открытие detail drawer |
+| `POST /api/v1/admin/connections` | Подтверждённое create; connection test + grant audit выполняет backend до commit |
+| `PATCH /api/v1/admin/connections/{connection_id}` | Save metadata/activity или paired credential rotation |
+| `POST /api/v1/admin/connections/{connection_id}/test` | Явное «Проверить»; timeout не скрывается как `ok=false` |
+| `POST /api/v1/admin/connections/{connection_id}/grant-audit` | Явное обновление audit; write capability — warning, не client reject |
+| `GET /api/v1/admin/connections/{connection_id}/acl` | Открытие ACL section detail drawer |
+| `PUT /api/v1/admin/connections/{connection_id}/acl` | Подтверждённая full replacement |
+
+### 8.3 Runs и retention calls
+
+| METHOD PATH | Момент вызова |
+|---|---|
+| `GET /api/v1/admin/runs` | Route loader и каждое validated filter/cursor change; строки показывают timeout, drift, queue, cancelled, aborted |
+| `GET /api/v1/runs/{trace_id}` | Открытие detail выбранного trace; тот же endpoint доступен owner вне Admin |
+| `POST /api/v1/admin/retention/purge` | Сначала explicit dry-run, затем отдельное подтверждение real batch; `has_more` требует нового user action |
+
+### 8.4 Extensions calls
+
+| METHOD PATH | Момент вызова |
+|---|---|
+| `GET /api/v1/admin/extensions` | Route loader, enabled filter и cursor; не используется shell discovery |
+| `GET /api/v1/admin/extensions/{extension_id}` | Открытие detail drawer |
+| `POST /api/v1/admin/extensions` | Подтверждённое create; bearer token write-only |
+| `PATCH /api/v1/admin/extensions/{extension_id}` | Save name/base URL/enabled/auth; `auth=null` только после clear confirmation |
+| `DELETE /api/v1/admin/extensions/{extension_id}` | Явное delete только disabled row; 409 оставляет row без изменений |
+
+Каждая empty table использует `admin.empty`. Author/viewer direct route получает
+403 result page и ни одного admin data request после role guard. Admin response
+показывает только `secret_configured`/`auth_configured`, никогда envelope или
+environment variable name.
+
+## 9. Экран 7 — «Спросить»
+
+Назначение: отправить вопрос enabled NL extension, показать недоверенный ответ
+и предложенный draft, а затем по отдельному подтверждению сохранить draft.
+Route `/ask`; роль `author`/`admin`. Loader без enabled `kind=nl` намеренно
+рендерит application 404 и navigation item отсутствует.
+
+```text
+┌────────────────────────────────────────────────────────────────────────────┐
+│ Спросить       [Extension ▾] [Connection ▾] [Новый | Context: report v7] │
+├────────────────────────────────────────────────────────────────────────────┤
+│ Вопрос                                                                    │
+│ ┌────────────────────────────────────────────────────────────────────────┐ │
+│ │ Покажи продажи по месяцам и категориям                                │ │
+│ └────────────────────────────────────────────────────────────────────────┘ │
+│                                                          [ Спросить ]     │
+│ Объяснение / warnings                                                      │
+│ ┌────────────── Предложенный черновик (не результат SQL) ────────────────┐ │
+│ │ title · SQL text · parameter specification table                       │ │
+│ └────────────────────────────────────────────────────────────────────────┘ │
+│                                           [Сохранить как черновик]         │
+└────────────────────────────────────────────────────────────────────────────┘
+```
+
+Narrow: selector, context и action идут вертикально; SQL block и parameter
+review table прокручиваются внутри viewport. Компоненты: `Textarea`, `Select`,
+`Button`, `Alert`, `Badge`, `Table`, CodeMirror 6 read-only SQL, `Dialog`,
+`Skeleton`. Ответ и SQL всегда escaped; provider markup не становится DOM.
+
+Focus: connection selector → question; `Ctrl+Enter` отправляет вопрос, Enter в
+textarea остаётся newline. После ответа focus идёт к answer heading, затем
+warnings, review table и Save. Save dialog требует slug для нового draft с уже
+выбранной connection либо подтверждает replacement текущего draft. Conflict
+возвращает focus в alert и не повторяет request автоматически.
+
+| METHOD PATH | Момент вызова |
+|---|---|
+| `GET /api/v1/extensions?kind=nl&limit=100` | Route loader и shell discovery; один enabled item выбирается автоматически, несколько дают selector |
+| `GET /api/v1/connections` | Route loader: safe connection selector до ask и destination нового draft |
+| `GET /api/v1/reports/{slug}/draft` | Только contextual mode; до ask проверяет доступ и exact current version |
+| `POST /api/ext/{kind}/v1/ask` | Явное «Спросить»/Ctrl+Enter; `kind=nl`, body содержит selected name/connection, question и optional slug/version |
+| `POST /api/v1/reports` | Save нового suggested draft: создаёт пустой report/draft на той же selected connection |
+| `PUT /api/v1/reports/{slug}/draft` | Save suggestion: full replacement с returned/current version; затем route открывает Author editor |
+
+Показанная «таблица» — review `suggested_draft` и его `ParameterSpec[]`, не
+строки target database. Ask response не содержит rows и не запускает SQL.
+«Сохранить как черновик» также не запускает Preview: для нового report клиент
+делает POST create на выбранной до ask connection, затем PUT draft; для
+context — PUT с exact version. SQL,
+parameters и presentation reset объединяются с server draft contract. Реальные
+columns/rows появляются только после отдельного Preview в Author editor.
+
+Disabled direct API call остаётся `503 extension_unavailable` с
+`details.reason=disabled`; browser `/ask` при том же состоянии — application
+404. Enabled-but-down оставляет экран доступным, показывает
+`extension.unreachable`/`extension.timeout`/`extension.connection_context`/
+`extension.upstream_error`/`extension.invalid_response`, не прячет Catalog и
+не влияет на `/health/ready`.
+
+## 10. 403 и 404 result pages
+
+- Forbidden page: path `/403` через internal router state, `h1` и
+  `route.forbidden`, buttons «В каталог» и «Назад». Она не называет hidden
+  resource и не повторяет запрос. API `403 csrf` внутри mutation остаётся
+  inline session/action error; API `403 denied` у route loader ведёт сюда.
+- Not Found page: catch-all path и `route.not_found`, buttons «В каталог» и
+  «Назад». Malformed `$slug`/ID, настоящий API 404 и disabled `/ask` используют
+  один вид; причина disabled не раскрывается через browser route.
+- Обе pages сохраняют global theme и skip-link, ставят focus на `h1`, не
+  вызывают resource API после terminal loader result и не считаются отдельными
+  product screens.
+
+## 11. Трассируемость acceptance к экранам
+
+Таблица содержит ровно восемь acceptance items и девять interface criteria.
+Measurement protocols, reference reports и ADR kill-criteria сюда намеренно не
+входят.
+
+| ID | Экран(ы) | Наблюдаемое покрытие |
+|---|---|---|
+| UX-1 | Author editor, Catalog, Report | Создание/preview/seal/publish через editor; новый slug появляется и рендерится общими catalog/report без frontend edit |
+| UX-2 | Catalog, Report | Viewer list/palette скрывает draft/retired; direct URL/run показывает 403, published открывается |
+| UX-3 | Author editor, Report | Links задаются в editor; Report отправляет только immutable `link_id`, подмена/чужая target даёт 403 |
+| UX-4 | Report | `params/sort/offset/path` полностью восстанавливают Back, breadcrumb и shared URL, depth ≤5 |
+| UX-5 | Report | Infinite Row Model получает bounded blocks, не сериализует весь 100k result и честно показывает truncation |
+| UX-6 | Report, Admin | Export той же published revision, затем terminal run status/completeness; journal доступен admin |
+| UX-7 | Report | Empty, timeout, invalid parameter и denied — четыре разные components/keys |
+| UX-8 | Login, Report, Author editor, Admin, «Спросить» | Session/CSRF/role/resource/connection guards остаются backend checks; hidden controls — только дополнение |
+| UI-1 | Report, Author editor | AG Grid Community Infinite Row Model в view и bounded Preview, reset/abort/truncated semantics |
+| UI-2 | Report | Typed URL-state открывает семантически тот же экран в новой вкладке |
+| UI-3 | Все семь экранов | light/dark/system через shadcn tokens; explicit themes доступны на каждом route |
+| UI-4 | Catalog, Report, global shell | `Ctrl+K` открывает ACL-filtered report search и keyboard navigation |
+| UI-5 | Все семь экранов | Осмысленный focus order; form/grid/navigation доступны без мыши; drill по Enter |
+| UI-6 | Report, Admin | Семь честных result states на Report; Admin journal сохраняет их error/completeness classes |
+| UI-7 | Report | Первый bounded block измеряется отдельно как client/server p95 по acceptance protocol |
+| UI-8 | Все семь экранов | Semantic landmarks/forms, visible focus, accessible grid/chart, WCAG 2.2 A/AA verification |
+| UI-9 | Catalog, Report, Author editor | Один `/r/$slug` строится из revision metadata; новый report не создаёт route/component/deploy |
+
+Статус: принято оркестратором по делегированию владельца (делегирование от 2026-09-10)
