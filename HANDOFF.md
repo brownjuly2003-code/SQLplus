@@ -1,7 +1,7 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-09-12. S1b2 завершён на Windows и Intel iMac.
-Следующий атомарный слайс — S1b3 (psycopg runtime + ASGI cancellation).
+Обновлено 2026-09-12. S1b3 завершён на Windows и Intel iMac.
+Следующий атомарный слайс — S1b4 (byte_cap/cell_cap и память).
 
 ## Проверенное состояние
 
@@ -13,6 +13,14 @@
   Intel Mac 0,5076 мс. Evidence: `spikes/sql_validation/README.md`.
 - Финальный S1b2 Mac snapshot `~/sqlplus_spikes/sql-validation-s1b2-20260912-run1`:
   `DONE status=0`; PG16 PID 24623 и чужой PG14 PID 9086 сохранились.
+- S1b3: async READ ONLY/SET LOCAL/named cursor, SQLSTATE 57014/25006,
+  20+20 direct cancel, 50 pool cleanup и 20 raw-socket M-CANCEL PASS на обеих
+  машинах. Socket p95: Windows 27,3578 мс, Mac 11,8627 мс; shutdown после
+  30 s drain: 30,2362/30,2758 с. Evidence: `spikes/exec_runtime/README.md`.
+- Финальный S1b3 Mac snapshot `~/sqlplus_spikes/exec-runtime-s1b3-20260912-run1`:
+  6 passed, Ruff clean, `DONE status=0`; PG16 PID 24623 и PG14 PID 9086
+  сохранились. S1c обязан использовать Selector loop на Windows,
+  `cancel_safe()` и application-owned signal/drain lifecycle.
 - Для Intel macOS закреплён `argon2-cffi-bindings==25.1.0`: у 26.1.0 нет
   wheel. Рекомендация для S1c — TypeScript 6.0.3; evidence и цифры в
   `spikes/toolchain/README.md`.
@@ -43,12 +51,12 @@
 S0a `8abf08d`, S0b `ae64950`, S0c `3aefc0d`;
 S1a1 `79496ea`, S1a2 `a3471b5`, S1a3 `3709dfe`,
 S1a4 `cdfa37a`, S1a5 `315b898`, S1aR `cdf060f`, S1b1 `d29ff7c`,
-S1b2 — текущий коммит.
+S1b2 `14af3b7`, S1b3 — текущий коммит.
 Описание результатов — `README.md`.
 
-## Следующая работа: S1b3
+## Следующая работа: S1b4
 
-Источник задания — S1b3 в `.myflow/tasks.json`, затем S1b4–S1b5 → S1c → S1d.
+Источник задания — S1b4 в `.myflow/tasks.json`, затем S1b5 → S1c → S1d.
 Не запускать старый MyFlow writer/config: исполнитель Codex, не Grok.
 S1b должен проверить уточнения R1: typed CAST, NULL и short grid blocks
 40+40+20 с EOF/error/abort controls (plan S1b, EXEC §§2/4/8).
