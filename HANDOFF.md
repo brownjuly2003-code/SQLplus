@@ -1,7 +1,7 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-09-12. S1b4 завершён на Windows и Intel iMac.
-Следующий атомарный слайс — S1b5 (AG Grid Infinite Row Model).
+Обновлено 2026-09-12. S1b5 завершён на Windows.
+Следующий атомарный слайс — S1c (evidence gate и go/no-go).
 
 ## Проверенное состояние
 
@@ -26,6 +26,12 @@
   MiB. Оба gate: 4 passed + Ruff; Mac snapshot
   `~/sqlplus_spikes/byte-cap-s1b4-20260912-run1`, `DONE status=0`, оба PID
   сохранены. S1c должен перенести variable-width bound в SQL wrapper.
+- S1b5: AG Grid Community 36.1 Infinite Row Model, exact NDJSON framing,
+  unknown/final `lastRow`, sort reset, AbortController + stale guard,
+  terminal row cap, keyboard focus и URL reload — 6 passed за 6,1 с на
+  Windows; TypeScript/Vite build и Ruff clean. Evidence:
+  `spikes/aggrid_infinite/README.md`. S1c должен разрешить конфликт terminal
+  `row_cap` с текущим nonterminal `truncated` в EXEC/SCREENS.
 - S1b1: Intel macOS требует `argon2-cffi-bindings==25.1.0`; выбран TypeScript
   6.0.3. Evidence и snapshot — `spikes/toolchain/README.md`.
 - Полный проход семи контрактов, ARCHITECTURE, plan, CONTRACTS_INDEX и один
@@ -50,15 +56,16 @@
 S0a `8abf08d`, S0b `ae64950`, S0c `3aefc0d`;
 S1a1 `79496ea`, S1a2 `a3471b5`, S1a3 `3709dfe`,
 S1a4 `cdfa37a`, S1a5 `315b898`, S1aR `cdf060f`, S1b1 `d29ff7c`,
-S1b2 `14af3b7`, S1b3 `5f677d3`, S1b4 — текущий коммит.
+S1b2 `14af3b7`, S1b3 `5f677d3`, S1b4 `a65fdd0`, S1b5 — текущий коммит.
 Описание результатов — `README.md`.
 
-## Следующая работа: S1b5
+## Следующая работа: S1c
 
-Источник задания — S1b5 в `.myflow/tasks.json`, затем S1c → S1d.
+Источник задания — S1c в `.myflow/tasks.json`, затем S1d.
 Не запускать старый MyFlow writer/config: исполнитель Codex, не Grok.
-S1b должен проверить уточнения R1: typed CAST, NULL и short grid blocks
-40+40+20 с EOF/error/abort controls (plan S1b, EXEC §§2/4/8).
+S1c должен свести все разделы «Расхождения с контрактами» из пяти spike
+README в `docs/EVIDENCE.md`, изменить owning contracts, пересчитать Custom
+axis B для C2/C5 и обновить plan/ADR/CONTRACTS_INDEX.
 Preview metadata/CAS regression controls — S4a; reset-mode — S5b;
 точная schema visualization/chart/format — обязательный gate перед S6b/S7a.
 До evidence gate и go на S1c код продукта в `api/` и `web/` не создавать.
