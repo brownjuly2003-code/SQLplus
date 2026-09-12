@@ -292,6 +292,26 @@ Access log reverse proxy также должен логировать route/path
 валидный CSRF, body и resource, изменено только проверяемое permission. Иначе
 403 не доказывает нужный guard.
 
+### 7.0 Когда проверка становится обязательной
+
+Префикс ID обозначает владельца инварианта. HTTP-сценарий становится
+обязательным после появления используемого API; ранний слайс проверяет
+свою зависимость на реальных данных `assist`. Полный HTTP control нельзя
+заменить ожидаемым 404 или заглушкой успешного executor.
+
+| ID / часть сценария | Раннее доказательство | Полный сценарий |
+|---|---|---|
+| SEC-S2B-06 | S2b: свой/чужой/отсутствующий CSRF на существующем auth mutator, с успешным control | S4a: порядок CSRF, report ACL и connection ACL на draft save |
+| SEC-S2C-01, SEC-S2C-02 | S2c: зависимость `can_use` с разрешением/отказом на реальных ACL; target не вызывается при отказе | S4a: HTTP save/preview и role/resource/connection guard order |
+| SEC-S2C-07 | S2c: независимые connection ACL зон A/B | S4a: успешный preview canary в A, отказ без обращения к B |
+| SEC-S2C-05: connection | S2c: connection CRUD/test и отсутствие secret в ответах/логах | S2c |
+| SEC-S2C-05: extension | S2c: общий secret codec на fixture envelope, HTTP n/a | S10: extension CRUD и отсутствие secret в ответах/логах |
+
+S2b проверяет password/role/activity revocation через существующий auth API
+и сервисную операцию изменения user; полный admin user HTTP-сценарий
+SEC-S2B-05/07 (PATCH, reset-link) повторяется в S10. Эта таблица устраняет
+опережающие требования F-S0a-16, сохраняя IDs и оба controls.
+
 ### 7.1 S2b — auth и sessions
 
 | ID | Предусловие | Действие | Ожидаемый HTTP status + `error_class` | Покрывает |
@@ -417,7 +437,7 @@ Access log reverse proxy также должен логировать route/path
 |---|---|---|---|---|
 | SEC-X1-01 | Viewer session и author control | POST `/api/ext/nl/v1/ask` | Author 200/—; viewer 403/`denied`; upstream на negative не вызван | SI-20 |
 | SEC-X1-02 | Author не имеет `can_edit` указанного report | Ask с `report_slug`/`draft_version` | 403/`denied`; draft/SQL не отправлены upstream | SI-02, SI-20 |
-| SEC-X1-03 | Stub записывает full body и case-insensitive header map; fixtures без/с extension auth и без/с разрешённым draft context; sentinels во всех исключённых fields и SQLplus credentials/log fields | Выполнить ask для каждого fixture | 200/—; body keys ровно `question,draft_context`, а non-null context keys ровно `title,description,sql_text,parameters`; headers ровно `Host,Content-Length,Content-Type,Accept,X-SQLplus-Trace-Id` плюс `Authorization` только в auth fixture; values совпадают с `API.md`, лишние sentinels отсутствуют; application logs не содержат question/answer/auth | SI-17, SI-20 |
+| SEC-X1-03 | Stub записывает full body и case-insensitive header map; fixtures без/с extension auth и без/с разрешённым draft context; sentinels во всех исключённых fields и SQLplus credentials/log fields | Выполнить ask для каждого fixture | 200/—; body keys ровно `question,connection_context,draft_context`; `connection_context` соответствует bounded `ConnectionContext` из `API.md`, а non-null `draft_context` keys ровно `title,description,sql_text,parameters`; headers ровно `Host,Content-Length,Content-Type,Accept,X-SQLplus-Trace-Id` плюс `Authorization` только в auth fixture; values совпадают с `API.md`, лишние sentinels отсутствуют; application logs не содержат question/answer/auth | SI-17, SI-20 |
 | SEC-X1-04 | Stub возвращает script markup, hostile SQL и misleading metadata | Получить answer/suggestion, ничего не подтверждать | 200/—; UI escaped; draft/target/run SQL не изменены и не исполнены; дальнейший save проходит обычные guards | SI-19, SI-20 |
 | SEC-X1-05 | Stub timeout/reset/invalid response; параллельно core route healthy | Выполнить ask и core request | Ask 503/`connection` либо `extension_unavailable` по стадии контракта; core 200/—, pool/readiness не повреждены | SI-20 |
 
@@ -482,6 +502,14 @@ S12 может ужесточить controls, но не ослаблять SI-01
 изменения архитектуры и повторного design review.
 
 ## 11. Решения и согласованность S1a4
+
+- 2026-09-12, подготовка S1aR: SEC-X1-03 согласован с тремя обязательными
+  полями `UpstreamAskRequest` из `API.md` и `EXTENSIONS.md` §4.2;
+  `connection_context` проверяется по bounded metadata contract.
+
+- 2026-09-12, подготовка S1aR: §7.0 разделяет раннюю проверку зависимостей
+  S2b/S2c и интеграционные сценарии S4a/S10; ранний слайс не требует
+  успешного preview до появления executor/API. R1 ещё не пройден.
 
 - Зафиксированы отсутствовавшие численные значения session policy:
   idle TTL 30 минут, absolute TTL 12 часов; idle refresh ограничен absolute

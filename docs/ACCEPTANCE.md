@@ -174,7 +174,7 @@ GROUP BY 1, 2, 3
 | `target` | `REF-2` (`orders_by_month_category` на той же базе) |
 | `label` | Заказы за месяц по категории |
 | `mode` | `navigate` |
-| `mapping` | `{"month": "month", "category_id": "category_id"}` — ключ = колонка источника, значение = имя параметра цели |
+| `mapping` | `{"month": "month", "category_id": "category_id"}` — ключ = имя параметра цели, значение = колонка источника (`API.md`, `LinkSpec`) |
 | `target_param_contract_hash` | hash контракта параметров опубликованной цели на момент seal источника (`ARCHITECTURE.md` §3.2, §5) |
 
 `chart_config` для S6b (API-фикстура) и S7a (форма автора; S1a/SCREENS.md может уточнить ключи, но не состав серии):
@@ -379,7 +379,7 @@ SQL-текст копий совпадает с каноном (до подст�
 | `acc_editor` | + | − | − |
 | `acc_viewer` / `acc_exporter` / `acc_pii` | − | − | − |
 
-Viewer запускает **published** без `can_use` (guard §4.2: `can_view` + published-ревизия). Preview и смена подключения — только с `can_use`. Негатив S2c: author без `can_use` → 403 на preview.
+Viewer запускает **published** без `can_use` (guard §4.2: `can_view` + published-ревизия). Preview и смена подключения — только с `can_use`. S2c проверяет зависимость connection ACL; HTTP save/preview с отказом 403 и положительным контролем проверяется в S4a.
 
 ### 5.4 Админка
 
@@ -426,13 +426,14 @@ GET без CSRF (безопасный метод) — шаг 3 не примен
 
 ### 6.2 iMac (чистые прогоны и RC)
 
-Фиксируется этим контрактом по `plan.md` S0a / ADR-001 / `archive/REVIEW_grok_prompt.md` и заданию S0a. Точный marketing name CPU дописывается в журнал при первом S0b по ssh (`sysctl -n machdep.cpu.brand_string` и `hw.memsize`) — это уточнение железа, не пересмотр порогов.
+Уточнено по SSH-замерам S0b от 2026-09-11, сохранённым в `env/README.md` (раздел «Железо iMac»): `sysctl -n machdep.cpu.brand_string`, `sysctl -n hw.memsize` и версия macOS. Это уточнение железа, не пересмотр порогов.
 
 | поле | значение |
 |---|---|
-| ОС | macOS 13.7 |
-| архит. | x86_64 (Intel i5) |
-| RAM | 8 GB |
+| ОС | macOS 13.7.8 |
+| архит. | x86_64 |
+| CPU | Intel(R) Core(TM) i5-7500 CPU @ 3.40GHz |
+| RAM | 8 589 934 592 байт = 8 GiB |
 | PostgreSQL | Postgres.app 16.15 (ADR-001: macOS 10.15+ поддерживается) |
 | Docker / Homebrew PG | не используются (`ARCHITECTURE.md` §0.5) |
 
@@ -473,7 +474,7 @@ Pass, если неравенство верно **и** ответ не соде
 
 ### 7.3 Отмена (`M-CANCEL`)
 
-Источник порога 5 с: `plan.md` S3b («обрыв клиента → запрос исчезает из `pg_stat_activity` ≤ 5 с и соединение возвращено в пул»). Проба S1b — ASGI-over-socket. Формулировка плана операционализируется ниже: в PostgreSQL колонка `pg_stat_activity.query` хранит текст **последнего** запроса и у соединения со `state='idle'`; после `cancel` + `ROLLBACK` пуловый backend часто остаётся в `pg_stat_activity` с `query='ROLLBACK'` или с текстом отменённого statement. Требовать пустой `query` или исчезновения pid нельзя: штатная очистка соединения этому не удовлетворяет.
+Источник порога 5 с: `plan.md` S3b, согласованный с этим протоколом в S1aR. Проба S1b — ASGI-over-socket. Проверяются прекращение statement, отсутствие транзакции и повторное использование того же пула: в PostgreSQL колонка `pg_stat_activity.query` хранит текст **последнего** запроса и у соединения со `state='idle'`; после `cancel` + `ROLLBACK` пуловый backend часто остаётся в `pg_stat_activity` с `query='ROLLBACK'` или с текстом отменённого statement. Требовать пустой `query` или исчезновения pid нельзя: штатная очистка соединения этому не удовлетворяет.
 
 1. Запустить запрос, который живёт заведомо дольше 5 с (`pg_sleep` в бюджете не запрещён, `ARCHITECTURE.md` §4.1; либо тяжёлый SELECT).
 2. Зафиксировать `pid` backend в `pg_stat_activity`: `state` в (`active`, `fastpath function call`), `query` — отменяемый statement, `xact_start IS NOT NULL`.
@@ -639,7 +640,7 @@ S1a обязан записать дефолты в `docs/EXEC_PIPELINE.md`. Д�
 - **Процедура S5b** (каталог, без экрана отчёта). Draft `ux2_hidden` создаётся **API S4a** (UI `/authoring` ещё нет). `acc_viewer`: каталог не содержит `ux2_hidden`; поиск и `Ctrl+K` не находят. `acc_author` тот же draft в каталоге видит. Прямой `/r/$slug` и `POST .../run` в S5b не требуются (экрана отчёта нет; DoD S5b — заглушка).
 - **Процедура S6a** (экран отчёта).
   1. Draft `ux2_hidden` (API; не publish) — тот же или новый.
-  2. `acc_viewer` открывает `/r/ux2_hidden` (GET) → отказ (`denied` / HTTP 403), не пустой грид. `POST .../run` той же slug — по шаблону §5.5: контроль `acc_author` (draft + `can_edit`) успешен; негатив `acc_viewer` с валидными session+CSRF и тем же телом → 403 `denied`.
+  2. `acc_viewer` открывает `/r/ux2_hidden` → UI отказа по `403 denied` от metadata API, не пустой грид. `POST .../run` этой draft-only slug при валидных session+CSRF → `403 denied` и для viewer, и для author с `can_edit`: `/run` исполняет только published. Положительный контроль — шаг 3 на том же slug и с тем же `RunRequest` после publish; меняется только publication state. Доступ author к draft отдельно доказывает `/preview` в S4a, он не служит успешным control для `/run`.
   3. Автор публикует (API S4b, к S6a уже есть); viewer видит и запускает. Автор публикует новую ревизию: старая retired не запускается как published (viewer ходит в `published_revision_id`).
 - **S5b явно не доказывает:** GET `/r/$slug`, `POST .../run`, полный publish S4b.
 - **Порог.** S5b: нет утечки draft в каталоге и палитре. S6a: нет утечки draft прямым URL и POST run; после publish — виден только published. Состояние UI отказа отличимо от пустого результата (UX-7).
@@ -650,14 +651,14 @@ S1a обязан записать дефолты в `docs/EXEC_PIPELINE.md`. Д�
 ### UX-3 — Drill только по `revision_link`; произвольный target → 403
 
 - **plan.md:** п.3. Термин v1 `report_link` заменён на `revision_link` (`ARCHITECTURE.md` §3.2, §5).
-- **Утверждение.** Переход drill выполняется, только если backend подтвердил: source revision published, target report published, `target_param_contract_hash` совпадает с текущим контрактом цели. Подмена target/mapping → `denied` (HTTP 403).
+- **Утверждение.** Переход drill выполняется, только если backend подтвердил: source revision published, target report published, `target_param_contract_hash` совпадает с текущим контрактом цели. Target и mapping берутся только из immutable link. Чужой `link_id` → `403 denied`; добавление запрещённых DTO fields `target`/`mapping` → `400 invalid_request` до execution (`API.md`, `DrillRequest`).
 - **Процедура.** Предусловие: связи канона созданы в S7b (§4.4). S6a/S6b/S7a этот пункт не закрывают.
   1. `acc_viewer`, канон, сценарий §3.2 шаги 1–3: переходы `REF-1` → `REF-2` → `REF-3` успешны, `run.kind=drill`.
-  2. Подмена по шаблону §5.5: сначала контроль — штатный drill `REF-1` → `REF-2` с валидными session+CSRF+телом успешен. Затем тот же запрос, валидные session+CSRF, тело то же кроме target slug / id (существующий отчёт **без** `revision_link` с этой ревизии, в т.ч. сам `REF-3` напрямую с `REF-1`). Ожидание: 403, `error_class=denied`, переход не выполнен.
-  3. Подмена `mapping` (например `order_id` ← чужая колонка) при верном target, валидные session+CSRF → 403 `denied`.
+  2. Сначала контроль — штатный drill `REF-1` → `REF-2` с валидными session+CSRF+телом успешен. Затем изменить только `link_id` на существующую связь `REF-2` → `REF-3`, не принадлежащую source revision `REF-1`. Ожидание: `403 denied`, target не вызван (`SEC-S8-01`). Отдельно снять только target `can_view` у control principal: тот же валидный link даёт `403 denied` (`SEC-S8-02`).
+  3. К успешному control request добавить `target` либо `mapping` (например `order_id` ← чужая колонка). Валидные session+CSRF; результат `400 invalid_request`, target не вызван. Это проверка DTO, а не доказательство ACL. Произвольная target slug в URL не создаёт разрешённую связь.
   4. NULL в ключе триггера → ссылка не строится (`ARCHITECTURE.md` §5). На эталонах PK NOT NULL; S8 использует отдельный fixture-SELECT с `LEFT JOIN`, дающий NULL в триггере, не ломая три эталона.
   5. Публикация новой ревизии цели с другим `param_contract_hash` при живом источнике → 409 с перечнем источников (`plan.md` S8). API-блок 409 существует с S4b; этот шаг — сценарий на эталонах.
-- **Порог.** Шаги 1 pass; 2–3 — 403 `denied`; 5 — 409. Клиентская подмена URL недостаточна для успеха.
+- **Порог.** Шаг 1 pass; 2 — `403 denied`; 3 — `400 invalid_request`; 5 — 409. Ни один отрицательный case не обращается к target. Клиентская подмена URL недостаточна для успеха.
 - **Протокол.** Нет.
 - **Слайсы.** S8 (DoD п.3, 4). Предусловие S7b (связи). S7a связи не создаёт.
 - **Тип.** Playwright (шаг 1, UI 403) + pytest (подмена тела запроса).
@@ -732,22 +733,23 @@ S1a обязан записать дефолты в `docs/EXEC_PIPELINE.md`. Д�
 - **Процедура S2b** (сессия и CSRF, не `report_acl`).
   1. Запрос без cookie → 401 (`plan.md` S2b).
   2. CSRF без токена (или с чужим) на изменяющем запросе при сессии **с** правом → 403 (`plan.md` S2b). Этот 403 не доказывает ACL.
-- **Процедура S2c** (preview / `can_use`). По шаблону §5.5. Контроль: `acc_author` с `connection_acl.can_use` на `conn_nw` → preview 2xx. Негатив: author без `can_use`, валидные session+CSRF → 403 `denied` (`plan.md` S2c).
+- **Процедура S2c** (зависимость `can_use`, без preview API). На реальных `connection_acl` из `assist` вызвать серверную проверку доступа для `acc_author` и `conn_nw`: с правом — допуск; после снятия только `can_use` — отказ `denied`. Проверить отсутствие обращения к цели при отказе. Это проверка зависимости, HTTP n/a; успешное исполнение SQL не требуется. Полный шаблон §5.5 для HTTP применяется в S4a.
+- **Процедура S4a** (save/preview и `can_use`). По шаблону §5.5: `acc_author` имеет `can_edit` и `can_use`, валидные session+CSRF, валидный draft и SQL → save 200 и preview 200 с успешным trailer. Снять только `can_use`, повторить каждый запрос с актуальной версией draft → 403/`denied`, обращений к цели нет. Отдельные cases снимают только `can_edit`. Проверить также порядок CSRF → role → report ACL → connection ACL (`SEC-S2B-06`, `SEC-S2C-01/02/07`, `SEC-S4A-04`).
 - **Процедура S4b** (publish ACL). По шаблону §5.5. Контроль: `acc_author` (`can_publish`) → 2xx. Негатив: `acc_editor` (`can_edit`, нет `can_publish`), валидные session+CSRF → 403 (`plan.md` S4b).
 - **Процедура S6a** (экран отчёта: view / run / ACL / CSRF). Все изменяющие негативы — по шаблону §5.5.
   1. `POST .../run` published slug без `can_view`. Контроль: `acc_viewer` с `can_view` → грид 2xx. Негатив: principal без `can_view` на этот slug, валидные session+CSRF, то же тело → 403 `denied`.
-  2. `POST .../run` draft slug. Контроль: `acc_author` (`can_edit`) → успех. Негатив: `acc_viewer`, валидные session+CSRF, то же тело → 403 `denied`.
+  2. `POST .../run` draft-only slug: viewer и author с `can_edit` получают `403 denied`. Положительный контроль — тот же principal, slug, ACL и тело после publish (UX-2, S6a шаг 3). Это проверка publication state, а не смены права; `/preview` не заменяет control `/run`.
   3. CSRF на `POST .../run` при сессии с правом, без токена или с чужим → 403. Отдельно от шагов 1–2; этот 403 не доказывает ACL.
   4. Подмена `sort` на колонку с `sortable=false` / произвольное имя при валидных session+CSRF → отказ, не SQL-инъекция (`ARCHITECTURE.md` §4.3, §7). Контракт колонки, не ACL.
   5. UI-дополнение (не замена): отсутствие пункта меню, на который нет права, не отменяет шаги 1–4. Кнопки экспорта в S6a нет и быть не должно: экспорта ещё нет.
-- **S6a явно не доказывает:** успешный экспорт и 403 без `can_export` (эндпоинта `POST /export` нет до S9); `/admin/*` (S10); preview / `can_use` (S2c); publish без `can_publish` (S4b); drill-подмена target (S8).
+- **S6a явно не доказывает:** успешный экспорт и 403 без `can_export` (эндпоинта `POST /export` нет до S9); `/admin/*` (S10); preview / `can_use` (S4a); publish без `can_publish` (S4b); drill-подмена target (S8).
 - **Процедура S9** (экспорт). По шаблону §5.5.
   1. UI-дополнение: `acc_viewer` — кнопки экспорта нет.
   2. `POST /reports/{slug}/export`. Контроль: `acc_exporter`, валидные session+CSRF+тело → поток 2xx (совмещается с UX-6 шагом 1). Негатив: `acc_viewer`, валидные session+CSRF, то же тело → 403 `denied`, файла нет.
 - **Процедура S10** (админка). Контроль: `acc_admin` → `/admin/*` 200. Негатив: `acc_author` и `acc_viewer` → 403, пункт меню скрыт (`plan.md` S10).
 - **Порог.** На каждом слайсе — только свои шаги. Негатив не возвращает строки данных цели. Успешный экспорт **не** является порогом S6a.
 - **Протокол.** Нет.
-- **Слайсы.** S6a (view/run на экране отчёта); S2b; S2c; S4b; S9 (экспорт); S10 (админка). S12 — adversarial-корпус, не первое доказательство.
+- **Слайсы.** S6a (view/run на экране отчёта); S2b; S2c; S4a; S4b; S9 (экспорт); S10 (админка). S12 — adversarial-корпус, не первое доказательство.
 - **Тип.** pytest (главное) + Playwright (скрытие пункта — дополнение, не замена).
 
 ---
@@ -940,9 +942,9 @@ Kill: балл ≤ 3 после S1c.
 | UX-1 | S7a | три канона через UI: SQL, параметры, preview, колонки, `sort_contract`, `chart_config` у REF-1, seal, publish; diff `web/` пуст | связи (S7b); drill (S8); CSV (S9); носители S6a/S6b | Playwright |
 | UX-2 | S4b | API-каталог по ACL и статусу; viewer API не видит draft | UI каталога; экран `/r/` | pytest |
 | UX-2 | S5b | каталог и палитра viewer не показывают draft (draft — API S4a) | GET `/r/`; `POST .../run`; полный publish S4b | Playwright |
-| UX-2 | S6a | GET `/r/draft` и `POST .../run` draft → 403; после publish viewer запускает | UI `/authoring` | Playwright + pytest (§5.5) |
+| UX-2 | S6a | `/r/draft` показывает отказ metadata API; `POST .../run` draft → 403 для всех ролей; после publish viewer запускает | UI `/authoring` | Playwright + pytest (§5.5) |
 | UX-3 | S7b | связи канона `REF-1`→`REF-2`→`REF-3` через редактор | drill-переход; 403 подмены target | Playwright |
-| UX-3 | S8 | сценарий §3.2; подмена target/mapping → 403; NULL без ссылки; 409 контракта; pii не триггер | создание связей (уже S7b) | Playwright + pytest (§5.5) |
+| UX-3 | S8 | сценарий §3.2; чужой link/нет target ACL → 403; unknown target/mapping fields → 400; NULL без ссылки; 409 контракта; pii не триггер | создание связей (уже S7b) | Playwright + pytest (§5.5) |
 | UX-4 | S6a | URL: params/sort/offset без `path`; новая вкладка — тот же экран | Back после drill; breadcrumb; `path` | Playwright |
 | UX-4 | S8 | Back×2, breadcrumb, `path` ≤ 5, URL коллеги | — | Playwright |
 | UX-5 | S3b | `row_cap=500` → ровно 500 строк и `truncated`; 501 = fail | грид; браузер | pytest |
@@ -952,9 +954,10 @@ Kill: балл ≤ 3 после S1c.
 | UX-7 | S6a | четыре исхода v1 на `/r/$slug`: пусто, timeout, `invalid_parameter`, `denied` (ACL/draft) | drill `denied` (S8); `queue_timeout`; экспорт 403 | Playwright + pytest |
 | UX-7 | S6b | те же четыре как часть семи UI-состояний (UI-6) | нагрузка очереди S13 | Playwright |
 | UX-8 | S2b | 401 без cookie; CSRF 403 | `report_acl`; экспорт | pytest |
-| UX-8 | S2c | preview без `can_use` → 403 | экран отчёта viewer | pytest (§5.5) |
+| UX-8 | S2c | зависимость connection ACL: с `can_use` допуск, без него `denied`, target не вызван | HTTP save/preview; executor | pytest (HTTP n/a, §9 UX-8) |
+| UX-8 | S4a | HTTP save/preview: controls 200, отсутствие `can_use` или `can_edit` → 403/`denied`, target не вызван | экран отчёта viewer | pytest (§5.5) |
 | UX-8 | S4b | publish без `can_publish` → 403 | экспорт; админка | pytest (§5.5) |
-| UX-8 | S6a | `POST .../run` без `can_view` / draft → 403; CSRF на run; whitelist `sort` | экспорт (S9); `/admin/*` (S10); preview/`can_use` (S2c); publish ACL (S4b); drill (S8) | pytest + Playwright (§5.5) |
+| UX-8 | S6a | `POST .../run` без `can_view` / draft → 403; CSRF на run; whitelist `sort` | экспорт (S9); `/admin/*` (S10); preview/`can_use` (S4a); publish ACL (S4b); drill (S8) | pytest + Playwright (§5.5) |
 | UX-8 | S9 | `POST .../export` без `can_export` → 403; кнопки экспорта нет у viewer; контроль — успешный поток | админка | pytest + Playwright (§5.5) |
 | UX-8 | S10 | author/viewer → `/admin/*` 403, пункт скрыт | экспорт | Playwright + pytest |
 | UX-8 | S12 | adversarial-корпус (обход ACL/бюджета) | первое доказательство (уже закрыто слайсами выше) | pytest |
@@ -1013,7 +1016,7 @@ Kill: балл ≤ 3 после S1c.
 
 ## 13. Замечания к `plan.md`
 
-Файл плана в этом слайсе не меняется (ограничение S0a). Фиксируется, чтобы S1a/S1c не спорили о нумерации.
+Замечания возникли в S0a; исправления плана в S1aR отмечены ниже и в журнале.
 
 1. **Нумерация согласована.** «п.1…8» = UX-1…UX-8. «критерии 1…9» = UI-1…UI-9 в порядке таблицы `ARCHITECTURE.md` §8. При другом порядке (например, если «критерий 1» принять за UX-1) DoD S6a/S6b потеряли бы смысл.
 2. **S6a, критерии 1, 2, 5.** Это UI-1 (грид), UI-2 (URL), UI-5 (клавиатура **формы и грида**). Тело S6a — «форма, грид, URL». Клавиатура грида появляется вместе с гридом. Осмысленно. Enter-drill **не** входит в S6a: план реализует drill в S8. Процедура UI-5 разделена: S6a — Tab/стрелки; S8 — клавиатурный переход.
@@ -1022,11 +1025,11 @@ Kill: балл ≤ 3 после S1c.
 5. **Семь состояний S6b vs шесть в таблице §8.** S6b добавляет «очередь переполнена». Очередь есть с S3b; S6b доказывает UI на фикстуре `max_concurrency=1`. Нагрузка `max_concurrency=2` и 5 запросов — S13, не порог S6b. Таблицу архитектуры этот слайс не правит.
 6. **Node на Windows-снимке 2026-09-11 — 22.20.0, контракт требует 24 LTS.** Это факт машины, не противоречие плана. Часы `M-INSTALL` не стартуют на Node 22.
 7. **Эталоны S6a/S6b нельзя создавать через UI S7a.** S7a зависит от S6b (`plan.md` ребро S6b→S7a, серийный порядок). Подготовка канона и копий `_100k`/`_1m` для S6a/S6b — API S4b без связей (§4.5). Создание через интерфейс автора — доказательство S7a (UX-1/UI-9) и тоже **без связей**. Редактор связей — S7b. План эту очерёдность не выписывает — ограничение контракта, не правка `plan.md`.
-8. **`plan.md` S3b: «запрос исчезает из `pg_stat_activity`».** Операционализация — §7.3 / `M-CANCEL`: прекращение active-выполнения, нет открытой транзакции, соединение повторно используется. Пустой `query` и исчезновение пулового backend не требуются (PostgreSQL сохраняет текст последнего запроса у `idle`). Тот же смысл у балла 4 ADR-C5 (§11.2).
+8. **S1aR: `plan.md` S3b согласован с `M-CANCEL`.** §7.3: прекращение active-выполнения, нет открытой транзакции, тот же пул обслуживает следующий запрос за ≤ 5 с. Пустой `query` и исчезновение пулового backend не требуются (PostgreSQL сохраняет текст последнего запроса у `idle`). Тот же смысл у балла 4 ADR-C5 (§11.2).
 9. **`plan.md` S5a «axe без критичных нарушений» vs S6b «axe AA».** Это разные бары. UI-8 = WCAG 2.2 A/AA независимо от axe `impact`. DoD S5a оболочки слабее и не закрывает UI-8.
 10. **`plan.md` S3b: `row_cap=500` → 500 строк и `truncated`.** Обёртка `LIMIT :cap+1` (`ARCHITECTURE.md` §4.2) — служебная, не сериализуется. UX-5 совпадает с планом: клиенту 500, не 501.
 11. **Пороги `M-FIRST`.** План числа не фиксирует. Исторические 2 с отклонены: не отличают LIMIT блока от выгрузки 101 285 строк. Зафиксированы 1000/300 мс (Windows) и 2000/600 мс (iMac) плюс независимость масштаба на ×1M. Пересмотр — только S1c с цифрами в `docs/EVIDENCE.md`.
-12. **S6a цитирует п.8 (весь UX-8), экспорт — S9.** DoD S6a: «п.1, 2, 7, 8». `POST /export` появляется в S9 (`plan.md` S9). Контракт режет UX-8: S6a — view/run/ACL/CSRF на экране отчёта; S9 — экспорт; S10 — админка; S2c — preview/`can_use`; S4b — publish ACL. Полный UX-8 = объединение §12. Это опережающая ссылка плана, не сбой нумерации.
+12. **S6a цитирует п.8 (весь UX-8), экспорт — S9.** DoD S6a: «п.1, 2, 7, 8». `POST /export` появляется в S9 (`plan.md` S9). Контракт режет UX-8: S6a — view/run/ACL/CSRF на экране отчёта; S9 — экспорт; S10 — админка; S2c — зависимость `can_use`; S4a — HTTP save/preview; S4b — publish ACL. Полный UX-8 = объединение §12. Это опережающая ссылка плана, не сбой нумерации.
 13. **S7a цитирует п.1 через UI; редактор связей — S7b.** Тело S7a связи не называет (`plan.md` S7a: SQL, параметры, preview, колонки, `sort_contract`, визуализация, seal, publish). S7a принимает три эталона без `revision_link`. Связи — S7b, drill — S8.
 14. **S5b в серийном порядке до S4b.** DoD S5b: «открыть отчёт по палитре (отчёт пока заглушка)» и «viewer не видит неопубликованные». Палитра в S5b не обязана открывать published `REF-1`. UI-4 реальный экран — S6a.
 15. **`plan.md` S13: серия таймаутов на ×1M.** `M-POOL` гоняется на `conn_nw_1m`; контроль — тот же `connection_id`. REF-1 на `northwind` не является этим протоколом (`ARCHITECTURE.md` §4.2: пул на подключение).
@@ -1044,6 +1047,10 @@ RPO 24 ч и RTO 2 ч (`ARCHITECTURE.md` §10, `plan.md` S14b) — эксплу�
 Статус: принято оркестратором по делегированию владельца (делегирование от 2026-09-10).
 
 ## Журнал
+
+- 2026-09-12 — подготовка S1aR, сверка с API: направление `mapping` исправлено на target parameter → source column; `/run` draft-only отклоняется для всех ролей, положительный контроль идёт после publish; drill различает чужой link/ACL (`403 denied`) и запрещённые DTO fields (`400 invalid_request`). Требование отсутствия target data сохранено.
+
+- 2026-09-12 — подготовка S1aR: F-S0a-16 — проверка зависимости `can_use` остаётся S2c, HTTP save/preview с controls и negative cases — S4a; таблицы обязательств согласованы. §6.2 уточнён по измерениям S0b: i5-7500 3.40 GHz, 8 589 934 592 байт RAM, macOS 13.7.8; пороги не менялись. `plan.md` S3b согласован с `M-CANCEL`. R1 ещё не пройден.
 
 - 2026-09-11 — S0a: контракт приёмки. Восемь UX-пунктов (нумерация v1, термины v3) и девять UI-критериев (порядок таблицы ARCHITECTURE §8) с процедурой, порогом, протоколом и типом проверки. Три эталона Northwind и drill «месяц/категория → заказы → строки → Back×2». Матрица admin/author/viewer для прогона. Протоколы `M-FIRST` / память / отмена / пул / shutdown / установка. Kill ADR-C2 и ADR-C5 операционализированы до баллов 4 и 5. Писатель — grok-4.6 по делегированию владельца от 2026-09-10 («Все решения на тебе»).
 - 2026-09-11 — S0a repair-1 (делегировано владельцем оркестратору). F-S0a-1: эталоны S6a/S6b через API S4b, UI-5 разделён (форма/грид в S6a, drill в S8), UI автора остаётся S7a. F-S0a-2: `M-CANCEL` и ADR-C5 балл 4 — прекращение active-выполнения, нет транзакции, reuse; не пустой `query` и не исчезновение pid. F-S0a-3: шаблон §5.5 (контроль с правом, затем только ACL, CSRF отдельно). F-S0a-4: UI-8 = WCAG 2.2 A/AA независимо от impact; incomplete разбирается. F-S0a-5 + решение оркестратора: независимые пороги `M-FIRST` Windows 1000/300 мс, iMac 2000/600 мс; независимость масштаба на ×1M; без требования server ≤ client. F-S0a-6: клиенту `row_cap` строк, служебная `cap+1` не сериализуется. `sort_contract` REF-3 уже был index-aligned с PK `order_details`.

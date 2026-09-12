@@ -120,7 +120,7 @@ graph TD
 
 ### S2c — Подключения, секреты, ACL подключений · M
 - Реестр: CRUD (admin), `secret_provider`/`secret_payload` как versioned AEAD envelope, поле write-only, `sqlplus secrets rotate`; `test connection`; пул на подключение (lazy, `max_concurrency`); **grant audit** при добавлении и по кнопке (схемы/таблицы/функции, `superuser`, `TEMP`), предупреждение при write-привилегиях; `connection_acl`.
-- DoD: секрет не встречается ни в одном ответе и логе (тест-grep по всем ответам и stdout); `secrets rotate` перешифровывает и старый ключ больше не расшифровывает; grant audit для `northwind_ro` показывает только `SELECT`; author без `connection_acl.can_use` → 403 на preview.
+- DoD: секрет не встречается ни в одном ответе и логе (тест-grep по всем ответам и stdout); `secrets rotate` перешифровывает и старый ключ больше не расшифровывает; grant audit для `northwind_ro` показывает только `SELECT`; проверка зависимости `connection_acl.can_use` на реальных ACL: author с правом допущен, без права получает `denied`, целевое подключение не открывается. HTTP preview с положительным контролем и 403 проверяется в S4a, когда существует этот API (`ACCEPTANCE.md` §9, UX-8).
 - Зависимости: S2b.
 
 ### S3a — Bind rewrite и AST-валидация · M
@@ -132,13 +132,13 @@ graph TD
 ### S3b — Executor runtime · L
 - Обёртка с маскированием и `sort_contract`; очередь с `queue_timeout_ms` и общий дедлайн; `BEGIN READ ONLY` + `SET LOCAL`; серверный курсор батчами; потоковая сериализация с инкрементальным `byte_cap` и `cell_cap`; cancellation watcher на разрыв клиента; `run` lifecycle (`running` → терминальный условный `UPDATE`), `deadline_at`, reaper; schema drift по описанию курсора; fail-closed при недоступном `assist`.
 - Классы ошибок §4.2 — каждый с тестом.
-- DoD: на Northwind ×100k: типы сохраняются (date, numeric, text, bool, uuid, array); `row_cap=500` → 500 строк и `truncated`; таймаут 100 мс → `timeout`; обрыв клиента → запрос исчезает из `pg_stat_activity` ≤ 5 с и соединение возвращено в пул; ячейка 50 МБ → `cell_cap`, память процесса не выше baseline + 150 МБ (протокол `ACCEPTANCE.md`); reaper и нормальное завершение не перезаписывают друг друга (тест с задержкой); `assist` остановлен → 503 без обращения к цели.
+- DoD: на Northwind ×100k: типы сохраняются (date, numeric, text, bool, uuid, array); `row_cap=500` → 500 строк и `truncated`; таймаут 100 мс → `timeout`; обрыв клиента → отменяемый statement прекращает выполнение, нет открытой транзакции и тот же целевой пул успешно обслуживает следующий запрос за ≤ 5 с (`ACCEPTANCE.md` §7.3, `M-CANCEL`; исчезновение backend и пустой `query` не требуются); ячейка 50 МБ → `cell_cap`, память процесса не выше baseline + 150 МБ (протокол `ACCEPTANCE.md`); reaper и нормальное завершение не перезаписывают друг друга (тест с задержкой); `assist` остановлен → 503 без обращения к цели.
 - Зависимости: S2c, S3a.
 
 ### S4a — Каталог и draft-workspace API · M
 - `report`, `report_draft` и дети: создать, редактировать с optimistic lock (`version`, 409), `preview` (только `can_edit` + `connection_acl.can_use`, уменьшенный бюджет), автозахват колонок и `schema_fingerprint`, проверка уникальности алиасов, эвристика уникальности `key_columns`, редактирование метаданных колонок и `sort_contract`.
 - Каталог: список по ACL и статусу, папки, поиск.
-- DoD: два параллельных `PUT` draft с одной `version` → один 200, один 409; preview возвращает колонки с типами; SELECT с дублирующимися алиасами → `sql_rejected` с именем колонки.
+- DoD: два параллельных `PUT` draft с одной `version` → один 200, один 409; preview возвращает колонки с типами; SELECT с дублирующимися алиасами → `sql_rejected` с именем колонки; save/preview с `can_edit` и `can_use` успешны, снятие только одного права даёт 403/`denied` без обращения к цели (UX-8 и `SEC-S4A-04`).
 - Зависимости: S3b.
 
 ### S4b — Seal, publish, ACL, история · M
@@ -254,5 +254,6 @@ graph TD
 | Внешний NL-сервис меняет контракт | версия в URL, стаб в тестах, трек X1 вне релиза | X1 |
 
 ## Журнал
+- 2026-09-12 — подготовка S1aR: F-S0a-16 — S2c проверяет зависимость connection ACL, полный HTTP save/preview перенесён в S4a без ослабления отрицательного и положительного контроля; S3b согласован с `M-CANCEL` (прекращение выполнения, отсутствие транзакции, reuse того же пула ≤ 5 с). R1 ещё не пройден.
 - 2026-09-10 — план v2 после решений владельца (FastAPI + React, `assist`, авторство в интерфейсе, Northwind, без Docker). `archive/plan_v2.md`.
 - 2026-09-10 — план v3 по третьему проходу sol (`docs/reviews/REVIEW_sol.md`): S0 и S1 разделены (acceptance / среда / данные; контракты → R1 → пробы → evidence gate), код продукта только после R1b; исправлены рёбра (S5b ← S4a, S8 ← S7b, владелец расширений — S10); NL вынесен в опциональный трек X1 вне критического пути; threat model перенесён в S1a; крупные слайсы разбиты (27 + X1); DoD переписаны под протоколы измерений S0a; оценка 45–70 дней с пересчётом после S1c. Следующий шаг — S0a.
