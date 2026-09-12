@@ -2,7 +2,7 @@
 
 Metadata-driven интерфейс аналитических отчётов над PostgreSQL. SQL-авторы описывают отчёты в интерфейсе (SQL с параметрами, колонки, связи drill-down), остальные пользователи открывают каталог, фильтруют, проваливаются по связям и выгружают CSV. Backend — FastAPI, frontend — React, метаданные — в собственной базе `assist`. Внешний NL-сервис подключается как опция.
 
-Статус (2026-09-12): закрыты S0a–S0c, S1a1–S1aR и S1b1–S1b3. Независимое ревью Astra xhigh: R1 PASS, 13 замечаний исправлены, exact chart schema отложена с блокирующим DoD в S6b. Toolchain, SQL validation и execution/cancellation подтверждены на Windows и Intel iMac; следующий шаг — пробы S1b4–S1b5. Код продукта (`api/`, `web/`) начнётся после go на S1c.
+Статус (2026-09-12): закрыты S0a–S0c, S1a1–S1aR и S1b1–S1b4. Независимое ревью Astra xhigh: R1 PASS, 13 замечаний исправлены, exact chart schema отложена с блокирующим DoD в S6b. Toolchain, SQL validation, execution/cancellation и memory caps подтверждены на Windows и Intel iMac; следующий шаг — проба S1b5. Код продукта (`api/`, `web/`) начнётся после go на S1c.
 
 На Windows не разворачивать WSL, Docker и подобное окружение: для этого использовать Mac. Системный Node 22 не заменять; параметры Mac и ограничения — в `HANDOFF.md`.
 
@@ -20,10 +20,10 @@ Metadata-driven интерфейс аналитических отчётов н�
 | `docs/CONTRACTS_INDEX.md` | 19 таблиц/189 полей, DTO и enums, 51 endpoint → исполнение/security/UI/приёмка; R1 — `docs/reviews/REVIEW_astra_R1.md` |
 | `plan.md` | **План v3**: 27 слайсов + опциональный трек X1 в четырёх фазах, граф зависимостей, DoD с протоколами измерений, ревью-точки R1–R4, риски |
 | `env/` | Среда: установщики PostgreSQL 16 (Windows — EDB, iMac — Postgres.app), роли и гранты, сборка Northwind ×1/×100k/×1M, `verify_env.py`; реальный вывод обеих машин — в `env/README.md` |
-| `spikes/` | Одноразовые пробы S1b до кода продукта; S1b1 подтвердил toolchain и рекомендует TypeScript 6.0.3, S1b2 доказал tokenizer/pglast на 121 SQL, S1b3 — async execution, pool, socket cancellation и shutdown |
+| `spikes/` | Одноразовые пробы S1b до кода продукта; S1b1 подтвердил toolchain и рекомендует TypeScript 6.0.3, S1b2 доказал tokenizer/pglast на 121 SQL, S1b3 — execution/cancellation, S1b4 — bounded serialization и memory caps |
 | `tests/` | pytest-проверки слайсов фазы 0; живую базу и сеть не трогают |
 | `docs/reviews/` | Независимые ревью: codex sol (три прохода, третий — по v2 с разбором решений), grok-4.6 |
 | `archive/` | Исходная идея (`task.txt`), ресёрч готовых решений (`astra.md`), ответы владельца, архитектура и план v1/v2, промпты ревью |
 | `HANDOFF.md` | Где остановилась работа и как продолжить: MyFlow, роли, iMac-часть, очередь задач |
 
-Дальше: пробы S1b4–S1b5 → evidence gate S1c → спецификации S1d. Точное состояние и обязательства после R1 — в `HANDOFF.md`.
+Дальше: проба S1b5 → evidence gate S1c → спецификации S1d. Точное состояние и обязательства после R1 — в `HANDOFF.md`.

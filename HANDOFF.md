@@ -1,7 +1,7 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-09-12. S1b3 завершён на Windows и Intel iMac.
-Следующий атомарный слайс — S1b4 (byte_cap/cell_cap и память).
+Обновлено 2026-09-12. S1b4 завершён на Windows и Intel iMac.
+Следующий атомарный слайс — S1b5 (AG Grid Infinite Row Model).
 
 ## Проверенное состояние
 
@@ -21,24 +21,23 @@
   6 passed, Ruff clean, `DONE status=0`; PG16 PID 24623 и PG14 PID 9086
   сохранились. S1c обязан использовать Selector loop на Windows,
   `cancel_safe()` и application-owned signal/drain lifecycle.
-- Для Intel macOS закреплён `argon2-cffi-bindings==25.1.0`: у 26.1.0 нет
-  wheel. Рекомендация для S1c — TypeScript 6.0.3; evidence и цифры в
-  `spikes/toolchain/README.md`.
-- Финальный Mac snapshot `~/sqlplus_spikes/toolchain-s1b1-20260912-run2`:
-  `DONE status=0`; PG16 PID 24623 на 5433 и чужой PG14 PID 9086 на 55432
-  сохранились.
+- S1b4: server-bounded 50 MB cell дала RSS delta 0,93/1,14 MiB на
+  Windows/Mac; wide batch — 63,99/67,45 MiB; naive control — 287,69/370,75
+  MiB. Оба gate: 4 passed + Ruff; Mac snapshot
+  `~/sqlplus_spikes/byte-cap-s1b4-20260912-run1`, `DONE status=0`, оба PID
+  сохранены. S1c должен перенести variable-width bound в SQL wrapper.
+- S1b1: Intel macOS требует `argon2-cffi-bindings==25.1.0`; выбран TypeScript
+  6.0.3. Evidence и snapshot — `spikes/toolchain/README.md`.
 - Полный проход семи контрактов, ARCHITECTURE, plan, CONTRACTS_INDEX и один
   focused verification: 13 findings исправлены, R1-A07 (severity 5) отложен.
 - R1-A07 блокирует chart/editor реализацию S6b/S7a до exact schema;
   причина и DoD в plan S6b. Открытых high нет.
 - CONTRACTS_INDEX покрывает 51 endpoint, 19 таблиц/189 полей, 21 error class.
 - Review и точные доказательства: `docs/reviews/REVIEW_astra_R1.md`.
-- Mac snapshot `/tmp/sqlplus-s1ar-astra.G9iy1P`, SHA-256
-  `f9068c76c975e091d5817b9c6e0f9aa44db246e21dfec39f35b5a70e13f9efd6`.
-- Mac `env/verify_env.py`: 13 passed, 0 failed; `tools/ddl_check.py`:
-  38 passed, 0 failed (14 negatives). Red до исправления CHECK: 5 failures.
-- Mac `python -m pytest -q tests`: 144 passed, 1 Windows-specific skip;
-  API index: 51 endpoints/21 errors; SSH DONE status=0, PG14 listener сохранён.
+- Mac R1 snapshot `/tmp/sqlplus-s1ar-astra.G9iy1P`, SHA-256
+  `f9068c76c975e091d5817b9c6e0f9aa44db246e21dfec39f35b5a70e13f9efd6`:
+  env 13/13, DDL 38/38 (14 negatives), pytest 144 passed/1 Windows skip,
+  API index 51 endpoints/21 errors; SSH DONE, PG14 сохранён.
 - Локально Ruff check/format pass; Windows-specific psql test:
   `python -m pytest -q tests/test_s0b_repair2.py::test_fs0b6_pg_init_missing_variable_exits_nonzero`
   — 1 passed, exit 0. Полный pytest на Windows не запускать: он вызывает bash shim.
@@ -51,12 +50,12 @@
 S0a `8abf08d`, S0b `ae64950`, S0c `3aefc0d`;
 S1a1 `79496ea`, S1a2 `a3471b5`, S1a3 `3709dfe`,
 S1a4 `cdfa37a`, S1a5 `315b898`, S1aR `cdf060f`, S1b1 `d29ff7c`,
-S1b2 `14af3b7`, S1b3 — текущий коммит.
+S1b2 `14af3b7`, S1b3 `5f677d3`, S1b4 — текущий коммит.
 Описание результатов — `README.md`.
 
-## Следующая работа: S1b4
+## Следующая работа: S1b5
 
-Источник задания — S1b4 в `.myflow/tasks.json`, затем S1b5 → S1c → S1d.
+Источник задания — S1b5 в `.myflow/tasks.json`, затем S1c → S1d.
 Не запускать старый MyFlow writer/config: исполнитель Codex, не Grok.
 S1b должен проверить уточнения R1: typed CAST, NULL и short grid blocks
 40+40+20 с EOF/error/abort controls (plan S1b, EXEC §§2/4/8).
