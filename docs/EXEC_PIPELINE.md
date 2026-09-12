@@ -937,7 +937,7 @@ header trailer запрещён: partial file не считается успеш
 
 | `error_class` | HTTP до header | retryable | message key | Terminal status / примечание |
 |---|---:|---|---|---|
-| `invalid_parameter` | 400 | false | `run.invalid_parameter` | failed; обязательно имя |
+| `invalid_parameter` | 400 | false | `run.invalid_parameter` | failed; `details.name` — parameter name, `"sort"` либо null для ошибки всего parameters object |
 | `denied` | 403 | false | `run.denied` | failed либо pre-run guard |
 | `sql_rejected` | 422 | false | `run.sql_rejected` | failed; author position |
 | `timeout` | 504 | true | `run.timeout` | failed; statement/overall deadline |

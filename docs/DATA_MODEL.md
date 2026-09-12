@@ -7,9 +7,11 @@
     python tools/ddl_check.py docs/DATA_MODEL.md
 
 Все идентификаторы SQL — английские, пояснения — русские. Схема по умолчанию
-public в отдельной базе assist. Временные зоны хранятся как timestamptz, хэши —
-как lowercase SHA-256 hex из 64 символов, сырые session/CSRF-токены и секреты в
-базу не попадают.
+public в отдельной базе assist. Временные зоны хранятся как timestamptz.
+Контентные SHA-256 hashes хранятся как lowercase hex из 64 символов;
+`session.token_hash` и `session.csrf_hash` — как 32-byte SHA-256 `bytea`, а
+`app_user.password_hash` — как Argon2id encoded text. Сырые session/CSRF-токены,
+passwords и секреты в базу не попадают.
 
 ## ER-обзор
 
@@ -1049,7 +1051,9 @@ ARCHITECTURE §4.3, а не ложной DB-гарантией.
 3. В той же транзакции заменить нужные draft_parameter, draft_column и
    draft_link. Изменение SQL/параметров/колонок обнуляет last_preview_at и
    schema_fingerprint; presentation-only изменение этого не делает.
-4. Проверить ссылки и JSON-формы, затем commit.
+4. Проверить ссылки и JSON-формы. Каждое значение `draft_link.mapping` обязано
+   называть существующую `draft_column` того же draft с `sensitivity=none`;
+   иначе вернуть 400 `invalid_request`, не меняя draft. Затем commit.
 
 ```sql-example
 BEGIN;
@@ -1089,7 +1093,9 @@ COMMIT;
    409 optimistic lock conflict.
 4. Требовать успешный preview после последнего SQL/schema-изменения,
    непустые уникальные aliases, sensitivity параметров none, валидные links и
-   полный sort contract с tie-breaker из is_key.
+   полный sort contract с tie-breaker из is_key. Повторно проверить, что каждая
+   source column из `draft_link.mapping` существует в том же draft и имеет
+   `sensitivity=none`; иначе вернуть 400 `invalid_request` до INSERT revision.
 5. Убедиться, что d.sql_text уже равен своей NFC+LF-нормализации. Из этой
    строки получить bind_sql и ordered_names токенизатором, потребовать точное
    case-sensitive равенство множества ordered_names и имён draft_parameter,
@@ -1691,8 +1697,8 @@ WHERE s.id = doomed.id;
 | На report ровно один mutable report_draft | report_draft PK=report_id | S4a: второй workspace невозможен |
 | Draft save не теряет параллельную запись | UPDATE WHERE version=$n | S4a: два PUT дают 200/409 |
 | Parameter sensitivity в v1 только none | CHECK в draft/revision | sql-test ниже |
-| PII/secret колонка не бывает link trigger | CHECK в draft/revision | S4a/S8: чувствительный trigger отклонён |
-| Seal требует preview, aliases, total sort и валидные mapping | DB shapes/UNIQUE + application seal validation | S4a/S4b/S7a: no preview, duplicate alias, no tie-breaker |
+| PII/secret колонка не бывает link trigger или source в link mapping | CHECK для trigger + application draft/seal validation | S4a/S8: чувствительный trigger и mapping source отклонены |
+| Seal требует preview, aliases, total sort и валидные mapping | DB shapes/UNIQUE + application seal validation | S4a/S4b/S7a/S8: no preview, duplicate alias, sensitive mapping, no tie-breaker |
 | sql_hash, param_contract_hash, schema_fingerprint воспроизводимы | CHECK формата + канонизация application | S4b: повторный расчёт и export/import |
 | report_revision и все revision_* не UPDATE/DELETE | trigger на каждой таблице | sql-test ниже; S2a migration test |
 | Seal идемпотентен на report/key | UNIQUE + replay algorithm | S4b: повтор key возвращает тот же revision |

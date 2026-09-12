@@ -24,9 +24,9 @@ OpenAPI генерируется из кода в S2a и обязан совпа
   execution endpoints он равен `run.trace_id`. До создания `run` тот же
   идентификатор остаётся только в response и structured log.
 - Неизвестные JSON fields и duplicate object keys запрещены. Ошибка JSON
-  syntax либо query/body DTO возвращает `400 invalid_request`; execution
-  parameter validation после разрешения ревизии возвращает
-  `400 invalid_parameter`.
+  syntax либо query/body DTO возвращает `400 invalid_request`; validation
+  runtime execution inputs после разрешения ревизии возвращает
+  `400 invalid_parameter` для report parameters и sort.
 - Path parameters проверяет router до DTO. Значение, не соответствующее wire
   rule идентификатора, не совпадает с route и возвращает `404 not_found`, а не
   `400 invalid_request`.
@@ -86,6 +86,9 @@ Role `admin` открывает `/admin/*`, но не обходит `report_acl
 ```
 
 Все четыре поля обязательны; `details` всегда object, хотя может быть пустым.
+Для `invalid_parameter` он содержит `name: string|null`: точное имя report
+parameter, `"sort"` для runtime sort либо null для ошибки всего parameters
+object. Значение rejected input в envelope не возвращается.
 Raw SQL values, passwords, secret envelopes и auth configuration в envelope
 не попадают. После NDJSON header ошибка идёт только error trailer при HTTP
 200. После CSV response start JSON/trailer невозможен; terminal outcome
@@ -185,7 +188,7 @@ requests не удерживается; `complete` относится к одн�
 | error_class | HTTP status | Значение |
 |---|---|---|
 | invalid_request | 400 | JSON, query, cursor или DTO нарушает HTTP-контракт; это не adaptation параметров отчёта |
-| invalid_parameter | 400 | Execution parameter отсутствует, неизвестен, имеет неверный type/range или нарушает allowed_values; details содержит безопасное `parameter` либо null для всего object |
+| invalid_parameter | 400 | Report parameter отсутствует, неизвестен, имеет неверный type/range или нарушает allowed_values, либо runtime sort невалиден; `details.name` содержит parameter name, `"sort"` или null для всего parameters object |
 | unauthenticated | 401 | Cookie отсутствует/невалидна, session истекла/revoked либо credentials неверны; login не раскрывает существование login |
 | csrf | 403 | `X-CSRF-Token` отсутствует, не совпадает с session или истёк вместе с ней |
 | denied | 403 | Role, ownership, report ACL, connection ACL, published state или immutable drill link не разрешает действие |
@@ -289,13 +292,17 @@ Report-level object может только ужесточать profile default
 | `trigger_column` | string | да | Source column с `is_link_trigger=true` и `sensitivity=none` |
 | `target_report_id` | id | да | Существующий report |
 | `target_param_contract_hash` | sha256 | да | Published target hash на момент seal |
-| `mapping` | `object<string,string>` | да | Target parameter name → source column name; object непустой |
+| `mapping` | `object<string,string>` | да | Target parameter name → существующая source column с `sensitivity=none`; object непустой |
 | `label` | string | да | Непустой label до 256 characters |
 | `mode` | `navigate` | да | Единственный mode v1 |
 
 `link_id` сервер выдаёт отдельно от write fields. Клиент никогда не задаёт
 `target_report_id` или `mapping` на drill endpoint: он передаёт только
 immutable `link_id` и source-row values.
+`PUT draft` проверяет каждую source column из `mapping` в том же draft, а seal
+повторяет проверку перед созданием revision. Отсутствующая либо
+`pii`/`secret` source column даёт `400 invalid_request` без изменения draft
+или создания revision.
 
 ### Report card, draft и revision
 
@@ -819,10 +826,12 @@ Admin namespace — единственный HTTP owner таблицы `extensio
 
 `CreateExtensionRequest` содержит `kind: nl`, `name`, `base_url` как
 обязательные fields, optional `enabled` (default false) и optional write-only
-`auth: object|null`. `PatchExtensionRequest` допускает `name`, `base_url`,
-`enabled`, `auth`; хотя бы одно поле обязательно, `auth=null` очищает secret.
-`kind` неизменяем. Удалять enabled extension нельзя: сначала PATCH
-`enabled=false`, иначе `409 conflict`.
+`auth: object|null`. Non-null `auth` содержит ровно
+`{"type":"bearer","token":"<non-empty string>"}`; единственный `type` v1 —
+`bearer`, а весь object шифруется в `extension.auth_ref`.
+`PatchExtensionRequest` допускает `name`, `base_url`, `enabled`, `auth`; хотя бы
+одно поле обязательно, `auth=null` очищает secret. `kind` неизменяем. Удалять
+enabled extension нельзя: сначала PATCH `enabled=false`, иначе `409 conflict`.
 
 | Endpoint | Request | Success response | Ошибки |
 |---|---|---|---|
@@ -862,6 +871,36 @@ Core v1 предоставляет guarded route, но реальная NL integ
 | `question` | string | да | Непустой UTF-8 text, до 64 KiB |
 | `report_slug` | string? | нет | Optional draft context; требует `can_edit` на report |
 | `draft_version` | integer? | нет | Обязателен вместе с non-null `report_slug`; exact current version |
+
+После всех guards API вызывает `POST {base_url}/v1/ask`. JSON
+`UpstreamAskRequest` содержит ровно два обязательных поля:
+
+| Поле | Тип | Контракт |
+|---|---|---|
+| `question` | string | Точное validated значение `ExtAskRequest.question` |
+| `draft_context` | object\|null | Null, если `report_slug` отсутствует; иначе draft exact `draft_version`, загруженный только после `can_edit` |
+
+Non-null `draft_context` содержит ровно `title`, `description`, `sql_text` и
+`parameters: ParameterSpec[]`. `kind`, `extension_name`, `report_slug`,
+`draft_version`, connection metadata, `columns`, `links`, rows и любые другие
+fields upstream не отправляются.
+
+Полный case-insensitive набор outbound headers:
+
+| Header | Когда | Значение |
+|---|---|---|
+| `Host` | всегда | Authority из configured `base_url` |
+| `Content-Length` | всегда | Decimal length exact UTF-8 JSON body в bytes |
+| `Content-Type` | всегда | `application/json; charset=utf-8` |
+| `Accept` | всегда | `application/json` |
+| `X-SQLplus-Trace-Id` | всегда | `trace_id` текущего API request |
+| `Authorization` | только при non-null `auth_ref` | `Bearer <token>` из расшифрованного extension auth |
+
+Proxy строит headers заново; транспорт может сформировать только `Host` и
+`Content-Length`. Browser/session headers не копируются. В частности,
+запрещены inbound `Authorization`, `Cookie`, `X-CSRF-Token`, `Origin`,
+`Referer`, `User-Agent`, `Forwarded`, `X-Forwarded-*` и любой не перечисленный
+header.
 
 `ExtAskResponse` содержит обязательные `trace_id`, `kind`,
 `extension_name`, `answer`, `suggested_draft`. `suggested_draft` nullable; при
