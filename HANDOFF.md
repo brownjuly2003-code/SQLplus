@@ -1,12 +1,18 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-09-12. S1b1 завершён на Windows и Intel iMac.
-Следующий атомарный слайс — S1b2 (`:name` tokenizer + pglast validation).
+Обновлено 2026-09-12. S1b2 завершён на Windows и Intel iMac.
+Следующий атомарный слайс — S1b3 (psycopg runtime + ASGI cancellation).
 
 ## Проверенное состояние
 
 - S1b1: wheel-only Python 3.13 backend и Node 24 frontend PASS на обеих
   машинах; pytest 5 passed, Ruff clean, TS 7.0.2 и 6.0.3 build clean.
+- S1b2: 121 SQL case (60 accept / 61 reject), 233 pytest PASS и Ruff clean
+  на обеих машинах. Все accepted прошли EXPLAIN как northwind_ro; фактический
+  psycopg protocol SQL совпал с parse_sql. Pipeline p95: Windows 0,2319 мс,
+  Intel Mac 0,5076 мс. Evidence: `spikes/sql_validation/README.md`.
+- Финальный S1b2 Mac snapshot `~/sqlplus_spikes/sql-validation-s1b2-20260912-run1`:
+  `DONE status=0`; PG16 PID 24623 и чужой PG14 PID 9086 сохранились.
 - Для Intel macOS закреплён `argon2-cffi-bindings==25.1.0`: у 26.1.0 нет
   wheel. Рекомендация для S1c — TypeScript 6.0.3; evidence и цифры в
   `spikes/toolchain/README.md`.
@@ -28,20 +34,21 @@
 - Локально Ruff check/format pass; Windows-specific psql test:
   `python -m pytest -q tests/test_s0b_repair2.py::test_fs0b6_pg_init_missing_variable_exits_nonzero`
   — 1 passed, exit 0. Полный pytest на Windows не запускать: он вызывает bash shim.
-- SQL PREPARE smoke на Mac подтвердил стабильный integer для CAST 1/40000
-  и nullable NULL. Psycopg renderer/runtime ещё не реализованы.
+- SQL PREPARE smoke и S1b2 подтвердили typed CAST, nullable NULL и psycopg
+  renderer. Product runtime ещё не реализован.
 - Код продукта не создавался. Push не выполнялся; scoped commits см. git log.
 
 ## Завершённые слайсы
 
 S0a `8abf08d`, S0b `ae64950`, S0c `3aefc0d`;
 S1a1 `79496ea`, S1a2 `a3471b5`, S1a3 `3709dfe`,
-S1a4 `cdfa37a`, S1a5 `315b898`, S1aR `cdf060f`, S1b1 — текущий коммит.
+S1a4 `cdfa37a`, S1a5 `315b898`, S1aR `cdf060f`, S1b1 `d29ff7c`,
+S1b2 — текущий коммит.
 Описание результатов — `README.md`.
 
-## Следующая работа: S1b2
+## Следующая работа: S1b3
 
-Источник задания — S1b2 в `.myflow/tasks.json`, затем S1b3–S1b5 → S1c → S1d.
+Источник задания — S1b3 в `.myflow/tasks.json`, затем S1b4–S1b5 → S1c → S1d.
 Не запускать старый MyFlow writer/config: исполнитель Codex, не Grok.
 S1b должен проверить уточнения R1: typed CAST, NULL и short grid blocks
 40+40+20 с EOF/error/abort controls (plan S1b, EXEC §§2/4/8).
