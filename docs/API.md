@@ -113,9 +113,12 @@ publish и retire. Scope совпадает с ограничениями мод
 Optimistic lock передаётся полем `version` в JSON body; `If-Match` в v1 не
 используется. `PUT draft`, seal и rollback сравнивают ожидаемую
 `report_draft.version`. Несовпадение до execution даёт `409 conflict`.
-Preview повторно сравнивает version после target descriptor и до NDJSON
-header; проигранная гонка фиксирует run как `failed/draft_conflict` и
-возвращает JSON `409 draft_conflict` без NDJSON bytes.
+Preview сравнивает version после target descriptor до NDJSON header и ещё
+раз при успешном terminal metadata commit. Первая гонка возвращает JSON
+`409 draft_conflict` без NDJSON bytes; гонка после header — HTTP 200 с error
+trailer `draft_conflict`. В обоих случаях run=`failed/draft_conflict`,
+захвата metadata нет. Успешный preview атомарно фиксирует columns/fingerprint,
+`last_preview_at`, `version + 1` и terminal succeeded run; UI перечитывает draft.
 
 ### Pagination
 
@@ -198,7 +201,7 @@ requests не удерживается; `complete` относится к одн�
 | not_found | 404 | Path identifier malformed на router boundary либо ресурс не существует после applicable guard-проверок; ответ не раскрывает чужой ресурс |
 | conflict | 409 | Optimistic version, slug/name, current publication, link compatibility или иной resource-state precondition конфликтует |
 | schema_drift | 409 | Descriptor published execution не совпал с sealed `schema_fingerprint`; run=`failed` |
-| draft_conflict | 409 | Version preview изменилась между target execution и assist update; run=`failed` до NDJSON header |
+| draft_conflict | 409 | Version preview изменилась между target execution и assist update; run=`failed`; до header JSON 409, после header HTTP 200 с error trailer |
 | idempotency_conflict | 409 | Тот же scoped `Idempotency-Key` повторён с другим semantic body |
 | sql_rejected | 422 | Tokenizer, recursive AST, placeholder, alias или seal validation отклонил SQL |
 | byte_cap | 422 | Header/framing либо первая bounded row не помещается до полезного progress; run=`failed` |
@@ -238,12 +241,18 @@ JSON object с ключами `K`, а `json` — значение любого J
 
 ### Budget, sort и presentation
 
+R1-A07: точная schema `visualization/chart_config/format` отложена до начала
+S6b (blocking DoD в plan.md); object shape ниже не разрешает произвольные
+ECharts options. Schema будет согласована с SCREENS до chart/editor реализации.
+
 `Budget` — object, где допустимы только положительные integer keys
 `row_cap`, `byte_cap`, `cell_cap`, `timeout_ms`, `overall_timeout_ms`.
 Report-level object может только ужесточать profile default. Connection
 `default_budget` дополнительно допускает `lock_timeout`,
-`idle_in_transaction_session_timeout`, `queue_timeout_ms` и admin limits,
+`idle_in_transaction_session_timeout`, `queue_timeout_ms`,
 как определено в `EXEC_PIPELINE.md` §6. Неизвестный key запрещён.
+Concurrency хранится отдельно: `connection.max_concurrency` и global
+`max_concurrent_runs`, не внутри `default_budget`.
 
 `SortContractItem`:
 
@@ -292,20 +301,22 @@ Report-level object может только ужесточать profile default
 | Поле | Тип | Обяз. | Контракт |
 |---|---|---:|---|
 | `link_id` | id | response | `draft_link.id` или `revision_link.id`; в PUT отсутствует |
-| `trigger_column` | string | да | Source column с `is_link_trigger=true` и `sensitivity=none` |
+| `trigger_column` | string | да | Source column с `visible=true`, `is_link_trigger=true` и `sensitivity=none` |
 | `target_report_id` | id | да | Существующий report |
 | `target_param_contract_hash` | sha256 | да | Published target hash на момент seal |
-| `mapping` | `object<string,string>` | да | Target parameter name → существующая source column с `sensitivity=none`; object непустой |
+| `mapping` | `object<string,string>` | да | Target parameter name → существующая source column с `visible=true` и `sensitivity=none`; object непустой |
 | `label` | string | да | Непустой label до 256 characters |
 | `mode` | `navigate` | да | Единственный mode v1 |
 
 `link_id` сервер выдаёт отдельно от write fields. Клиент никогда не задаёт
 `target_report_id` или `mapping` на drill endpoint: он передаёт только
 immutable `link_id` и source-row values.
-`PUT draft` проверяет каждую source column из `mapping` в том же draft, а seal
-повторяет проверку перед созданием revision. Отсутствующая либо
-`pii`/`secret` source column даёт `400 invalid_request` без изменения draft
-или создания revision.
+`PUT draft` проверяет trigger и каждую source column из `mapping` в том же
+draft, а seal повторяет проверку перед созданием revision. Отсутствующая,
+невидимая либо `pii`/`secret` source column даёт `400 invalid_request` без
+изменения draft или создания revision. В v1 links используют только visible
+projection: скрытых transport columns нет. Скрыть используемую колонку можно
+только вместе с удалением соответствующей связи в том же full replacement.
 
 ### Report card, draft и revision
 
@@ -450,8 +461,10 @@ Catalog invariant: viewer получает только reports с непуст�
 | `POST /api/v1/reports` | session → CSRF → role author/admin → connection ACL | `CreateReportRequest` | `201 ReportDraft`, `Location: /api/v1/reports/{slug}/draft` | `invalid_request`, `unauthenticated`, `csrf`, `denied`, `not_found`, `conflict`, `service_unavailable` |
 | `GET /api/v1/reports/{slug}` | session → role any → report ACL; viewer требует published + can_view, editor может читать draft metadata по can_edit | Path `slug`; без query/body | `200 ReportView`; current published revision либо null | `unauthenticated`, `denied`, `not_found`, `service_unavailable` |
 
-`GET report` для unpublished editor возвращает `report.status=draft` и
-`revision=null`; поэтому фактический response type —
+Для list и `GET report` status вычисляется одинаково: непустой
+`published_revision_id` → `published`; иначе наличие retire event → `retired`,
+отсутствие publication history → `draft`. Сохранение draft не меняет этот
+catalog status. Для unpublished editor `revision=null`; response type —
 `{report: ReportCard, revision: RevisionView?}`. SQL draft читается только
 через authoring endpoint.
 
@@ -518,9 +531,10 @@ effective `size`.
 Каждая row без исключений содержит:
 
 - `type="row"`, zero-based page `index` и positional `values`;
-- `links[]` с exact shape `{revision_link_id: id, label: string,
+- `links[]` с exact shape `{revision_link_id: id, trigger_column: string, label: string,
   target_slug: string, params: object<string,json>}`; backend уже применил
-  immutable mapping и disclosure checks;
+  immutable mapping и disclosure checks; `trigger_column` — exact name из
+  Header.columns, к этой ячейке frontend прикрепляет действие;
 - `truncated_cells: integer[]`: обязательный sorted unique список zero-based
   column positions, `[]` при отсутствии cell truncation.
 
@@ -689,7 +703,7 @@ arrays `parameters`, `columns`, `links`, `settings`; каждый element име
 |---|---|---|---|---|
 | `GET /api/v1/reports/{slug}/draft` | session → role author/admin → `can_edit` | Path slug | `200 ReportDraft` | `unauthenticated`, `denied`, `not_found`, `service_unavailable` |
 | `PUT /api/v1/reports/{slug}/draft` | session → CSRF → role author/admin → `can_edit` → connection `can_use` | `PutDraftRequest` | `200 ReportDraft` с новой version | `invalid_request`, `unauthenticated`, `csrf`, `denied`, `not_found`, `conflict`, `service_unavailable` |
-| `POST /api/v1/reports/{slug}/preview` | session → CSRF → role author/admin → `can_edit` → connection `can_use` | `PreviewRequest` | `200` NDJSON, run `kind=preview`; descriptor атомарно обновляет draft columns/fingerprint | Index classes; version race после target даёт `draft_conflict`, unsupported descriptor — `driver` до header |
+| `POST /api/v1/reports/{slug}/preview` | session → CSRF → role author/admin → `can_edit` → connection `can_use` | `PreviewRequest` | `200` NDJSON, run `kind=preview`; только succeeded terminal commit атомарно обновляет draft columns/fingerprint/last_preview_at и version+1 | Index classes; version race до header JSON 409, после header error trailer `draft_conflict`; unsupported descriptor — `driver` до header |
 | `POST /api/v1/reports/{slug}/seal` | session → CSRF → role author/admin → `can_edit` → connection `can_use` | `SealRequest` + `Idempotency-Key` | `201 RevisionDetail` | `invalid_request`, `unauthenticated`, `csrf`, `denied`, `not_found`, `conflict`, `idempotency_conflict`, `sql_rejected`, `service_unavailable` |
 | `POST /api/v1/reports/{slug}/publish` | session → CSRF → role author/admin → `can_publish` → connection `can_use` | `PublishRequest` + `Idempotency-Key` | `200 PublicationResult` | `invalid_request`, `unauthenticated`, `csrf`, `denied`, `not_found`, `conflict`, `idempotency_conflict`, `service_unavailable` |
 | `POST /api/v1/reports/{slug}/retire` | session → CSRF → role author/admin → `can_publish` → connection `can_use` | `RetireRequest` + `Idempotency-Key` | `200 PublicationResult` | Те же classes, что publish |
@@ -746,6 +760,8 @@ signed value и запрещён в logs. Token связывает `user_id`, ex
 `password_changed_at`; успешный reset атомарно меняет `password_changed_at`,
 поэтому повтор и все ранее выпущенные links становятся невалидны без новой
 control-plane таблицы.
+`reset_url` — configured public origin + `/login#reset_token=<URL-encoded token>`.
+Browser потребляет fragment по SCREENS §3 и не отправляет его в GET/logs.
 
 | Endpoint | Request | Success response | Ошибки |
 |---|---|---|---|
@@ -983,7 +999,7 @@ non-null object содержит обязательные `title`, `description`
 После JSON parse действуют caps: `answer.sql_text` — 1..262144 UTF-8 bytes,
 `explanation` — до 65536 UTF-8 bytes, `warnings` — до 32 непустых строк по
 4096 UTF-8 bytes; non-null suggested draft — title 1..256 characters после
-trim, description до 65536 UTF-8 bytes и не более 128 `ParameterSpec`.
+trim, description до 65536 UTF-8 bytes и не более 100 `ParameterSpec`.
 Превышение любого cap — invalid upstream response: `503 connection`,
 `details.reason=invalid_response`, run=`failed/connection`.
 

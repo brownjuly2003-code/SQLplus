@@ -61,29 +61,44 @@ sequenceDiagram
     A->>T: reduced budget, BEGIN READ ONLY
     A->>T: parse and descriptor query
     T-->>A: columns
-    A->>M: save draft_column + schema_fingerprint if version unchanged
-    M-->>A: committed metadata or version conflict
+    A->>M: check draft version, keep descriptor request-local
+    M-->>A: version matches or conflict
     alt version conflict before header
         A->>T: ROLLBACK and pool reset
         A->>M: terminal failed/draft_conflict
         A-->>C: JSON 409
-    else metadata committed
+    else version matches
         A->>T: wrapper cursor
         T-->>A: bounded row batches
-        A->>M: conditional terminal UPDATE
-        A-->>C: NDJSON header + rows + trailer
+        A-->>C: NDJSON header + rows
+        A->>T: close transaction and reset
+        A->>M: atomic version check + metadata + terminal CAS
+        A-->>C: success trailer or draft_conflict error trailer
     end
 ```
 
 Preview никогда не читает `report.published_revision_id`. Он исполняет
 текущий `report_draft`, требует одновременно `report_acl.can_edit` и
 `connection_acl.can_use`, применяет ту же disclosure policy и меньший профиль
-бюджета. Захват колонок, `last_preview_at` и `schema_fingerprint` фиксируется
-одной assist-транзакцией с optimistic check по `report_draft.version` после
-descriptor, но до streaming header. Ноль обновлённых строк означает: target
-transaction откатывается и reset проходит до terminal
-`failed/draft_conflict`; клиент получает обычный JSON 409 без header/rows.
-Только committed metadata разрешает открыть data cursor и начать NDJSON.
+бюджета. После descriptor, до streaming header, backend проверяет
+`report_draft.version`, сохраняя descriptor только в памяти текущего request.
+Конфликт означает target rollback/reset и terminal `failed/draft_conflict`;
+клиент получает обычный JSON 409 без header/rows. При совпадении version
+открывается data cursor и передаются bounded NDJSON rows.
+
+Только после успешного bounded исполнения и target cleanup одна короткая
+assist-транзакция блокирует draft, повторно проверяет expected version,
+захватывает columns, `last_preview_at`, `schema_fingerprint` и выполняет
+conditional terminal UPDATE run в `succeeded`. Commit разрешён только если
+CAS обновил одну running row; проигрыш cancellation/reaper откатывает все
+изменения metadata. Version conflict после header даёт error trailer
+`draft_conflict` при HTTP 200 и `failed/draft_conflict`, без записи metadata.
+Ни failure, ни cancellation не создают новый признак успешного preview.
+Ранее успешно захваченные metadata той же неизменённой формы могут оставаться.
+`complete_empty` и `truncated` являются успешными bounded preview.
+Два одновременных preview одной version не должны перезаписывать metadata
+без optimistic conflict: успешный захват увеличивает draft version на 1.
+UI после успешного trailer перечитывает draft и использует новую version.
 
 ### 1.3 Drill
 
@@ -147,10 +162,11 @@ Export всегда использует ту же published `report_revision`, 
 `sql_rejected`. Один проход строит общий token stream и четыре результата:
 
 1. `bind_sql` — embeddable SQL для обычного psycopg cursor с именованными
-   placeholders `%(name)s`; именно он хранится в
+   placeholders `CAST(%(name)s AS <canonical pg_type>)` (§4.1); именно он хранится в
    `report_revision.bind_sql`.
 2. `parse_sql` — структурно та же embeddable строка, но уникальные параметры
-   заменены на PostgreSQL placeholders `$1`, `$2`, ...; её разбирает `pglast`.
+   заменены на `CAST($1 AS <canonical pg_type>)`, `CAST($2 AS ...)`, ...;
+   её разбирает `pglast`. Тип берётся из validated parameter metadata.
 3. `ordered_names` — уникальные имена в порядке первого появления. Повтор
    имени использует тот же ordinal и то же значение.
 4. `occurrences` и две run-length encoded position maps. Каждая occurrence
@@ -273,7 +289,8 @@ point. Иначе tokenizer отклоняет SQL как `sql_rejected` с mess
 ### 2.5 Повторные параметры и `%`
 
 `WHERE a=:id OR b=:id` создаёт один элемент `ordered_names` и две occurrence;
-в `bind_sql` обе позиции равны `%(id)s`, в `parse_sql` — `$1`. Mapping для
+в `bind_sql` обе позиции равны `CAST(%(id)s AS <pg_type>)`, в `parse_sql` —
+`CAST($1 AS <pg_type>)`, где type берётся из metadata (§4.1). Mapping для
 psycopg содержит ровно один ключ `id`.
 
 Каждый literal `%`, пришедший из авторского текста, всегда удваивается в
@@ -400,6 +417,17 @@ JSON number для bigint/numeric запрещён, чтобы JavaScript не �
 NaN, Infinity, implicit string-to-number coercion и naive datetime запрещены.
 Psycopg получает Python values и parameter mapping; значения никогда не
 конкатенируются в SQL.
+Каждое generated parameter expression в bind_sql и parse_sql оборачивается
+в `CAST` к точному allowlisted `pg_type` из таблицы, включая NULL и repeated
+occurrences. Тип не берётся из request value; пользовательский текст типа
+не интерполируется. Сначала tokenizer сверяет names/metadata, затем renderer
+строит typed placeholders и position maps (весь generated CAST указывает на
+исходный `:`). Preview, seal и run используют одинаковый renderer; wrapper
+служебные параметры имеют свои фиксированные типы.
+S1b/S3a controls: `SELECT :p AS value`, metadata `integer`, значения 1 и
+40000 дают одинаковый descriptor `integer`; `SELECT :p IS NULL AS value`
+с nullable `p=null` исполняется успешно. Это устраняет зависимость descriptor
+от выбранного psycopg OID для Python int и выводимость типа NULL.
 
 Для output после canonical descriptor допустима только следующая таблица.
 Значение `wire_type` в NDJSON header выводится из неё, а не из runtime Python
@@ -746,8 +774,13 @@ Header fields:
 - `page.offset` — request offset, `page.size` — effective page size.
 
 Row `values` позиционно соответствует header. `links` содержит только
-разрешённые server-generated descriptors: `revision_link_id`, label,
-target slug и mapped params; при NULL trigger либо masked column список пуст.
+разрешённые server-generated descriptors: `revision_link_id`, `trigger_column`,
+`label`, `target_slug`, `params`. `trigger_column` — exact visible header name;
+client группирует descriptors по нему, а не по label или порядку links.
+PUT/seal требуют visible trigger и visible mapping sources, поэтому все
+source values доступны в одной visible projection. Для каждого link отдельно
+NULL/обрезанный trigger или обрезанная mapping source исключает descriptor;
+другие links строки сохраняются. Masked sources запрещены metadata validation.
 `truncated_cells` обязателен в каждой row и содержит отсортированные уникальные
 zero-based индексы `columns`, где исходный wire value заменён строковым marker;
 для необрезанной row это `[]`. Поэтому поздняя runtime-обрезка локально видна и
@@ -768,9 +801,14 @@ Datasource обрабатывает успешный trailer так:
 - `complete` принимает rows и передаёт AG Grid конечный
   `lastRow=offset+row_count`;
 - `complete_empty` передаёт `lastRow=offset` и завершает datasource;
-- `truncated` принимает rows, показывает truncation indicator, не передаёт
-  конечный `lastRow` и разрешает следующий block с
-  `offset=offset+row_count`.
+- `truncated` накапливает rows внутри текущего `getRows(startRow,endRow)`
+  и показывает truncation indicator. До заполнения всего grid block adapter
+  делает следующий bounded POST с `offset=startRow+accumulated_count`,
+  `page_size=endRow-startRow-accumulated_count`. Только полный grid block
+  передаётся success callback с unknown lastRow; EOF передаёт накопленный
+  неполный block с конечным lastRow. Ошибка отбрасывает весь текущий block.
+  Нулевой progress при truncated — protocol failure, без повторного запроса.
+  Abort/sort change отменяет всю последовательность запросов этого getRows.
 
 Следовательно, `truncated` сам по себе никогда не останавливает datasource и
 не вызывает fail callback. Остановка происходит только когда source исчерпан
@@ -859,7 +897,11 @@ aliases и `?column?` запрещаются ещё на preview/seal. OID са�
 - клиент получает HTTP 409 без rows.
 
 Preview не выдаёт drift error: он показывает новые columns и атомарно
-обновляет draft metadata/fingerprint при неизменной draft version.
+обновляет draft metadata/fingerprint только в successful terminal transaction
+§1.2 при совпадении expected version, увеличивая version на 1.
+S4a controls: timeout после descriptor не создаёт seal-ready marker;
+concurrent PUT/preview и проигрыш terminal CAS отмене/reaper не меняют metadata.
+Два успешных preview одной expected version не могут оба захватить metadata.
 
 ### 10.2 Catalog flag
 
@@ -944,7 +986,7 @@ header trailer запрещён: partial file не считается успеш
 | `byte_cap` | 422 | false | `run.byte_cap_too_small` | failed до header либо при zero-row progress; после хотя бы одной data row — succeeded/truncated |
 | `queue_timeout` | 503 | true | `run.queue_timeout` | failed; target не взят |
 | `schema_drift` | 409 | false | `run.schema_drift` | failed; требуется preview/seal или repair target |
-| `draft_conflict` | 409 | false | `run.draft_conflict` | failed; preview version изменилась до header |
+| `draft_conflict` | 409 | false | `run.draft_conflict` | failed; preview version изменилась до header либо при terminal metadata commit; после header — error trailer при HTTP 200 |
 | `connection` | 503 | true | `run.connection_unavailable` | failed; connect/reset/network |
 | `driver` | 502 | false | `run.unsupported_output_type` до header; иначе `run.driver_error` | failed; неизвестный descriptor либо DB/adapter error |
 | `cancelled` | 499 internal | false | `run.cancelled` | cancelled; при disconnect HTTP ответа нет |

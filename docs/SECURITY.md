@@ -358,7 +358,7 @@ SEC-S2B-05/07 (PATCH, reset-link) повторяется в S10. Эта табл
 | SEC-S3B-05 | Client посылает повышенный timeout и fixtures row/cell caps | Повысить runtime budget; отдельно превысить row/cell cap | Raise: 400/`invalid_request`; caps: 200/—, `succeeded/truncated`, exact reasons; memory bounded | SI-05 |
 | SEC-S3B-06 | Result содержит `none`, `pii`, `secret` sentinels; table-driven `can_view_pii=false|true` | Прогнать общий wrapper для view/preview/drill/export в обоих permission cases | Оба cases 200/—; false: none raw, pii/secret=`***`; true: none/pii raw, secret=`***` с `masked=true`; raw secret отсутствует после wrapper, в links, errors и bytes accounting | SI-06, SI-07 |
 | SEC-S3B-07 | Parameter sentinel влияет на predicate, но не projection | Выполнить run и собрать DB row, error envelope и structured logs | 200/—; sentinel отсутствует, `run.params_hash` задан и меняется с parameter | SI-17, SI-18 |
-| SEC-S3B-08 | Долгий query уже получил target lease | Разорвать client socket | HTTP response n/a; `GET /runs/{trace_id}` 200/— с `status=cancelled`, `error_class=cancelled`; backend исчезает и pool reusable | SI-05 |
+| SEC-S3B-08 | Долгий query уже получил target lease | Разорвать client socket | HTTP response n/a; `GET /runs/{trace_id}` 200/— с `status=cancelled`, `error_class=cancelled`; по M-CANCEL ≤5 с прекращается выполнение отменяемого statement, нет открытой транзакции и control query проходит через тот же pool; idle backend и последний query text могут остаться | SI-05 |
 | SEC-S3B-09 | Normal completion и reaper состязаются за один running row | Управляемо переставить порядок compare-and-set | `GET /runs/{trace_id}` 200/—; ровно один terminal outcome, проигравший update меняет 0 rows | SI-18 |
 
 ### 7.5 S4a — catalog и draft workspace
@@ -367,7 +367,7 @@ SEC-S2B-05/07 (PATCH, reset-link) повторяется в S10. Эта табл
 |---|---|---|---|---|
 | SEC-S4A-01 | Viewer имеет ACL только к published report; рядом unpublished draft | Открыть catalog и draft endpoint | Catalog 200/— без draft; direct draft 403/`denied`; SQL/metadata draft не раскрыты | SI-02 |
 | SEC-S4A-02 | Два editors прочитали одну `version` | Выполнить два PUT с одинаковой expected version | Один 200/—, второй 409/`conflict`; проигравшее body ничего не меняет | SI-02 |
-| SEC-S4A-03 | Draft column имеет `sensitivity=pii` или `secret` | Установить `is_link_trigger=true` и сохранить | 400/`invalid_request`; draft/link не изменены | SI-08 |
+| SEC-S4A-03 | Table-driven source column: `sensitivity=pii`, `secret` либо `visible=false` | Использовать колонку как trigger или source mapping и сохранить; отдельно повторить validation на seal | 400/`invalid_request`; draft/link/revision не изменены; положительный контроль visible=true/sensitivity=none проходит | SI-08 |
 | SEC-S4A-04 | Table-driven отсутствие `can_edit` или connection `can_use`; валидные role/CSRF | Выполнить save и preview | Оба controls 200/—; каждый negative 403/`denied`; target на negative не вызывается | SI-02 |
 
 ### 7.6 S4b — seal, publish, ACL и history

@@ -9,7 +9,7 @@
 ```mermaid
 graph TD
   subgraph P0[Фаза 0 — без кода продукта]
-    S0a[S0a Acceptance contract] --> S1a[S1a Контракты · R1 sol]
+    S0a[S0a Acceptance contract] --> S1a[S1a Контракты · R1 Astra]
     S0b[S0b Среда PG16 Win+iMac] --> S0c[S0c Northwind + размножение]
     S0c --> S1b
     S1a --> S1b[S1b Пробы spikes]
@@ -82,17 +82,18 @@ graph TD
 - DoD: обе базы (`×100k`, `×1M`) собираются на обеих машинах; объёмы совпадают с заявленными; `git status` не содержит данных.
 - Зависимости: S0b.
 
-### S1a — Контракты (только документы) · L · **R1: sol xhigh — design gate**
+### S1a — Контракты (только документы) · L · **R1: Astra xhigh — design gate**
 - `docs/API.md`: все эндпоинты (auth, catalog, run, drill, export, `GET /runs/{trace_id}`, authoring: draft/seal/publish/acl/history, admin: users/connections/runs/extensions, `ext`, health) с телами запросов/ответов, кодами и `error_class`. Файла `openapi.yaml` нет — он генерируется в S2a из кода и сверяется с этим документом.
 - `docs/DATA_MODEL.md`: все таблицы ARCHITECTURE §3 как DDL-текст с CHECK, триггерами immutability, индексами; инварианты draft/seal/publish; `run` state machine с условным terminal-update.
 - `docs/EXEC_PIPELINE.md`: конвейер §4 по шагам, токенизатор `:name`, рекурсивные правила AST, sort contract, `byte_cap`/`cell_cap`, очередь и дедлайны, cancellation watcher, schema drift, дефолтные бюджеты.
 - `docs/SECURITY.md` v0: минимальный threat model STRIDE по §7, security-инварианты (автор = privileged data principal, disclosure policy, session state machine, секреты write-only), список негативных тестов по слайсам.
 - `docs/SCREENS.md`: 7 экранов текстом и ASCII-макетами, для каждого эндпоинты и URL-параметры.
 - `docs/EXTENSIONS.md`: контракт `POST {base_url}/v1/ask` и поведение при отсутствии сервиса.
-- DoD: R1 — sol-ревью без high-дефектов; medium либо исправлены, либо явно перенесены в `plan.md`; владелец утвердил `SCREENS.md`. **Ни одной строки кода.**
+- DoD: R1 — независимое Astra xhigh ревью без high-дефектов; medium либо исправлены, либо явно перенесены в `plan.md`; `SCREENS.md` принят оркестратором по делегированию владельца. **Ни одной строки кода.**
 - Зависимости: S0a.
 
 ### S1b — Пробы (одноразовый код в `spikes/`) · M
+- R1-A04/A05: подтвердить typed parameter CAST (integer 1/40000, nullable NULL) и datasource adapter: getRows(0,100), byte-short responses 40+40+20, затем (100,200); EOF на 40, ошибка/abort второго POST, нулевой progress. Pass: нет gaps/duplicates, один grid callback на диапазон; SQL descriptor стабилен. Повторить integration controls в S3a/S6a.
 - По таблице ARCHITECTURE §12: токенизатор + `pglast` на корпусе ≥ 40 кейсов; psycopg `READ ONLY` + `SET LOCAL` + серверный курсор + `connection.cancel()` из другой задачи; **ASGI-over-socket spike** с реальным разрывом клиента, cancellation watcher, проверка `pg_stat_activity` и возврата соединения в пул; `byte_cap`/`cell_cap` на ячейке 50 МБ с замером памяти; AG Grid Infinite Row Model мини-приложение (unknown row count, reset при sort, отмена устаревших блоков, truncated); сборка hello-world `api`/`web` на Python 3.13 и Node 24 на Windows и iMac (wheels psycopg/pydantic-core, TS 7 vs 6, Vite 8).
 - Каждая проба — `spikes/<name>/README.md` с гипотезой, командой запуска, результатом pass/fail и цифрами.
 - DoD: все README заполнены; ни одна проба не импортируется из продукта (продукта ещё нет).
@@ -152,6 +153,7 @@ graph TD
 - Зависимости: S2b.
 
 ### S5b — Каталог UI · S · `opus-high`
+- R1-A06: reset-mode `/login` по SCREENS §3: success, expired/replayed token, active-session case; fragment очищается, token не логируется.
 - Список, папки, поиск, статусы; палитра открывает отчёт по названию.
 - DoD: Playwright «login → каталог → открыть отчёт по палитре» (отчёт пока заглушка); viewer не видит неопубликованные.
 - Зависимости: S5a, S4a.
@@ -162,6 +164,7 @@ graph TD
 - Зависимости: S3b, S4b, S5b.
 
 ### S6b — График, честные состояния, доступность · M
+- **R1-A07 (severity 5), отложено до начала реализации S6b и до формы S7a.** API пока задаёт только storage shape `visualization/chart_config/format`; точная schema не закрыта. Причина: supported chart kinds и отображение колонок должны быть согласованы с результатами UI spike. До реализации закрыть kinds, schemas полей, unknown-key policy, column/type validation, safe ECharts mapping без callbacks/HTML; синхронизировать API, SCREENS, CONTRACTS_INDEX и REF-1/2/3 fixtures. До этого нельзя считать arbitrary ECharts options поддержанным публичным контрактом; schema gate блокирует chart/editor implementation.
 - `ReportChart` (ECharts по `chart_config`); семь состояний: пусто, обрезано, таймаут, нет прав, неверный параметр, schema drift, очередь переполнена; клавиатурная навигация; axe AA.
 - DoD: по одному Playwright-тесту на состояние; критерии 3, 6, 8 `ACCEPTANCE.md`; p95 первой страницы на ×100k по протоколу S0a.
 - Зависимости: S6a.
@@ -232,7 +235,7 @@ graph TD
 
 | Точка | Когда | Кто | Что |
 |---|---|---|---|
-| R1 | конец S1a | sol xhigh | контракты, модель, конвейер, security-инварианты, экраны — **до любого кода** |
+| R1 | конец S1a | Astra xhigh | контракты, модель, конвейер, security-инварианты, экраны — **до любого кода** |
 | R1b | S1c | sol, короткий | соответствие контрактов результатам проб, kill-criteria ADR |
 | R2 | конец S7a | `/cxkm` | diff вертикального среза |
 | R3 | конец S12 | `/security-review` + sol | threat model и adversarial-корпус |
@@ -254,6 +257,8 @@ graph TD
 | Внешний NL-сервис меняет контракт | версия в URL, стаб в тестах, трек X1 вне релиза | X1 |
 
 ## Журнал
+- 2026-09-12 — S1aR завершён: полный R1 Astra xhigh и focused verification PASS; 13 findings исправлены, R1-A07 отложен до реализации S6b/S7a с причиной и blocking DoD выше. CONTRACTS_INDEX: 51 endpoint, 19 таблиц/189 полей. Mac: env 13/13, DDL 38/38, pytest 144 passed/1 Windows skip; локальный Windows-specific test 1 passed. Доказательства — docs/reviews/REVIEW_astra_R1.md. Следующий слайс S1b1; product code до S1c запрещён.
+- 2026-09-12 — по новому указанию владельца R1 выполняет Astra xhigh; локальное окружение WSL/Docker не разворачивать, проверки Unix выполнять на Mac. Решения по контрактам и экранам делегированы оркестратору; evidence gate S1c остаётся обязательным.
 - 2026-09-12 — подготовка S1aR: F-S0a-16 — S2c проверяет зависимость connection ACL, полный HTTP save/preview перенесён в S4a без ослабления отрицательного и положительного контроля; S3b согласован с `M-CANCEL` (прекращение выполнения, отсутствие транзакции, reuse того же пула ≤ 5 с). R1 ещё не пройден.
 - 2026-09-10 — план v2 после решений владельца (FastAPI + React, `assist`, авторство в интерфейсе, Northwind, без Docker). `archive/plan_v2.md`.
 - 2026-09-10 — план v3 по третьему проходу sol (`docs/reviews/REVIEW_sol.md`): S0 и S1 разделены (acceptance / среда / данные; контракты → R1 → пробы → evidence gate), код продукта только после R1b; исправлены рёбра (S5b ← S4a, S8 ← S7b, владелец расширений — S10); NL вынесен в опциональный трек X1 вне критического пути; threat model перенесён в S1a; крупные слайсы разбиты (27 + X1); DoD переписаны под протоколы измерений S0a; оценка 45–70 дней с пересчётом после S1c. Следующий шаг — S0a.

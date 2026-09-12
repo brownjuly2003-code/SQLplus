@@ -297,7 +297,7 @@ Non-null `SuggestedDraft` содержит обязательные `title: stri
 | `answer.warnings` | До 32 непустых strings, каждая ≤4096 UTF-8 bytes |
 | `suggested_draft.title` | 1..256 characters после trim |
 | `suggested_draft.description` | ≤65536 UTF-8 bytes |
-| `suggested_draft.parameters` | До 128 items; каждый также проходит `ParameterSpec` limits |
+| `suggested_draft.parameters` | До 100 items; каждый также проходит `ParameterSpec` limits |
 
 `Content-Length` больше body cap отклоняется до чтения; при chunked response
 bytes считаются во время read. `Content-Encoding` допускается только
@@ -371,6 +371,8 @@ Proxy не делает unaudited provider call. Для точного разл�
 
 1. Проверяет guards/registry и устанавливает либо переиспользует transport
    connection под connect timeout, ещё не передавая HTTP headers/body.
+   До DNS фиксирует `t0`; после connect, но до audit расшифровывает non-null
+   `auth_ref`. Decrypt failure закрывает connection без run и provider send.
 2. После успешного connect вычисляет `params_hash` из уже validated browser
    `ExtAskRequest` и фиксирует `run(kind=ext,status=running)` в `assist`;
    `connection_id` равен выбранному target. Если audit commit невозможен,
@@ -414,7 +416,9 @@ Proxy не делает unaudited provider call. Для точного разл�
   входят, raw question и draft context в journal/log отсутствуют.
 - Internal `budget` фиксирует `connect_timeout_ms=3000`,
   `schema_context_timeout_ms=5000` и `overall_timeout_ms=30000`;
-  `deadline_at` равен start + overall budget.
+  INSERT явно задаёт `started_at=t0` (до DNS), `deadline_at=t0+30000 ms`,
+  а не default timestamp после connect. Все последующие стадии используют
+  остаток этого deadline, включая audit/context/response validation.
 - Success: `status=succeeded`, `completeness=complete`, `row_count=0`,
   `byte_count` — exact UTF-8 bytes normalized `ExtAskResponse`,
   `error_class=null`.
@@ -434,9 +438,10 @@ Admin create/patch принимает write-only:
 
 SQLplus шифрует весь object в row-bound AES-256-GCM `auth_ref`. `auth=null`
 при PATCH очищает credential; отсутствие `auth` не меняет его. Proxy
-расшифровывает token только после guards/registry и непосредственно перед
-dispatch, строит `Authorization: Bearer <token>`, затем освобождает plaintext
-buffer. Decrypt/key failure — `503 service_unavailable` до provider send.
+расшифровывает token после guards/registry/connect, но до audit (§7, stage 1).
+Plaintext живёт только в request-local buffer до построения bearer header и
+provider send; любой выход, включая audit/context failure, очищает buffer.
+Decrypt/key failure — `503 service_unavailable`, без run и provider send.
 
 `auth_ref`, token, `auth_configured` и encryption metadata не входят в
 discovery/proxy response, structured log, error, trace journal или outbound

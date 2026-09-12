@@ -314,16 +314,19 @@ Drill по этим связям — S8, не S7a и не S7b. API `draft_link` 
 | S7b | Автор в редакторе связей создаёт `REF-1`→`REF-2` и `REF-2`→`REF-3` по §4.1–§4.2, seal/publish источников. | drill-переход (S8); порог UX-1 |
 | S8 и далее | Drill (S8) и экспорт (S9) идут по published-ревизиям с SQL §4. Копии `_100k` / `_1m` S7a не пересоздаёт: S9/S13 используют API-копии. Связи на каноне — из S7b. | — |
 
-Конфликт slug. API-фикстры S6a занимают канонические slug на `conn_nw`. Для S7a выполняется **одно** из двух, и выбор записывается в журнал S7a:
-
-1. retire API-копий канона на `conn_nw` через API S4b (`publication_event` retire, не UI S10); автор создаёт их заново через UI под теми же slug; либо
-2. автор создаёт эквивалент с суффиксом `_ui` (тот же SQL, параметры, `sort_contract`, **без связей**); после S7a каноном приёмки UX-1 становятся `_ui`. Связи S7b пишет на выбранный канон.
+Конфликт slug. API-фикстуры S6a занимают канонические slug на `conn_nw`.
+Retire сохраняет report и unique slug, поэтому не освобождает имя для create.
+В S7a автор создаёт эквиваленты с суффиксом `_ui` (тот же SQL, параметры,
+`sort_contract`, **без связей**); это записывается в журнал S7a. После S7a
+каноном UX-1 и последующего drill становятся `_ui`; связи S7b указывают
+именно на эти три отчёта. Масштабные API-копии сохраняются.
 
 | slug | connection | чем отличается | кто создаёт к первому замеру |
 |---|---|---|---|
-| `sales_by_month_category` | `conn_nw` | канон | API S4b к S6a; UI S7a (доказательство UX-1) |
+| `sales_by_month_category` | `conn_nw` | канон до S7a | API S4b к S6a |
 | `orders_by_month_category` | `conn_nw` | канон | то же |
 | `order_lines` | `conn_nw` | канон | то же |
+| `sales_by_month_category_ui`, `orders_by_month_category_ui`, `order_lines_ui` | `conn_nw` | канон с S7a, эквивалент REF-1…REF-3 | Только UI S7a; связи между ними — UI S7b |
 | `sales_by_month_category_100k` | `conn_nw_100k` | даты по min/max S0c; **без** связей (масштабный drill не эталон) | API S4b к S6a |
 | `orders_by_month_category_100k` | `conn_nw_100k` | то же | API S4b к S6a |
 | `order_lines_100k` | `conn_nw_100k` | то же SQL; носитель UX-5, UI-1, `M-FIRST` ×100k | API S4b к S6a |
@@ -721,7 +724,7 @@ S1a обязан записать дефолты в `docs/EXEC_PIPELINE.md`. Д�
   3. **Ошибка параметра.** `REF-2`, `category_id=abc` (не int) или отсутствующий required. `error_class=invalid_parameter`, в теле есть имя параметра, HTTP 400 (`ARCHITECTURE.md` §4.2).
   4. **Отказ.** По шаблону §5.5: slug без `can_view` или UX-2 draft. Контроль с правом успешен; негатив — валидные session+CSRF, `error_class=denied`, HTTP 403, не пустой грид. Подмена drill-target **не** входит в S6a (UX-3 / S8).
 - **S6a явно не доказывает:** drill `denied` (S8), `queue_timeout` (S6b фикстура / нагрузка S13), экспорт 403 (S9).
-- **Порог.** S6a: четыре скриншота/снапшота UI попарно различны (текст +, при наличии, код состояния). `error_class` в `run` совпадает.
+- **Порог.** S6a: четыре скриншота/снапшота UI попарно различны (текст +, при наличии, код состояния). Для pre-run отказа проверяются HTTP envelope и отсутствие run; после INSERT run его `error_class` совпадает с outcome (для успеха null).
 - **Протокол.** Нет численного.
 - **Слайсы.** S6a (DoD п.7, четыре исхода без drill), S6b (семь UI-состояний, UI-6), S3b (`timeout`).
 - **Тип.** Playwright по состоянию + pytest на `error_class`.

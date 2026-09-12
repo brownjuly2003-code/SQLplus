@@ -169,7 +169,7 @@ CREATE TABLE connection (
     CONSTRAINT connection_secret_provider_ck
         CHECK (secret_provider IN ('local_aead', 'env')),
     CONSTRAINT connection_secret_payload_ck
-        CHECK (
+        CHECK ((
             (
                 secret_provider = 'local_aead'
                 AND jsonb_typeof(secret_payload) = 'object'
@@ -187,6 +187,7 @@ CREATE TABLE connection (
                         'tag'
                     ]
                 ) = '{}'::jsonb
+                AND jsonb_typeof(secret_payload -> 'key_version') = 'number'
                 AND (secret_payload ->> 'key_version') ~ '^[1-9][0-9]*$'
                 AND jsonb_typeof(secret_payload -> 'nonce') = 'string'
                 AND jsonb_typeof(secret_payload -> 'ciphertext') = 'string'
@@ -200,7 +201,7 @@ CREATE TABLE connection (
                 AND (secret_payload ->> 'env_var')
                     ~ '^[A-Z_][A-Z0-9_]{0,127}$'
             )
-        ),
+        ) IS TRUE),
     CONSTRAINT connection_default_budget_ck
         CHECK (jsonb_typeof(default_budget) = 'object'),
     CONSTRAINT connection_max_concurrency_ck
@@ -765,7 +766,7 @@ CREATE TABLE extension (
     CONSTRAINT extension_base_url_ck
         CHECK (base_url ~ '^https?://[^[:space:]]+$'),
     CONSTRAINT extension_auth_ref_ck
-        CHECK (
+        CHECK ((
             auth_ref IS NULL
             OR (
                 jsonb_typeof(auth_ref) = 'object'
@@ -783,12 +784,13 @@ CREATE TABLE extension (
                         'tag'
                     ]
                 ) = '{}'::jsonb
+                AND jsonb_typeof(auth_ref -> 'key_version') = 'number'
                 AND (auth_ref ->> 'key_version') ~ '^[1-9][0-9]*$'
                 AND jsonb_typeof(auth_ref -> 'nonce') = 'string'
                 AND jsonb_typeof(auth_ref -> 'ciphertext') = 'string'
                 AND jsonb_typeof(auth_ref -> 'tag') = 'string'
             )
-        )
+        ) IS TRUE)
 );
 
 CREATE UNIQUE INDEX extension_kind_name_ci_uq
@@ -1051,8 +1053,9 @@ ARCHITECTURE §4.3, а не ложной DB-гарантией.
 3. В той же транзакции заменить нужные draft_parameter, draft_column и
    draft_link. Изменение SQL/параметров/колонок обнуляет last_preview_at и
    schema_fingerprint; presentation-only изменение этого не делает.
-4. Проверить ссылки и JSON-формы. Каждое значение `draft_link.mapping` обязано
-   называть существующую `draft_column` того же draft с `sensitivity=none`;
+4. Проверить ссылки и JSON-формы. Trigger и каждое значение `draft_link.mapping`
+   обязаны называть существующую `draft_column` того же draft с
+   `visible=true` и `sensitivity=none`; trigger также требует `is_link_trigger=true`;
    иначе вернуть 400 `invalid_request`, не меняя draft. Затем commit.
 
 ```sql-example
@@ -1082,6 +1085,12 @@ COMMIT;
 
 ### Seal
 
+Признак успешного preview — `last_preview_at` и `schema_fingerprint`,
+записанные вместе с captured columns и terminal `run.status=succeeded` одной
+assist-транзакцией по EXEC_PIPELINE §1.2. Захват увеличивает draft version;
+seal получает эту новую version после GET draft. Descriptor сам по себе,
+failed/cancelled run и проигранный terminal CAS не создают этот признак.
+
 1. Начать транзакцию и заблокировать report FOR UPDATE.
 2. До проверки текущего draft по (report_id, seal_idempotency_key) найти
    прежний результат. Если он есть, сравнить source_draft_version только с
@@ -1094,8 +1103,9 @@ COMMIT;
 4. Требовать успешный preview после последнего SQL/schema-изменения,
    непустые уникальные aliases, sensitivity параметров none, валидные links и
    полный sort contract с tie-breaker из is_key. Повторно проверить, что каждая
-   source column из `draft_link.mapping` существует в том же draft и имеет
-   `sensitivity=none`; иначе вернуть 400 `invalid_request` до INSERT revision.
+   source column из `draft_link.mapping` и trigger существуют в том же draft,
+   имеют `visible=true` и `sensitivity=none`, а trigger — `is_link_trigger=true`;
+   иначе вернуть 400 `invalid_request` до INSERT revision.
 5. Убедиться, что d.sql_text уже равен своей NFC+LF-нормализации. Из этой
    строки получить bind_sql и ordered_names токенизатором, потребовать точное
    case-sensitive равенство множества ordered_names и имён draft_parameter,
@@ -2291,3 +2301,63 @@ WHERE trace_id = '00000000-0000-0000-0000-000000000002';
 4. Cell-cap и streaming spikes должны подтвердить, что row_count/byte_count
    можно обновить одним terminal UPDATE без промежуточной мутации terminal
    строки.
+
+### R1: malformed connection secret env `{}`
+
+```sql-test
+-- expect: connection_secret_payload_ck
+INSERT INTO connection (name, host, dbname, username, secret_provider, secret_payload)
+VALUES ('secret_control', 'localhost', 'northwind', 'northwind_ro', 'env', '{"env_var":"DDL_CHECK_TARGET"}');
+-- reject:
+UPDATE connection SET secret_provider = 'env', secret_payload = '{}'::jsonb WHERE name = 'secret_control';
+```
+
+### R1: malformed connection secret env `{"env_var":null}`
+
+```sql-test
+-- expect: connection_secret_payload_ck
+INSERT INTO connection (name, host, dbname, username, secret_provider, secret_payload)
+VALUES ('secret_control', 'localhost', 'northwind', 'northwind_ro', 'env', '{"env_var":"DDL_CHECK_TARGET"}');
+-- reject:
+UPDATE connection SET secret_provider = 'env', secret_payload = '{"env_var":null}'::jsonb WHERE name = 'secret_control';
+```
+
+### R1: malformed connection secret local_aead `{"key_version":null,"nonce":"n","ciphertext":"c","tag":"t"}`
+
+```sql-test
+-- expect: connection_secret_payload_ck
+INSERT INTO connection (name, host, dbname, username, secret_provider, secret_payload)
+VALUES ('secret_control', 'localhost', 'northwind', 'northwind_ro', 'env', '{"env_var":"DDL_CHECK_TARGET"}');
+-- reject:
+UPDATE connection SET secret_provider = 'local_aead', secret_payload = '{"key_version":null,"nonce":"n","ciphertext":"c","tag":"t"}'::jsonb WHERE name = 'secret_control';
+```
+
+### R1: malformed connection secret local_aead `{"key_version":"1","nonce":"n","ciphertext":"c","tag":"t"}`
+
+```sql-test
+-- expect: connection_secret_payload_ck
+INSERT INTO connection (name, host, dbname, username, secret_provider, secret_payload)
+VALUES ('secret_control', 'localhost', 'northwind', 'northwind_ro', 'env', '{"env_var":"DDL_CHECK_TARGET"}');
+-- reject:
+UPDATE connection SET secret_provider = 'local_aead', secret_payload = '{"key_version":"1","nonce":"n","ciphertext":"c","tag":"t"}'::jsonb WHERE name = 'secret_control';
+```
+
+### R1: malformed extension key_version `null`
+
+```sql-test
+-- expect: extension_auth_ref_ck
+INSERT INTO extension (kind, name, base_url, auth_ref)
+VALUES ('nl', 'secret_control', 'https://example.invalid', '{"key_version":1,"nonce":"n","ciphertext":"c","tag":"t"}');
+-- reject:
+UPDATE extension SET auth_ref = '{"key_version":null,"nonce":"n","ciphertext":"c","tag":"t"}'::jsonb WHERE name = 'secret_control';
+```
+
+### R1: malformed extension key_version `"1"`
+
+```sql-test
+-- expect: extension_auth_ref_ck
+INSERT INTO extension (kind, name, base_url, auth_ref)
+VALUES ('nl', 'secret_control', 'https://example.invalid', '{"key_version":1,"nonce":"n","ciphertext":"c","tag":"t"}');
+-- reject:
+UPDATE extension SET auth_ref = '{"key_version":"1","nonce":"n","ciphertext":"c","tag":"t"}'::jsonb WHERE name = 'secret_control';
+```

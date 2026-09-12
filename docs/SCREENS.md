@@ -15,7 +15,7 @@ request/response schema и `error_class` определяет `API.md`; этот
 
 | № | Экран | TanStack Router path | Кто видит |
 |---:|---|---|---|
-| 1 | Login | `/login` | Anonymous; active session немедленно уходит на безопасный `redirect` или `/` |
+| 1 | Login | `/login` | Anonymous; active session уходит на безопасный `redirect` или `/`, кроме reset-mode |
 | 2 | Catalog | `/` | `viewer`, `author`, `admin`; строки уже отфильтрованы backend ACL |
 | 3 | Report | `/r/$slug` | Любая authenticated role с применимым `can_view`; unpublished metadata — только editor с `can_edit` |
 | 4 | Author editor | `/authoring/new`, `/authoring/$slug` | `author`/`admin`; existing report требует `can_edit`, отдельные действия — свои capabilities |
@@ -52,7 +52,7 @@ type PathFrame = {
 
 | Path | Search schema | Default и ограничение |
 |---|---|---|
-| `/login` | `{redirect?: string}` | Только same-origin path, начинающийся с `/`; иначе `/` |
+| `/login` | `{redirect?: string}` | Только same-origin path, начинающийся с `/`; иначе `/`. Fragment `reset_token` включает reset-mode (§3) |
 | `/` | `{folder?: string, status?: 'published'|'draft'|'retired', search?: string, cursor?: string}` | Пустые строки и первый cursor опускаются |
 | `/r/$slug` | `{params?: UrlParams, sort?: UrlSort, offset?: number, path?: PathFrame[]}` | `params={}`, sealed sort, `offset=0`, `path=[]`; `offset` — integer ≥ 0, `path.length ≤ 5` |
 | `/authoring/new` | `{connection_id?: id}` | ID остаётся decimal string; SQL/secret никогда не входят в URL |
@@ -204,6 +204,18 @@ provider status/body не показываются.
 Route: `/login`; search — только validated `redirect`. Роль до успеха —
 anonymous.
 
+Reset-mode того же экрана: `/login#reset_token=<token>` имеет приоритет над
+active-session redirect. Loader переносит token только в memory и сразу
+удаляет fragment через history.replaceState; token не попадает в cache/logs.
+Форма «Новый пароль» и «Повторите пароль» проверяет совпадение и API password
+policy, отправляет `POST /api/v1/auth/password/reset` с `{token, new_password}`.
+При 204 очищает token, auth/CSRF/cache и показывает обычный login с сообщением
+об успехе. При 400 показывает недействительную/истёкшую ссылку без раскрытия
+пользователя; 503 допускает ручной повтор. Фокус — новый пароль, затем повтор,
+submit; error — accessible alert. Refresh после удаления fragment требует
+повторного открытия исходной ссылки. S5b проверяет success, expired/replayed
+token и reset при уже active session; S2b проверяет server invalidation.
+
 ```text
 ┌────────────────────────────────────────────────────────────────────────────┐
 │                                  SQLplus                                   │
@@ -227,8 +239,9 @@ unknown login и wrong password одинаков (`auth.invalid`).
 
 | METHOD PATH | Момент вызова |
 |---|---|
-| `GET /api/v1/auth/me` | Loader проверяет уже active session; при 200 route заменяется на безопасный redirect |
-| `POST /api/v1/auth/login` | Единственный submit формы; success сохраняет CSRF только в memory и делает `replace` на redirect/`/` |
+| `GET /api/v1/auth/me` | Loader проверяет active session; при 200 вне reset-mode route заменяется на безопасный redirect |
+| `POST /api/v1/auth/login` | Submit обычной формы; success сохраняет CSRF только в memory и делает `replace` на redirect/`/` |
+| `POST /api/v1/auth/password/reset` | Submit reset-mode; 204 возвращает обычный login |
 
 ## 4. Экран 2 — Catalog
 
@@ -300,14 +313,22 @@ unknown row count; ECharts только из `chart_config`. `cacheBlockSize=100
 default API page. Новый sort отменяет старый fetch и запрашивает offset 0;
 partial block без trailer отбрасывается. `complete_empty` показывает
 `run.empty`. `truncated` принимает полученные rows, показывает
-`run.truncated`, сохраняет unknown row count, не передаёт конечный `lastRow` и
-разрешает следующий block с `offset + row_count`. Datasource завершается
+`run.truncated`; adapter добирает диапазон текущего getRows несколькими POST
+по EXEC_PIPELINE §8 и передаёт полный grid block с unknown row count.
+Short response по byte_cap не сдвигает grid indices и не пропускает строки.
+Datasource завершается
 только при `complete`, `complete_empty` либо error trailer/transport failure.
+
+R1-A07: exact visualization/chart_config/column format schema ещё не задана;
+blocking DoD plan S6b требует закрыть её до реализации chart и формы S7a.
+Прямое исполнение произвольного ECharts config этим контрактом не разрешено.
 
 Focus: breadcrumb → fields в `position` order → Выполнить → view tabs → grid →
 export. AG Grid использует стандартные arrows/Home/End/PageUp/PageDown.
-`Enter` на единственном link запускает drill; при нескольких links открывает
-keyboard menu; `Escape` закрывает его. После run focus остаётся на initiator,
+`links[]` группируются по server-provided `trigger_column`, совпадающему с
+именем текущей колонки. `Enter` на единственном link этой ячейки запускает
+drill; при нескольких links этой ячейки открывает keyboard menu; `Escape`
+закрывает его. После run focus остаётся на initiator,
 а alert объявляется live. NULL trigger не является link.
 
 | METHOD PATH | Момент вызова |
@@ -363,7 +384,7 @@ active tab. CodeMirror доступен как textbox с label. Validation focu
 | `POST /api/v1/reports` | Submit `/authoring/new`; success заменяет route на `/authoring/$slug` |
 | `GET /api/v1/reports/{slug}/draft` | Editor loader/reload после conflict |
 | `PUT /api/v1/reports/{slug}/draft` | Явное Save/Ctrl+S; full replacement с current `version` |
-| `POST /api/v1/reports/{slug}/preview` | Явное Preview/Ctrl+Enter после save; обновляет columns/fingerprint и показывает NDJSON result |
+| `POST /api/v1/reports/{slug}/preview` | Явное Preview/Ctrl+Enter после save; показывает NDJSON result; только успешный trailer подтверждает захват columns/fingerprint, после него GET draft получает новую version |
 | `POST /api/v1/reports/{slug}/seal` | Подтверждённый Seal после valid preview/sort/links; новый `Idempotency-Key` на semantic action |
 | `POST /api/v1/reports/{slug}/publish` | Подтверждённый Publish только при `can_publish`; replay использует тот же key/body |
 | `POST /api/v1/reports/{slug}/retire` | Подтверждённый Retire current publication при `can_publish` |
@@ -376,7 +397,8 @@ active tab. CodeMirror доступен как textbox с label. Validation focu
 После SQL/parameter/column-shape change UI очищает captured preview state,
 пока сервер не вернёт новый draft/preview. Preview `truncated` — честное
 ограничение preview, не доказательство полного результата. PUT `409 conflict`
-показывает `draft.conflict`, а Preview `409 draft_conflict` — точный
+показывает `draft.conflict`, а Preview JSON `409 draft_conflict` либо error
+trailer `draft_conflict` при HTTP 200 — точный
 `run.draft_conflict`; оба блокируют повторную запись до reload/ручного merge.
 Editor всегда показывает предупреждение SI-01: author с `can_use` —
 privileged data principal.
