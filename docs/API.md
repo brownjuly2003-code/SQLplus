@@ -30,6 +30,9 @@ OpenAPI генерируется из кода в S2a и обязан совпа
 - Path parameters проверяет router до DTO. Значение, не соответствующее wire
   rule идентификатора, не совпадает с route и возвращает `404 not_found`, а не
   `400 invalid_request`.
+- Method, который индекс эндпоинтов не объявляет для path, обрабатывается как
+  неизвестный маршрут: `404 not_found` в четырёхпольном конверте, никогда
+  HTTP 405 и без заголовка `Allow`.
 
 ### Идентификаторы и время
 
@@ -221,6 +224,7 @@ target. Snapshot между requests не удерживается; `complete` �
 | extension_unavailable | 503 | Extension disabled/not configured либо enabled upstream недоступен; details.reason различает состояния |
 | timeout | 504 | Statement или overall deadline истёк; run=`failed` |
 | deadline_reaper | 504 | Только сохранённый outcome `aborted` от reaper; status endpoint всё равно отвечает HTTP 200 |
+| internal | 500 | Непредвиденная ошибка сервера до начала response: message общий, details = {"message_key": "server.internal"}, текст исключения, stack и значения в ответ и в лог не попадают; trace_id связывает ответ с access-записью |
 
 ## Общие схемы
 

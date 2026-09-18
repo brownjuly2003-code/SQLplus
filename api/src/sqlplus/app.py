@@ -1,0 +1,171 @@
+"""ASGI application: health/live, trace_id, allowlisted access log."""
+
+from __future__ import annotations
+
+import time
+import uuid
+from collections.abc import Awaitable, Callable
+
+from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import HTTPException as FastAPIHTTPException
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp
+
+from sqlplus import __version__
+from sqlplus.config import Settings, load_settings
+from sqlplus.log import bind_trace_id, configure_logging, emit, reset_trace_id
+
+TRACE_HEADER = "X-SQLplus-Trace-Id"
+JSON_MEDIA_TYPE = "application/json; charset=utf-8"
+
+# Explicit HTTPException map (orchestrator 2026-09-18 D, repair-2 correction),
+# not "one class per status": API.md has two 400 classes; this table uses
+# invalid_request. 401→unauthenticated, 423→locked, 404/405→not_found.
+# Anything else → 500 internal. invalid_parameter is only report-parameter
+# validation, never this mapping.
+_UNIQUE_STATUS: dict[int, tuple[int, str, str, str]] = {
+    400: (400, "invalid_request", "Некорректный запрос", "request.invalid"),
+    401: (401, "unauthenticated", "Требуется аутентификация", "auth.unauthenticated"),
+    404: (404, "not_found", "Ресурс не найден", "http.not_found"),
+    405: (404, "not_found", "Ресурс не найден", "http.not_found"),
+    423: (423, "locked", "Вход временно заблокирован", "auth.locked"),
+}
+_INTERNAL = (500, "internal", "Непредвиденная ошибка сервера", "server.internal")
+
+
+class UTF8JSONResponse(JSONResponse):
+    media_type = JSON_MEDIA_TYPE
+
+
+def new_trace_id() -> str:
+    return str(uuid.uuid4())
+
+
+def request_trace_id(request: Request) -> str:
+    trace_id = getattr(request.state, "trace_id", None)
+    if not isinstance(trace_id, str) or not trace_id:
+        trace_id = new_trace_id()
+        request.state.trace_id = trace_id
+    return trace_id
+
+
+def route_template(request: Request) -> str | None:
+    route = request.scope.get("route")
+    path = getattr(route, "path", None)
+    if not isinstance(path, str) or not path:
+        return None
+    return path.split("?", 1)[0]
+
+
+def error_envelope(
+    request: Request,
+    *,
+    status_code: int,
+    error_class: str,
+    message: str,
+    details: dict[str, object] | None = None,
+) -> UTF8JSONResponse:
+    trace_id = request_trace_id(request)
+    return UTF8JSONResponse(
+        {
+            "error_class": error_class,
+            "message": message,
+            "details": {} if details is None else details,
+            "trace_id": trace_id,
+        },
+        status_code=status_code,
+    )
+
+
+def map_http_status(status_code: int) -> tuple[int, str, str, str]:
+    mapped = _UNIQUE_STATUS.get(status_code)
+    if mapped is None:
+        return _INTERNAL
+    return mapped
+
+
+def internal_envelope(request: Request) -> UTF8JSONResponse:
+    status_code, error_class, message, message_key = _INTERNAL
+    return error_envelope(
+        request,
+        status_code=status_code,
+        error_class=error_class,
+        message=message,
+        details={"message_key": message_key},
+    )
+
+
+class TraceAccessMiddleware(BaseHTTPMiddleware):
+    def __init__(self, app: ASGIApp) -> None:
+        super().__init__(app)
+
+    async def dispatch(
+        self, request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        trace_id = new_trace_id()
+        request.state.trace_id = trace_id
+        bind_trace_id(trace_id)
+        started = time.perf_counter()
+        unhandled = False
+        try:
+            response = await call_next(request)
+        except Exception:
+            unhandled = True
+            response = internal_envelope(request)
+        duration_ms = int((time.perf_counter() - started) * 1000)
+        extra: dict[str, object] = {}
+        if unhandled:
+            extra["error_class"] = "internal"
+        emit(
+            severity="error" if unhandled else "info",
+            message_key="http.unhandled" if unhandled else "http.access",
+            trace_id=trace_id,
+            route=route_template(request),
+            method=request.method,
+            status=response.status_code,
+            duration=duration_ms,
+            **extra,
+        )
+        response.headers[TRACE_HEADER] = trace_id
+        reset_trace_id()
+        return response
+
+
+async def http_exception_handler(
+    request: Request, exc: StarletteHTTPException
+) -> Response:
+    status_code, error_class, message, message_key = map_http_status(exc.status_code)
+    return error_envelope(
+        request,
+        status_code=status_code,
+        error_class=error_class,
+        message=message,
+        details={"message_key": message_key},
+    )
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    if settings is None:
+        settings = load_settings()
+    configure_logging()
+    app = FastAPI(
+        title="SQLplus",
+        version=__version__,
+        default_response_class=UTF8JSONResponse,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+    app.state.settings = settings
+    app.add_middleware(TraceAccessMiddleware)
+    app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+    app.add_exception_handler(FastAPIHTTPException, http_exception_handler)
+    app.add_exception_handler(404, http_exception_handler)
+
+    @app.get("/health/live")
+    def health_live() -> dict[str, str]:
+        return {"status": "ok"}
+
+    return app
