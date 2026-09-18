@@ -1,0 +1,33 @@
+# Capability: ui-shell
+
+## Requirement: темы light, dark и system на оболочке
+Shell SHALL поддерживать три режима shadcn tokens: `light`, `dark`, `system`. Скриншоты обеих явных тем SHALL существовать в `docs/img/` (`docs/ACCEPTANCE.md` UI-3; `docs/SCREENS.md` §1; `plan.md` S5a).
+
+### Scenario: UI-3 — переключение light/dark/system на shell
+- **GIVEN** `acc_viewer` прошёл login на оболочку
+- **WHEN** переключают light, dark и system и снимают скриншоты явных тем
+- **THEN** UI URL/state темы применяется без полной перезагрузки SPA; скриншоты light и dark лежат в `docs/img/`; контраст текста не ниже порога UI-8
+
+## Requirement: командная палитра Ctrl+K открывает отчёт с клавиатуры
+Палитра SHALL открываться chord `Ctrl+K` (не замена `Meta+K`) и переходить на маршрут отчёта по title. Viewer SHALL NOT видеть unpublished (`docs/ACCEPTANCE.md` UI-4, UX-2; `docs/SCREENS.md` Catalog).
+
+### Scenario: UI-4 — Ctrl+K открывает отчёт по title
+- **GIVEN** login principal, которому каталог что-то показывает (`acc_author` видит свой draft API либо viewer видит published)
+- **WHEN** шлют `Control+K` в page, вводят title и Enter
+- **THEN** UI переходит на маршрут отчёта без мыши; в S5b содержимое MAY быть заглушкой; в S6a title канона `REF-1` даёт URL `/r/sales_by_month_category` и грид, не заглушку; unpublished не предлагается viewer
+
+## Requirement: production CSP без inline и HSTS на всех страницах
+Production responses SHALL задавать CSP без inline execution и HSTS. Security headers SHALL NOT ослабляться для admin/author pages. Cookie flags SHALL оставаться exact (`docs/SECURITY.md` SI-13, SI-19; `docs/ACCEPTANCE.md` UI-8).
+
+### Scenario: SEC-S6-04 / SI-19 — CSP блокирует inline, HSTS есть, cookie exact
+- **GIVEN** production header profile и страницы viewer/author/admin
+- **WHEN** загружают shell/report, пытаются inline script/style и inspect headers/cookie
+- **THEN** page HTTP 200; CSP не допускает inline; HSTS присутствует; cookie flags exact; payload не выполняется
+
+## Requirement: оболочка проходит WCAG 2.2 A/AA на login, shell и каталоге
+Login, shell и каталог SHALL не иметь axe violations с тегами wcag2a/aa, wcag21a/aa, wcag22a/aa независимо от impact. `incomplete` с этими тегами SHALL разбираться явно (`docs/ACCEPTANCE.md` UI-8; `plan.md` S5a/S6b).
+
+### Scenario: UI-8 — axe A/AA ноль violations на login/shell/catalog
+- **GIVEN** отрисованы login, shell и каталог (не скелетон); обе явные темы
+- **WHEN** гоняют axe-core с тегами `wcag2a`,`wcag2aa`,`wcag21a`,`wcag21aa`,`wcag22a`,`wcag22aa`
+- **THEN** `violations[]` с пересечением тегов пуст независимо от `impact`; каждый `incomplete` с этими тегами разобран; «0 critical» само по себе не считается pass

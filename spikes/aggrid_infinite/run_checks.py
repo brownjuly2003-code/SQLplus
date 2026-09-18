@@ -69,7 +69,12 @@ def install_chromium(node: Path, environment: dict[str, str]) -> None:
     if result.returncode == 0:
         return
     subprocess.run(
-        [node, SPIKE_DIR / "node_modules" / "playwright" / "cli.js", "install", "chromium"],
+        [
+            node,
+            SPIKE_DIR / "node_modules" / "playwright" / "cli.js",
+            "install",
+            "chromium",
+        ],
         check=True,
         cwd=SPIKE_DIR,
         env=environment,
@@ -137,7 +142,11 @@ def main() -> int:
             raise RuntimeError(f"backend did not start: {ready_line.strip()}")
 
         build = subprocess.run(
-            [node, SPIKE_DIR / "node_modules" / "typescript" / "bin" / "tsc", "--noEmit"],
+            [
+                node,
+                SPIKE_DIR / "node_modules" / "typescript" / "bin" / "tsc",
+                "--noEmit",
+            ],
             cwd=SPIKE_DIR,
             env=environment,
             check=False,
@@ -145,7 +154,11 @@ def main() -> int:
         if build.returncode != 0:
             return build.returncode
         tests = subprocess.run(
-            [node, SPIKE_DIR / "node_modules" / "@playwright" / "test" / "cli.js", "test"],
+            [
+                node,
+                SPIKE_DIR / "node_modules" / "@playwright" / "test" / "cli.js",
+                "test",
+            ],
             cwd=SPIKE_DIR,
             env=environment,
             check=False,

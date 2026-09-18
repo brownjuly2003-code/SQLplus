@@ -2,7 +2,7 @@
 
 Metadata-driven интерфейс аналитических отчётов над PostgreSQL. SQL-авторы описывают отчёты в интерфейсе (SQL с параметрами, колонки, связи drill-down), остальные пользователи открывают каталог, фильтруют, проваливаются по связям и выгружают CSV. Backend — FastAPI, frontend — React, метаданные — в собственной базе `assist`. Внешний NL-сервис подключается как опция.
 
-Статус (2026-09-12): закрыты S0a–S0c, S1a1–S1aR, S1b1–S1b5 и evidence gate S1c. R1 PASS; все 17 находок проб перенесены в контракты, ADR-C2=4 и ADR-C5=5, дан GO на код продукта. Следующий документальный слайс — durable specs S1d, затем backend skeleton S2a. Exact chart schema остаётся блокирующим DoD S6b.
+Статус (2026-09-18): закрыты S0a–S0c, S1a1–S1aR, S1b1–S1b5, evidence gate S1c и durable specs S1d — фаза 0 завершена. R1 PASS; все 17 находок проб перенесены в контракты, ADR-C2=4 и ADR-C5=5, дан GO на код продукта. Требования для задач фаз 1–3 — 14 capability-спек в `docs/specs/`. Следующий слайс — backend skeleton S2a (S2a1–S2a3). Exact chart schema остаётся блокирующим DoD S6b.
 
 На Windows не разворачивать WSL, Docker и подобное окружение: для этого использовать Mac. Системный Node 22 не заменять; параметры Mac и ограничения — в `HANDOFF.md`.
 
@@ -19,12 +19,14 @@ Metadata-driven интерфейс аналитических отчётов н�
 | `docs/EXTENSIONS.md` | Реестр расширений, прокси NL и поведение без внешнего сервиса |
 | `docs/CONTRACTS_INDEX.md` | 19 таблиц/189 полей, DTO и enums, 51 endpoint → исполнение/security/UI/приёмка; R1 — `docs/reviews/REVIEW_astra_R1.md` |
 | `docs/EVIDENCE.md` | Evidence gate S1c: 17 находок пяти проб, изменения контрактов, kill-criteria и решение GO |
+| `docs/specs/` | Durable specs S1d: 14 capability-файлов (67 requirement, 92 scenario в формате GIVEN/WHEN/THEN), на них ссылаются задачи фаз 1–3 |
+| `docs/SPECS_INDEX.md` | Capability → слайсы плана; покрытие 114 ID (UX, UI, M-*, SEC-*, SI) сценариями; расхождения контрактов; проверка — `tests/test_specs_coverage.py` |
 | `plan.md` | **План v3**: после S1c остаётся 21 слайс (35–59 рабочих дней с резервом), граф зависимостей, DoD, ревью-точки R1–R4 и риски |
 | `env/` | Среда: установщики PostgreSQL 16 (Windows — EDB, iMac — Postgres.app), роли и гранты, сборка Northwind ×1/×100k/×1M, `verify_env.py`; реальный вывод обеих машин — в `env/README.md` |
 | `spikes/` | Одноразовые пробы S1b до кода продукта; S1b1 подтвердил toolchain и рекомендует TypeScript 6.0.3, S1b2 доказал tokenizer/pglast на 121 SQL, S1b3 — execution/cancellation, S1b4 — bounded serialization, S1b5 — NDJSON datasource и AG Grid |
-| `tests/` | pytest-проверки слайсов фазы 0; живую базу и сеть не трогают |
+| `tests/` | pytest-проверки слайсов фазы 0 и покрытия спек; живую базу и сеть не трогают |
 | `docs/reviews/` | Независимые ревью: codex sol (три прохода, третий — по v2 с разбором решений), grok-4.6 |
 | `archive/` | Исходная идея (`task.txt`), ресёрч готовых решений (`astra.md`), ответы владельца, архитектура и план v1/v2, промпты ревью |
 | `HANDOFF.md` | Где остановилась работа и как продолжить: MyFlow, роли, iMac-часть, очередь задач |
 
-Дальше: спецификации S1d → backend skeleton S2a. Точное состояние и ограничения — в `HANDOFF.md`.
+Дальше: backend skeleton S2a (S2a1 — проект `api/`, конфиг, логи, `/health/live`; S2a2 — Alembic `0001` и `/health/ready`; S2a3 — заглушки эндпоинтов и diff OpenAPI с `API.md`). Точное состояние и ограничения — в `HANDOFF.md`.
