@@ -54,6 +54,37 @@
 - **WHEN** вызывают `POST /health/live`
 - **THEN** HTTP 404; `Content-Type: application/json; charset=utf-8`; конверт `error_class=not_found` с четырьмя полями; `X-SQLplus-Trace-Id` равен `trace_id` тела; заголовка `Allow` нет
 
+## Requirement: OpenAPI приложения равен индексу эндпоинтов API.md
+Документ, который строит `app.openapi()`, SHALL содержать ровно пары (METHOD, PATH) таблицы «Индекс эндпоинтов» `docs/API.md` (51 строка, health включительно), для каждой операции ровно один success status её строки и ровно множество error statuses её строки; error responses SHALL ссылаться на схему четырёхпольного error envelope. Документ SHALL NOT содержать FastAPI-ответ валидации (`HTTPValidationError`, 422 вне строки индекса) и SHALL NOT объявлять `501`. Приложение SHALL NOT отдавать документ по HTTP: `/openapi.json`, `/docs`, `/redoc` — неизвестные маршруты (404 `not_found`). Эндпоинт, ещё не реализованный своим слайсом, SHALL отвечать HTTP 501 четырёхпольным конвертом `error_class=not_implemented` (`details.message_key=http.not_implemented`), собранным envelope-хелпером напрямую; `not_implemented` — временная заготовка и SHALL NOT объявляться в OpenAPI. `tools/openapi_diff.py` SHALL строить приложение с placeholder `Settings` без окружения, lifespan, базы и сети, сравнивать документ с `tools/api_index.py` `parse_contract`, проверять, что `components.schemas.ErrorEnvelope` имеет ровно свойства `error_class`, `message`, `details`, `trace_id` и все четыре required, печатать каждое расхождение и `0 differences (<n> operations)` при равенстве; exit code 0 только без расхождений (`docs/API.md` «Индекс эндпоинтов»; `plan.md` S2a).
+
+### Scenario: openapi_diff пуст на текущем приложении
+- **GIVEN** приложение `create_app(Settings(...))` с placeholder-значениями; переменные `SQLPLUS_*` не заданы
+- **WHEN** запускают `uv run --directory api --frozen python ../tools/openapi_diff.py`
+- **THEN** stdout `0 differences (51 operations)`; exit code 0; пул `assist` не создавался
+
+### Scenario: openapi_diff ловит пропавший маршрут и изменённый status
+- **GIVEN** контракт, в котором удалена одна строка индекса, и приложение, у одной операции которого изменён success status
+- **WHEN** сравнивают их функцией diff
+- **THEN** расхождений не ноль: лишняя операция приложения и несовпавший success status названы по METHOD и PATH
+
+### Scenario: необъявленный эндпоинт-заглушка отвечает 501 not_implemented
+- **GIVEN** процесс api запущен
+- **WHEN** вызывают `POST /api/v1/reports/{slug}/run` с well-formed `slug` и телом, не являющимся JSON
+- **THEN** HTTP 501; конверт `error_class=not_implemented` с четырьмя полями; `trace_id` равен `X-SQLplus-Trace-Id`; никогда 422
+
+## Requirement: malformed path identifier — 404 not_found
+Router SHALL проверять path-идентификаторы до handler по `docs/API.md` §Идентификаторы и время: `slug` `^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`; bigint ID (`revision_id`, `user_id`, `connection_id`, `extension_id`) — положительное base-10 без `+` и leading zero в границах 1..9223372036854775807; `trace_id` — lowercase canonical UUID 8-4-4-4-12; `kind` `^[a-z][a-z0-9_-]{0,31}$`. Значение, нарушающее правило, SHALL NOT совпадать с route и SHALL давать тот же ответ, что неизвестный маршрут: HTTP 404, конверт `error_class=not_found`, `details.message_key=http.not_found`, без `Allow`; никогда 400 или 422. Завершающий перевод строки после идентификатора (`1\n`, `abc\n`) SHALL считаться нарушением его правила. Path, отличающийся от path индекса только завершающим `/` или завершающим переводом строки (включая пути без идентификаторов, например `/health/live/`, `/health/live\n`), SHALL быть неизвестным маршрутом: HTTP 404 `not_found` с тем же телом, без redirect и без заголовка `Location`. Граничные well-formed значения (`1`, `9223372036854775807`, slug из 128 символов, kind из 32 символов, lowercase UUID) SHALL доходить до handler.
+
+### Scenario: malformed identifier даёт 404, граничный well-formed — handler
+- **GIVEN** процесс api запущен
+- **WHEN** вызывают `PATCH /api/v1/admin/users/0`, `…/01`, `…/+1`, `…/9223372036854775808`, `GET /api/v1/runs/<UUID в верхнем регистре>`, `GET /api/v1/reports/-x`, `POST /api/ext/Bad/v1/ask`; затем те же маршруты с `1`, `9223372036854775807`, lowercase UUID, slug из 128 символов, kind из 32 символов
+- **THEN** первые дают HTTP 404 `error_class=not_found` с телом, совпадающим с ответом неизвестного маршрута кроме `trace_id`; вторые доходят до handler (заглушка — HTTP 501 `not_implemented`); ни один ответ не 400 и не 422
+
+### Scenario: завершающий перевод строки или `/` — неизвестный маршрут без redirect
+- **GIVEN** процесс api запущен
+- **WHEN** вызывают `PATCH /api/v1/admin/users/1%0A`, `GET /api/v1/reports/abc%0A`, `GET /api/v1/reports/abc/draft%0A`, `GET /health/live%0A`, `GET /api/v1/reports/`, `GET /api/v1/reports/abc/`, `GET /health/live/`
+- **THEN** каждый даёт HTTP 404 `error_class=not_found` с телом, совпадающим с ответом неизвестного маршрута кроме `trace_id`, без заголовка `Location`; те же path без `%0A` и без `/` доходят до handler (`/health/live` — 200, заглушки — 501)
+
 ## Requirement: миграции поднимают иммутабельный DDL DATA_MODEL
 Alembic SHALL создавать все таблицы `docs/DATA_MODEL.md` включая triggers immutability и CHECK `run.status`/`completeness`. `UPDATE report_revision` вне HTTP SHALL получать ошибку триггера (`docs/DATA_MODEL.md` DDL; `plan.md` S2a).
 

@@ -1,10 +1,10 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-09-19. S2a2 (Alembic `0001` по `docs/DATA_MODEL.md` и
-`/health/ready`) закрыт коммитом, в котором лежит этот файл. Следующая
-работа — S2a3 (заглушки эндпоинтов `docs/API.md` и `tools/openapi_diff.py`).
-glm-5.3 и grok недоступны: ревью идёт через Codex, ремонт пишет `opus-high`
-(пункт 5 ниже).
+Обновлено 2026-09-19. S2a3 (заглушки эндпоинтов `docs/API.md` и
+`tools/openapi_diff.py`) закрыт коммитом, в котором лежит этот файл; S2a
+завершён. Следующая работа — S2b (auth и сессии), три задачи S2b1–S2b3
+(раздел «Фаза 1»). glm-5.3 и grok недоступны: ревью идёт через Codex,
+писатель — `opus-high` (пункт 5 ниже).
 
 ## Как продолжить
 
@@ -22,7 +22,10 @@ glm-5.3 и grok недоступны: ревью идёт через Codex, ре
    пуши тоже на тебе».
 4. Шаг гейта `git diff --check` не видит неотслеживаемые файлы (дефект
    контура записан 2026-09-18). До исправления перед коммитом обязателен
-   `git diff --cached --check`.
+   `git diff --cached --check`. С 2026-09-19 статические шаги гейта
+   (`whitespace`, `ruff`, `ruff-format`, `api-index`, `api-sync`) имеют
+   `level: both`: `gate --full` перепроверяет их на дереве коммита, в том
+   числе после правки статусных документов.
 5. Роли на 2026-09-19: glm-5.3 и grok недоступны (слова владельца; glm
    падает с `unrecognized_model`). Ревью — `$MF review-run --use codex
    --detach`, писатель — `$MF writer --task <T> --prompt <файл> --use
@@ -39,6 +42,48 @@ glm-5.3 и grok недоступны: ревью идёт через Codex, ре
    четыре ожидания подряд, ни одно не снято. Слово `codex` сразу после `(`,
    `;` или `|` в Bash-команде guard считает вызовом CLI и блокирует. Поэтому
    длинные заметки — файлом: `--note-file`, `workorder --notes`.
+
+## S2a3: результат
+
+- `api/src/sqlplus/routes/` — по модулю на раздел `API.md`. 49 не-health
+  строк индекса — заглушки: они отвечают 501 четырёхпольным конвертом
+  `not_implemented` (`details.message_key=http.not_implemented`). В OpenAPI
+  501 не объявлен; у `/health/ready` объявлен 503 с `ErrorEnvelope`.
+- Path id проверяют Starlette-convertor'ы при маршрутизации, по правилам
+  `API.md`: slug, bigint 1..9223372036854775807 (точная регулярка), trace_id
+  lowercase UUID, kind. Malformed значение даёт тот же 404 `not_found`, что
+  неизвестный маршрут, — никогда 400 или 422.
+- Путь с `/` в конце — неизвестный маршрут: `redirect_slashes=False`, 307
+  нет.
+- Путь с переводом строки в конце отсекает `TrailingNewlineGuard`. Причина:
+  `$` в регулярках Starlette пропускает финальный `\n`. Подкласс `APIRoute`
+  с `\Z` не помогает — FastAPI 0.141 пересобирает регулярку включённых
+  маршрутов.
+- Заглушки не объявляют параметров и тела, поэтому FastAPI не валидирует
+  запрос и не добавляет 422 и `HTTPValidationError`. 422 есть только у пяти
+  строк контракта: preview, seal, run, drill, export.
+- `tools/openapi_diff.py` строит приложение с placeholder `Settings`, без
+  окружения, lifespan и базы. Он сравнивает `app.openapi()` с
+  `parse_contract` из `tools/api_index.py`:
+  - пары METHOD/PATH;
+  - success status и множество error statuses;
+  - ссылку каждой ошибки на `ErrorEnvelope` и саму схему конверта.
+
+  Итог — `0 differences (51 operations)`, exit 0 только без расхождений.
+  `/openapi.json`, `/docs` и `/redoc` по-прежнему дают 404.
+- Спека `docs/specs/operations.md` — 70 requirement / 104 scenario. Тесты
+  `api/`: 154 passed на PostgreSQL 16.
+- Писатель `opus-high` сделал два захода до `done`: во втором он исправил
+  то, что оркестратор нашёл пробой TestClient, — перевод строки в конце пути
+  и 307 на `/`.
+- Ревью шло через Codex.
+  - Проход 1 — одна находка, sev 6 `contradiction`: в сценарии спеки стоял
+    `GET` вместо `PATCH` для `/admin/users/{user_id}`. Оркестратор исправил
+    её сам (`repair --confirm`).
+  - Проход 2 — находка опровергнута как исправленная, новых нет.
+- Следствие для S2b: `api/tests/test_endpoint_stubs.py` ждёт 501 от всех
+  49 строк. Слайс, который реализует строку, правит этот тест через
+  `scope allow`.
 
 ## S2a2: результат
 
@@ -114,10 +159,6 @@ glm-5.3 и grok недоступны: ревью идёт через Codex, ре
   `CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1` в
   `~/.claude-glm/settings.json`. Перед возвратом glm — `glm_setup.py
   --check`.
-- Detail S2a3 поправлен заранее:
-  - `api_index` даёт 22 error class;
-  - заглушка 501 собирает конверт напрямую;
-  - malformed id идёт тем же 404-путём, что и неизвестный маршрут S2a1.
 
 ## S2a1: результат
 
@@ -191,6 +232,34 @@ S2a (plan.md) разбит на три задачи, 1 задача = 1 комм
   объявлен). Проверка path-идентификаторов даёт 404, плюс
   `tools/openapi_diff.py` против `API.md`.
 
+S2b (plan.md) разбит на три задачи. У всех `spec_refs: auth`, у S2b3 ещё
+`operations`. Задачи заводятся после коммита S2a3.
+
+- S2b1 — login (Argon2id, lockout с `FOR UPDATE`), выпуск session и CSRF,
+  cookie, guard сессии с idle refresh, `GET /auth/me`, `GET /auth/csrf`,
+  строгие JSON-тела (400 `invalid_request`, без 422).
+- S2b2 — CSRF и role gate в guard, logout, logout-all, смена пароля,
+  политика пароля, сервисная операция смены роли и активности с отзывом
+  сессий.
+- S2b3 — сброс пароля подписанным токеном; CLI `sqlplus admin create`,
+  `sqlplus admin reset-link`, `sqlplus sessions revoke-all`; формат
+  `SQLPLUS_SECRET_KEY`.
+
+Решения оркестратора по пробелам контрактов записаны в detail задач:
+
+- D1 — все auth-времена идут из инжектируемых часов приложения, а не из
+  default базы;
+- D2 — секреты session и CSRF по 32 байта в unpadded base64url, hash —
+  SHA-256 строки;
+- D3 — `session.ip` и `user_agent` остаются NULL;
+- D4 — у cookie нет `Max-Age`/`Expires`, срок держит сервер;
+- D5 — политика пароля: 15..1024 символов (NIST SP 800-63B-4);
+- D6 — неверный `current_password` при смене пароля даёт 400
+  `invalid_request`, а не 401;
+- D7 — `SQLPLUS_SECRET_KEY` — 32 байта в unpadded base64url; ключ токена
+  сброса выводится из него через HKDF;
+- D8 — `SQLPLUS_PUBLIC_ORIGIN` задаёт origin ссылки сброса.
+
 Проверено на uv 0.8.23: `uv sync --no-build` отказывается ставить editable
 сам проект. Проверка «только wheels» делается командой
 `uv sync --directory api --frozen --no-build --no-install-project`, тесты —
@@ -213,10 +282,9 @@ S2a (plan.md) разбит на три задачи, 1 задача = 1 комм
   DoD, которых ещё нет в capability-спеке, писать в самом слайсе до кода.
   Пример: в S2a1/S2a3 — `operations.md`, trace-id/log allowlist, OpenAPI
   = API.md, 404 на malformed id.
-- Пробел контракта для S2c: формат и версия ключа `SQLPLUS_SECRET_KEY`
-  (кодировка 32 байт, откуда берётся текущий `key_version`) не определены
-  ни в API.md, ни в DATA_MODEL. S2c должен определить это и обновить
-  контракты.
+- Пробел контракта: формат `SQLPLUS_SECRET_KEY` закрывает S2b3 (решение
+  D7). Откуда берётся текущий `key_version`, по-прежнему не определено ни в
+  API.md, ни в DATA_MODEL; это определяет S2c и обновляет контракты.
 
 ## Проверенное состояние фазы 0
 
@@ -235,9 +303,9 @@ S2a (plan.md) разбит на три задачи, 1 задача = 1 комм
   `shutil.which("bash")` находит Git Bash (`C:\Program Files\Git\usr\bin`),
   а не WSL-shim из System32. Из Bash-инструмента Claude Code это так
   (проверено 2026-09-18).
-- Код продукта: `api/` в `main` — S2a1 (`/health/live`) и S2a2 (Alembic
-  `0001`, `/health/ready`). Заглушек роутеров ещё нет (S2a3). `web/` ещё
-  не создан.
+- Код продукта: `api/` в `main` — S2a1 (`/health/live`), S2a2 (Alembic
+  `0001`, `/health/ready`) и S2a3: маршруты всех строк `API.md`, 49 из них
+  пока заглушки 501. `web/` ещё не создан.
 
 ## Завершённые слайсы
 
@@ -245,8 +313,8 @@ S0a `8abf08d`, S0b `ae64950`, S0c `3aefc0d`;
 S1a1 `79496ea`, S1a2 `a3471b5`, S1a3 `3709dfe`,
 S1a4 `cdfa37a`, S1a5 `315b898`, S1aR `cdf060f`, S1b1 `d29ff7c`,
 S1b2 `14af3b7`, S1b3 `5f677d3`, S1b4 `a65fdd0`, S1b5 `0112120`,
-S1c `32850bc`, S1d `5eb108f`, S2a1 `75e5d9a`, S2a2 — коммит с этим
-файлом. Описание результатов — `README.md`.
+S1c `32850bc`, S1d `5eb108f`, S2a1 `75e5d9a`, S2a2 `6e883bd`, S2a3 —
+коммит с этим файлом. Описание результатов — `README.md`.
 
 ## Машины и ограничения
 
@@ -303,9 +371,9 @@ S1c `32850bc`, S1d `5eb108f`, S2a1 `75e5d9a`, S2a2 — коммит с этим
 - reviewer — `glm-5.3` (Codex недоступен). Codex остался в цепочке только
   запасным, по возвращении не нужен без нового указания.
   2026-09-19 glm-5.3 и grok недоступны (слова владельца; glm падает с
-  `unrecognized_model`), владелец указал на Codex. В S2a2 ревью шло через
-  `review-run --use codex`, ремонт писал `writer --use opus-high`. Config
-  ролей не менялся.
+  `unrecognized_model`), владелец указал на Codex. В S2a2 и S2a3 ревью шло
+  через `review-run --use codex`, писатель — `writer --use opus-high`.
+  Config ролей не менялся.
 - reviewer2 — fable medium.
 
 Дефекты контроллера: `D:/Runbook/issues/issues21.md` и журнал `defect`.

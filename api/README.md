@@ -142,3 +142,26 @@ exception text. `psycopg` / `psycopg.pool` loggers are silenced by the process.
 JSON responses use `application/json; charset=utf-8`. Each response carries
 `X-SQLplus-Trace-Id`. Access records are application-owned JSON lines on
 stdout (uvicorn's access log is disabled).
+
+## Endpoints and OpenAPI
+
+Every other `docs/API.md` index row is routed (`sqlplus.routes`, one module
+per API.md section). Until its slice implements it, an endpoint answers HTTP
+501 with the envelope `error_class`=`not_implemented`; that status is
+scaffolding and is not in the OpenAPI document. Path identifiers (`slug`,
+bigint ids, `trace_id`, `kind`) are Starlette path convertors with the
+API.md rules: a malformed value does not match the route and gets the same
+404 `not_found` as an unknown route, never 400/422. A path that differs from
+an index path only by a trailing `/` or a trailing newline is an unknown
+route too (404, no redirect).
+
+The app does not serve `/openapi.json`, `/docs` or `/redoc`. Compare the
+document `app.openapi()` builds with the API.md index (no environment, no
+database):
+
+```
+uv run --directory api --frozen python ../tools/openapi_diff.py
+```
+
+It prints each difference and `<n> differences (<m> operations)`; exit 0 only
+when there are none.

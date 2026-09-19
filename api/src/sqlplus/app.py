@@ -12,7 +12,7 @@ from fastapi.exceptions import HTTPException as FastAPIHTTPException
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
-from starlette.types import ASGIApp
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from sqlplus import __version__
 from sqlplus.config import Settings, load_settings
@@ -27,6 +27,7 @@ from sqlplus.db import (
 )
 from sqlplus.log import bind_trace_id, configure_logging, emit, reset_trace_id
 from sqlplus.loop import install_windows_selector_event_loop_policy
+from sqlplus.schemas import error_responses
 
 TRACE_HEADER = "X-SQLplus-Trace-Id"
 JSON_MEDIA_TYPE = "application/json; charset=utf-8"
@@ -64,7 +65,8 @@ def request_trace_id(request: Request) -> str:
 
 def route_template(request: Request) -> str | None:
     route = request.scope.get("route")
-    path = getattr(route, "path", None)
+    # path_format drops path convertors: "/reports/{slug}", not "{slug:...}".
+    path = getattr(route, "path_format", None) or getattr(route, "path", None)
     if not isinstance(path, str) or not path:
         return None
     return path.split("?", 1)[0]
@@ -157,6 +159,30 @@ async def http_exception_handler(
     )
 
 
+class TrailingNewlineGuard:
+    """A path ending in a newline is an unknown route (404 not_found).
+
+    Starlette anchors route regexes with `$`, which also matches before a
+    final newline, so `/health/live\\n` or `/api/v1/admin/users/1\\n` would
+    reach a handler. FastAPI 0.141 recompiles the regex of included routes,
+    so the check sits in front of the router instead of in a route class;
+    `$` differs from `\\Z` only for a final newline.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["path"].endswith("\n"):
+            request = Request(scope, receive)
+            response = await http_exception_handler(
+                request, StarletteHTTPException(404)
+            )
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     silence_psycopg_loggers()
@@ -185,11 +211,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
+        # A trailing "/" is not an index path: unknown route, no 307.
+        redirect_slashes=False,
         lifespan=lifespan,
     )
     app.state.settings = settings
     app.state.assist_pool = None
     app.state.ready_checks = None
+    # Added first, so it runs inside TraceAccessMiddleware (trace_id, access).
+    app.add_middleware(TrailingNewlineGuard)
     app.add_middleware(TraceAccessMiddleware)
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
     app.add_exception_handler(FastAPIHTTPException, http_exception_handler)
@@ -199,7 +229,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def health_live() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.get("/health/ready")
+    @app.get("/health/ready", responses=error_responses((503,)))
     async def health_ready(request: Request) -> Response:
         settings = request.app.state.settings
         pool = getattr(request.app.state, "assist_pool", None)
@@ -223,4 +253,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             details={"message_key": "health.not_ready", "checks": checks},
         )
 
+    # Imported here: the stub routers use error_envelope from this module.
+    from sqlplus.routes import include_routers
+
+    include_routers(app)
     return app
