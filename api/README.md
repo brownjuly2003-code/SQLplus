@@ -9,6 +9,18 @@ never printed):
 - `SQLPLUS_DATABASE_URL` — PostgreSQL URL of the `assist` database
 - `SQLPLUS_SECRET_KEY` — non-empty secret (encoding is defined in S2c)
 
+Optional:
+
+- `SQLPLUS_READY_TIMEOUT_S` — bound for `GET /health/ready` (seconds, default
+  `3`). Also used as the assist pool checkout timeout and as libpq
+  `connect_timeout` (integer seconds, minimum 1). Unset or empty means `3`; a
+  value that is not a positive finite number aborts startup with
+  `SQLPLUS_READY_TIMEOUT_S must be a positive finite number of seconds` on
+  stderr (the value itself is never printed).
+
+Passwords are not placed in URLs. libpq reads them from pgpass
+(`%APPDATA%\postgresql\pgpass.conf` on Windows, `~/.pgpass` on macOS).
+
 ## Sync
 
 From the repository root:
@@ -25,6 +37,24 @@ uv sync --directory api --frozen --no-build --no-install-project
 
 The same check with `--locked` is what the repository gate runs.
 
+## Migrations
+
+Alembic revision `0001` is a static copy of the executable SQL in
+`docs/DATA_MODEL.md` and ships inside the `sqlplus` wheel. It does not read
+that document at runtime. `env.py` takes the URL from `SQLPLUS_DATABASE_URL`
+(never from `alembic.ini`, never logged) and uses psycopg 3.
+
+From the repository root, with `SQLPLUS_DATABASE_URL` set to the `assist`
+database (no password in the URL):
+
+```
+uv run --directory api --frozen alembic upgrade head
+uv run --directory api --frozen alembic downgrade base
+```
+
+`downgrade base` drops every object created by `0001` (tables, functions,
+triggers, types, sequences) and leaves `alembic_version`.
+
 ## Test
 
 From `api/`:
@@ -39,7 +69,30 @@ From the repository root with explicit paths:
 uv run --project api --frozen python -m pytest -q api/tests/test_health.py
 ```
 
-These tests do not need PostgreSQL.
+Tests that do not need PostgreSQL keep working without a reachable `assist`.
+
+PostgreSQL tests create throw-away databases named `sqlplus_test_<16 hex>`
+and drop them with `DROP DATABASE … WITH (FORCE)` even on failure. They never
+touch any other database name.
+
+Admin URL: `SQLPLUS_TEST_ADMIN_URL`, default
+`postgresql://postgres@localhost:5432/postgres` (password via pgpass). If the
+server is unreachable the PostgreSQL tests fail; opt out with
+`SQLPLUS_TEST_SKIP_PG=1` (skip reason is printed).
+
+Windows (EDB 16 on 5432) from the repository root:
+
+```
+uv run --directory api --frozen pytest -q
+```
+
+macOS (Postgres.app 16 on 5433):
+
+```
+SQLPLUS_TEST_ADMIN_URL=postgresql://postgres@localhost:5433/postgres uv run --directory api --frozen pytest -q
+```
+
+Do not point these tests at PostgreSQL 14 on port 55432.
 
 ## Run
 
@@ -53,7 +106,39 @@ On Windows the process installs `asyncio.WindowsSelectorEventLoopPolicy` before
 any event loop is created (`SelectorEventLoop`; Proactor is incompatible with
 async psycopg 3.3). On macOS the install is a no-op.
 
+The assist pool is created with `open=False` and opened in the FastAPI lifespan
+with `wait=False`. Startup does not wait for `assist`. The pool is closed on
+shutdown.
+
 `GET /health/live` is public, does not probe `assist`, and does not set a
-cookie. JSON responses use `application/json; charset=utf-8`. Each response
-carries `X-SQLplus-Trace-Id`. Access records are application-owned JSON lines
-on stdout (uvicorn's access log is disabled).
+cookie. It stays HTTP 200 while `assist` is down.
+
+`GET /health/ready` is public and does not set a cookie. Success is HTTP 200
+`{"status":"ready","checks":{"assist":"ok","migrations":"ok"}}` when the assist
+pool yields a connection and the database Alembic revision equals the
+application head. Otherwise HTTP 503 with the four-field error envelope
+(`error_class`=`service_unavailable`, `details.message_key`=`health.not_ready`,
+`details.checks` with the same keys, `trace_id` equal to `X-SQLplus-Trace-Id`).
+
+Closed check values, nothing else:
+
+- `assist`: `ok` | `unavailable`
+  - `unavailable` — the pool gave no connection within the readiness timeout,
+    or the revision check on the connection it gave did not complete
+    (timeout, lost connection, permission denied, any SQL error other than a
+    missing `alembic_version` table)
+- `migrations`: `ok` | `missing` | `mismatch` | `unknown`
+  - `missing` — no `alembic_version` table (SQLSTATE `42P01`) or no row
+  - `mismatch` — the revision was read and the set of versions is not exactly
+    the application head (older, newer or unknown to the app)
+  - `unknown` — not checked because `assist` is `unavailable`
+
+The only pairs are therefore `ok`/`ok`, `ok`/`missing`, `ok`/`mismatch` and
+`unavailable`/`unknown`.
+
+Bodies and logs never include DSN, host, port, user, SQL, SQLSTATE, or
+exception text. `psycopg` / `psycopg.pool` loggers are silenced by the process.
+
+JSON responses use `application/json; charset=utf-8`. Each response carries
+`X-SQLplus-Trace-Id`. Access records are application-owned JSON lines on
+stdout (uvicorn's access log is disabled).

@@ -2,7 +2,7 @@
 
 Metadata-driven интерфейс аналитических отчётов над PostgreSQL. SQL-авторы описывают отчёты в интерфейсе (SQL с параметрами, колонки, связи drill-down), остальные пользователи открывают каталог, фильтруют, проваливаются по связям и выгружают CSV. Backend — FastAPI, frontend — React, метаданные — в собственной базе `assist`. Внешний NL-сервис подключается как опция.
 
-Статус (2026-09-18): закрыты S0a–S0c, S1a1–S1aR, S1b1–S1b5, evidence gate S1c и durable specs S1d — фаза 0 завершена. R1 PASS; все 17 находок проб перенесены в контракты, ADR-C2=4 и ADR-C5=5, дан GO на код продукта. Требования для задач фаз 1–3 — 14 capability-спек в `docs/specs/`. Закрыт первый слайс кода — backend skeleton S2a1 (`api/`: uv-проект, конфиг, JSON-логи, `/health/live`, Windows Selector loop). Следующий слайс — S2a2 (Alembic `0001` и `/health/ready`). Exact chart schema остаётся блокирующим DoD S6b.
+Статус (2026-09-19): закрыты S0a–S0c, S1a1–S1aR, S1b1–S1b5, evidence gate S1c и durable specs S1d — фаза 0 завершена. R1 PASS; все 17 находок проб перенесены в контракты, ADR-C2=4 и ADR-C5=5, дан GO на код продукта. Требования для задач фаз 1–3 — 14 capability-спек в `docs/specs/`. Закрыты два слайса кода. S2a1 (`75e5d9a`) — backend skeleton в `api/`: uv-проект, конфиг, JSON-логи, `/health/live`, Windows Selector loop. S2a2 — Alembic `0001` из `docs/DATA_MODEL.md` и fail-closed `/health/ready`; с него тестам `api/` нужен локальный PostgreSQL 16. Exact chart schema остаётся блокирующим DoD S6b.
 
 На Windows не разворачивать WSL, Docker и подобное окружение: для этого использовать Mac. Системный Node 22 не заменять; параметры Mac и ограничения — в `HANDOFF.md`.
 
@@ -19,15 +19,15 @@ Metadata-driven интерфейс аналитических отчётов н�
 | `docs/EXTENSIONS.md` | Реестр расширений, прокси NL и поведение без внешнего сервиса |
 | `docs/CONTRACTS_INDEX.md` | 19 таблиц/189 полей, DTO и enums, 51 endpoint → исполнение/security/UI/приёмка; R1 — `docs/reviews/REVIEW_astra_R1.md` |
 | `docs/EVIDENCE.md` | Evidence gate S1c: 17 находок пяти проб, изменения контрактов, kill-criteria и решение GO |
-| `docs/specs/` | Durable specs: 14 capability-файлов (после S2a1 — 68 requirement, 95 scenario в формате GIVEN/WHEN/THEN), на них ссылаются задачи фаз 1–3; слайс кода дополняет спеку до кода |
+| `docs/specs/` | Durable specs: 14 capability-файлов, requirement со scenario в формате GIVEN/WHEN/THEN (текущий счёт — `myflow_new specs check`); на них ссылаются задачи фаз 1–3; слайс кода дополняет спеку до кода |
 | `docs/SPECS_INDEX.md` | Capability → слайсы плана; покрытие 114 ID (UX, UI, M-*, SEC-*, SI) сценариями; расхождения контрактов; проверка — `tests/test_specs_coverage.py` |
 | `plan.md` | **План v3**: после S1c остаётся 21 слайс (35–59 рабочих дней с резервом), граф зависимостей, DoD, ревью-точки R1–R4 и риски |
 | `env/` | Среда: установщики PostgreSQL 16 (Windows — EDB, iMac — Postgres.app), роли и гранты, сборка Northwind ×1/×100k/×1M, `verify_env.py`; реальный вывод обеих машин — в `env/README.md` |
 | `spikes/` | Одноразовые пробы S1b до кода продукта; S1b1 подтвердил toolchain и рекомендует TypeScript 6.0.3, S1b2 доказал tokenizer/pglast на 121 SQL, S1b3 — execution/cancellation, S1b4 — bounded serialization, S1b5 — NDJSON datasource и AG Grid |
-| `api/` | Backend: FastAPI на Python 3.13, `uv`, pins S1c; конфиг из env, JSON-логи с `trace_id`, `/health/live`; синхронизация, тесты и запуск — `api/README.md` |
-| `tests/` | pytest-проверки слайсов фазы 0 и покрытия спек; живую базу и сеть не трогают |
+| `api/` | Backend: FastAPI на Python 3.13, `uv`, pins S1c. Конфиг из env, JSON-логи с `trace_id`, Alembic `0001` (схема `assist`), `/health/live` и `/health/ready`. Синхронизация, миграции, тесты (нужен PostgreSQL 16) и запуск — `api/README.md` |
+| `tests/` | pytest-проверки слайсов фазы 0, статическая сверка миграции S2a2 с `docs/DATA_MODEL.md` и покрытие спек; живую базу и сеть не трогают |
 | `docs/reviews/` | Независимые ревью: codex sol (три прохода, третий — по v2 с разбором решений), grok-4.6 |
 | `archive/` | Исходная идея (`task.txt`), ресёрч готовых решений (`astra.md`), ответы владельца, архитектура и план v1/v2, промпты ревью |
 | `HANDOFF.md` | Где остановилась работа и как продолжить: MyFlow, роли, iMac-часть, очередь задач |
 
-Дальше: S2a2 — Alembic `0001` из `docs/DATA_MODEL.md` и `/health/ready`; затем S2a3 — заглушки эндпоинтов и diff OpenAPI с `API.md`. Как синхронизировать и запустить `api/` — `api/README.md`. Точное состояние и ограничения — в `HANDOFF.md`.
+Дальше: S2a3 — заглушки эндпоинтов и diff OpenAPI с `API.md`. Как синхронизировать и запустить `api/` — `api/README.md`. Точное состояние и ограничения — в `HANDOFF.md`.

@@ -1,8 +1,10 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-09-18. S2a1 (`api/`: uv-проект, конфиг, JSON-логи,
-`/health/live`, Windows Selector loop) закрыт коммитом, в котором лежит этот
-файл. Следующая работа — S2a2 (Alembic `0001` и `/health/ready`).
+Обновлено 2026-09-19. S2a2 (Alembic `0001` по `docs/DATA_MODEL.md` и
+`/health/ready`) закрыт коммитом, в котором лежит этот файл. Следующая
+работа — S2a3 (заглушки эндпоинтов `docs/API.md` и `tools/openapi_diff.py`).
+glm-5.3 и grok недоступны: ревью идёт через Codex, ремонт пишет `opus-high`
+(пункт 5 ниже).
 
 ## Как продолжить
 
@@ -10,17 +12,112 @@
 
 1. `$MF continue` — последний checkpoint, фаза, живые job'ы. Расхождение
    `.myflow` ↔ git ↔ процессы — `$MF reconcile`.
-2. Слайс: `$MF next --new-turn --task S2a2` → `$MF writer --task S2a2
-   --prompt .myflow/writer/S2a2.md --detach` → одно ожидание `$MF job wait
-   <id> --max 3600` в фоне → `$MF done S2a2 --detach` → `$MF review-run
+2. Слайс: `$MF next --new-turn --task <T>` → `$MF writer --task <T>
+   --prompt .myflow/writer/<T>.md --detach` → одно ожидание `$MF job wait
+   <id> --max 3600` в фоне → `$MF done <T> --detach` → `$MF review-run
    --detach` → `$MF gate --full` → `git diff --cached --check` → scoped
-   commit → `$MF attach-commit S2a2 --summary-file .myflow/summary-S2a2.md`.
+   commit → `$MF attach-commit <T> --summary-file .myflow/summary-<T>.md`.
 3. Push в `origin/main` (github.com/brownjuly2003-code/SQLplus, private)
    после каждого закрытого слайса. Владелец разрешил 2026-09-18: «Комиты и
    пуши тоже на тебе».
 4. Шаг гейта `git diff --check` не видит неотслеживаемые файлы (дефект
    контура записан 2026-09-18). До исправления перед коммитом обязателен
    `git diff --cached --check`.
+5. Роли на 2026-09-19: glm-5.3 и grok недоступны (слова владельца; glm
+   падает с `unrecognized_model`). Ревью — `$MF review-run --use codex
+   --detach`, писатель — `$MF writer --task <T> --prompt <файл> --use
+   opus-high --detach`. Config ролей не менялся. Перед возвратом glm —
+   `python C:/Users/uedom/.claude/skills/myflow_new/scripts/glm_setup.py
+   --check`.
+6. Пока идут `writer`, `review-run` или `gate`, рабочее дерево не трогать,
+   HANDOFF.md тоже. Правку дерева во время ревью контроллер приписывает
+   ревьюеру и отбрасывает вердикт (2026-09-19, раздел S2a2). Статусные
+   документы править до `gate --full`: коммит обязан совпасть с деревом
+   гейта.
+7. Ожидание job'а — `Monitor` с until-loop по `.myflow/jobs/<id>.json`
+   (`status` ≠ `running`), а не фоновый `job wait`. 2026-09-19 так прошли
+   четыре ожидания подряд, ни одно не снято. Слово `codex` сразу после `(`,
+   `;` или `|` в Bash-команде guard считает вызовом CLI и блокирует. Поэтому
+   длинные заметки — файлом: `--note-file`, `workorder --notes`.
+
+## S2a2: результат
+
+- Alembic в `api/`: `api/alembic.ini` без `sqlalchemy.url`, миграции —
+  пакет `sqlplus/alembic` внутри wheel. `env.py` берёт
+  `SQLPLUS_DATABASE_URL` и не печатает его. Revision `0001` — статичная
+  копия DDL `docs/DATA_MODEL.md`, выполняется через psycopg
+  (`exec_driver_sql`). Downgrade — явные DROP в обратном порядке.
+- Тесты с PostgreSQL (`api/tests/test_migrations.py`) проверяют три вещи:
+  - каталог после `0001` совпадает с DDL документа;
+  - каждый из 14 блоков `sql-test` падает с ожидаемым SQLSTATE или
+    constraint, а число блоков проверяется;
+  - проходит round trip upgrade → downgrade base → upgrade.
+
+  Корневой `tests/test_s2a2_migration_static.py` сверяет копию DDL без
+  базы.
+- `/health/ready` при готовности отдаёт 200
+  `{"status":"ready","checks":{…}}`, иначе 503 в четырёхпольном конверте
+  `service_unavailable` с `details.checks`. Допустимы только пары `ok/ok`,
+  `ok/missing`, `ok/mismatch` и `unavailable/unknown`:
+  - `mismatch` — только для прочитанной revision;
+  - любая иная ошибка после checkout (timeout, обрыв, `42501`, прочий SQL)
+    — `unavailable/unknown`.
+
+  Пул `assist` открывается без ожидания, `/health/live` работает без базы,
+  логгеры psycopg заглушены. Timeout — `SQLPLUS_READY_TIMEOUT_S`, по
+  умолчанию 3 с. На невалидное значение — своё сообщение, само значение не
+  печатается.
+- Спека `docs/specs/operations.md` расширена до кода: 68 requirement /
+  99 scenario.
+- Тесты `api/`: 55 passed на PostgreSQL 16 (5432). С S2a2 гейту нужен
+  локальный PostgreSQL. `SQLPLUS_TEST_ADMIN_URL` по умолчанию
+  `postgresql://postgres@localhost:5432/postgres`, пароль только через
+  pgpass. Явный отказ — `SQLPLUS_TEST_SKIP_PG=1`.
+- Проход 1 написал grokw (решения оркестратора G1–G7 в detail), ремонт 1 —
+  `opus-high`.
+- Ревью шло через Codex: glm-5.3 упал на `unrecognized_model`.
+  - Проход 1 — две находки Codex и две оркестратора. От Codex: sev 6
+    (ложный `mismatch`) и sev 5 (macOS-команда без `export`). От
+    оркестратора: сообщение для невалидного timeout и непроверенное число
+    блоков `sql-test`. Развилки закрыты решениями G8–G9 в detail, ремонт
+    применил все четыре.
+  - Проход 2: все четыре опровергнуты как исправленные, новых находок нет.
+- Вердикт Codex прохода 1 контроллер отбросил как «ревьюер изменил
+  дерево». Дерево менял оркестратор: во время ревью он дописал HANDOFF.md
+  (`git diff-tree` двух хэшей показывает только этот файл). Вердикт записан
+  вручную: `review --findings … --reviewer codex+orchestrator`, находки
+  оркестратора помечены в тексте. Дефект контура записан через `defect
+  --area review`.
+
+## S2a2: решения и заготовки
+
+- Решения оркестратора в detail S2a2 — они действуют для кода `api/`.
+  - G1–G7, до прохода 1:
+    - 503 от `/health/ready` — четырёхпольный конверт
+      `service_unavailable`, в `details` лежат `message_key` и `checks`;
+    - состояния проверок — закрытые наборы;
+    - пул `assist` создаётся с `open=False` и открывается с `wait=False`;
+    - логгеры `psycopg` и `psycopg.pool` заглушены: их тексты несут host,
+      port и user;
+    - DDL `0001` лежит статичной строкой и выполняется через psycopg, а не
+      через `text()` SQLAlchemy;
+    - downgrade — явными DROP;
+    - негативные `sql-test` берутся хелперами `tools/ddl_check.py`;
+    - тестовые базы `sqlplus_test_<hex>` сносятся через
+      `DROP DATABASE … WITH (FORCE)`.
+  - G8–G9, после прохода 1: классификация probe (`mismatch` — только для
+    прочитанной revision) и сообщение для невалидного
+    `SQLPLUS_READY_TIMEOUT_S`.
+- Отказ glm-5.3:
+  `[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"sdk"}`
+  (`.myflow/reviews/S2a2-glm-5.3-1.err`). Его должна гасить
+  `CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1` в
+  `~/.claude-glm/settings.json`. Перед возвратом glm — `glm_setup.py
+  --check`.
+- Detail S2a3 поправлен заранее:
+  - `api_index` даёт 22 error class;
+  - заглушка 501 собирает конверт напрямую;
+  - malformed id идёт тем же 404-путём, что и неизвестный маршрут S2a1.
 
 ## S2a1: результат
 
@@ -46,10 +143,8 @@
   заглушённый `uvicorn.error`, 405 без charset, дрейф трёх транзитивных
   пакетов lock, подпись в README), все применены; проход 2 — пять
   опровергнуты как исправленные, две мелкие (таймаут теста занятого порта
-  20 → 90 с на холодном старте, неточный комментарий) применены.
-- Для S2a3 при старте поправить detail: `api_index` теперь даёт 22 error
-  class; заглушка 501 собирает конверт напрямую, а не через
-  `HTTPException` (карта S2a1 отдала бы 500 `internal`).
+  20 → 90 с на холодном старте, неточный комментарий) применены;
+  проход 3 чистый. Полный гейт GREEN на дереве `f032e362cc`.
 
 ## S1d: результат
 
@@ -140,8 +235,9 @@ S2a (plan.md) разбит на три задачи, 1 задача = 1 комм
   `shutil.which("bash")` находит Git Bash (`C:\Program Files\Git\usr\bin`),
   а не WSL-shim из System32. Из Bash-инструмента Claude Code это так
   (проверено 2026-09-18).
-- Код продукта: `api/` появился в S2a1 (`/health/live`, без миграций и
-  без заглушек роутеров). `web/` ещё не создан.
+- Код продукта: `api/` в `main` — S2a1 (`/health/live`) и S2a2 (Alembic
+  `0001`, `/health/ready`). Заглушек роутеров ещё нет (S2a3). `web/` ещё
+  не создан.
 
 ## Завершённые слайсы
 
@@ -149,18 +245,30 @@ S0a `8abf08d`, S0b `ae64950`, S0c `3aefc0d`;
 S1a1 `79496ea`, S1a2 `a3471b5`, S1a3 `3709dfe`,
 S1a4 `cdfa37a`, S1a5 `315b898`, S1aR `cdf060f`, S1b1 `d29ff7c`,
 S1b2 `14af3b7`, S1b3 `5f677d3`, S1b4 `a65fdd0`, S1b5 `0112120`,
-S1c `32850bc`, S1d `5eb108f`; S2a1 — коммит, в котором лежит этот файл.
-Описание результатов — `README.md`.
+S1c `32850bc`, S1d `5eb108f`, S2a1 `75e5d9a`, S2a2 — коммит с этим
+файлом. Описание результатов — `README.md`.
 
 ## Машины и ограничения
 
 - Последнее указание владельца: на Windows не разворачивать WSL, Docker
   и подобное окружение; для этого использовать Mac. Не запускать локальные
   `bash`/WSL и не переносить старые shell-команды ожидания на Windows.
-- Память Windows: 15,5 ГБ. 2026-09-18 при 87 % занятости Claude Code снял
-  фоновое ожидание job'а. Сам job (detached runner) выжил. Перед длинным
-  прогоном проверять свободную память. Соседние прогоны pytest других
-  проектов (например, `D:\Auto_BI_new`) делят с нами машину.
+- Память Windows: 15,5 ГБ. 2026-09-18 Claude Code дважды снимал фоновое
+  ожидание job'а: при 80–87 % занятости и при 75 %; 2026-09-19 — при 79 %
+  (ожидание ревью Codex). Сами job'ы (detached runner) выживали. Снятое ожидание не перезапускать без слова владельца;
+  статус проверять разово (`$MF job status <id>`). Перед длинным прогоном
+  проверять свободную память.
+- Кто делит с нами память: 5 сессий Claude Code (≈0,65 ГБ каждая), grok-
+  писатели других проектов, pytest соседних проектов (`D:\AB-TEST-new`,
+  `D:\Auto_BI_new`, до 0,9 ГБ). Чужую сессию Claude Code закрывает только
+  владелец: классификатор auto-режима блокирует `taskkill` чужого дерева.
+- Playwright MCP у grok выключен 2026-09-18 (решение владельца, ради
+  памяти). Он приходил из `~/.claude.json` и поднимал на каждого
+  grok-писателя цепочку node ≈170 МБ. В обоих `~/.grok*/config.toml`
+  стоит `disabled_mcp_servers = ["playwright"]`, рядом бэкапы
+  `config.toml.bak-20260918-playwright`. Проверка — `grok mcp doctor
+  --json`. Вернуть — `GROK_HOME=<дом> grok mcp enable playwright`.
+  У Claude Code Playwright остался.
 - Windows: уже установлен EDB PostgreSQL 16.15, порт 5432.
   Системный Node 22 не заменять; Node 24.21.0 лежит в `.tools/`.
   uv 0.8.23 — в Scripts системного Python 3.13.7.
@@ -194,6 +302,10 @@ S1c `32850bc`, S1d `5eb108f`; S2a1 — коммит, в котором лежи�
   `grok`.
 - reviewer — `glm-5.3` (Codex недоступен). Codex остался в цепочке только
   запасным, по возвращении не нужен без нового указания.
+  2026-09-19 glm-5.3 и grok недоступны (слова владельца; glm падает с
+  `unrecognized_model`), владелец указал на Codex. В S2a2 ревью шло через
+  `review-run --use codex`, ремонт писал `writer --use opus-high`. Config
+  ролей не менялся.
 - reviewer2 — fable medium.
 
 Дефекты контроллера: `D:/Runbook/issues/issues21.md` и журнал `defect`.

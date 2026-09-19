@@ -1,10 +1,11 @@
-"""ASGI application: health/live, trace_id, allowlisted access log."""
+"""ASGI application: health/live, health/ready, trace_id, allowlisted access log."""
 
 from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import HTTPException as FastAPIHTTPException
@@ -15,7 +16,17 @@ from starlette.types import ASGIApp
 
 from sqlplus import __version__
 from sqlplus.config import Settings, load_settings
+from sqlplus.db import (
+    ASSIST_OK,
+    MIGRATIONS_OK,
+    application_head_revision,
+    create_assist_pool,
+    emit_ready_change,
+    probe_ready,
+    silence_psycopg_loggers,
+)
 from sqlplus.log import bind_trace_id, configure_logging, emit, reset_trace_id
+from sqlplus.loop import install_windows_selector_event_loop_policy
 
 TRACE_HEADER = "X-SQLplus-Trace-Id"
 JSON_MEDIA_TYPE = "application/json; charset=utf-8"
@@ -146,9 +157,26 @@ async def http_exception_handler(
     )
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    silence_psycopg_loggers()
+    settings: Settings = app.state.settings
+    pool = create_assist_pool(settings)
+    app.state.assist_pool = pool
+    app.state.ready_checks = None
+    await pool.open(wait=False)
+    try:
+        yield
+    finally:
+        await pool.close(timeout=1.0)
+        app.state.assist_pool = None
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
+    install_windows_selector_event_loop_policy()
     if settings is None:
         settings = load_settings()
+    silence_psycopg_loggers()
     configure_logging()
     app = FastAPI(
         title="SQLplus",
@@ -157,8 +185,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
+        lifespan=lifespan,
     )
     app.state.settings = settings
+    app.state.assist_pool = None
+    app.state.ready_checks = None
     app.add_middleware(TraceAccessMiddleware)
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
     app.add_exception_handler(FastAPIHTTPException, http_exception_handler)
@@ -167,5 +198,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/health/live")
     def health_live() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/health/ready")
+    async def health_ready(request: Request) -> Response:
+        settings = request.app.state.settings
+        pool = getattr(request.app.state, "assist_pool", None)
+        if pool is None:
+            checks = {"assist": "unavailable", "migrations": "unknown"}
+        else:
+            assist, migrations = await probe_ready(
+                pool, settings.ready_timeout_s, application_head_revision()
+            )
+            checks = {"assist": assist, "migrations": migrations}
+        previous = getattr(request.app.state, "ready_checks", None)
+        request.app.state.ready_checks = checks
+        emit_ready_change(previous, checks)
+        if checks["assist"] == ASSIST_OK and checks["migrations"] == MIGRATIONS_OK:
+            return UTF8JSONResponse({"status": "ready", "checks": checks})
+        return error_envelope(
+            request,
+            status_code=503,
+            error_class="service_unavailable",
+            message="Сервис временно недоступен",
+            details={"message_key": "health.not_ready", "checks": checks},
+        )
 
     return app

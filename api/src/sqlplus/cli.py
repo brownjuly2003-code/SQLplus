@@ -10,6 +10,7 @@ import uvicorn
 
 from sqlplus.app import create_app
 from sqlplus.config import SettingsError, load_settings
+from sqlplus.db import silence_psycopg_loggers
 from sqlplus.loop import install_windows_selector_event_loop_policy, loop_factory
 
 # Access log is application-owned JSON on stdout. uvicorn/uvicorn.error stay
@@ -59,6 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def run_serve(*, host: str, port: int) -> None:
     install_windows_selector_event_loop_policy()
+    silence_psycopg_loggers()
     settings = load_settings()
     app = create_app(settings)
     config = uvicorn.Config(
