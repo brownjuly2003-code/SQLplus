@@ -157,16 +157,30 @@ def test_every_non_health_contract_row_answers_501(client: TestClient) -> None:
         "kind": "sql_ask",
         **{name: "7" for name in BIGINT_PARAMS},
     }
+    # Rows with real handlers (S2b1); without a database or cookie they
+    # answer their own contract error, never 501.
+    implemented = {
+        ("POST", "/api/v1/auth/login"): (400, "invalid_request"),
+        ("GET", "/api/v1/auth/me"): (401, "unauthenticated"),
+        ("GET", "/api/v1/auth/csrf"): (401, "unauthenticated"),
+    }
     checked = 0
+    seen_implemented = set()
     for endpoint in endpoints:
         if endpoint.path.startswith("/health/"):
             continue
         url = re.sub(r"\{(\w+)\}", lambda m: samples[m[1]], endpoint.path)
         response = client.request(endpoint.method, url)
+        key = (endpoint.method, endpoint.path)
+        if key in implemented:
+            _assert_envelope(response, *implemented[key])
+            seen_implemented.add(key)
+            continue
         body = _assert_envelope(response, 501, "not_implemented")
         assert body["details"] == {"message_key": "http.not_implemented"}, url
         checked += 1
-    assert checked == 49
+    assert seen_implemented == set(implemented)
+    assert checked == 46
 
 
 def test_malformed_json_body_never_422(client: TestClient) -> None:
@@ -176,7 +190,7 @@ def test_malformed_json_body_never_422(client: TestClient) -> None:
         headers={"Content-Type": "application/json"},
     )
     _assert_envelope(response, 501, "not_implemented")
-    response = client.post("/api/v1/auth/login?x=1", json=[1, 2, 3])
+    response = client.post("/api/v1/auth/password/reset?x=1", json=[1, 2, 3])
     _assert_envelope(response, 501, "not_implemented")
 
 

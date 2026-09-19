@@ -1,0 +1,174 @@
+"""Session secrets, the session cookie and the ordered session guard.
+
+docs/SECURITY.md §5.2–§5.3. Secrets are 32 CSPRNG bytes in unpadded
+base64url (decision D2); the database keeps only SHA-256 of the wire
+string. Guard stages run in the API.md order: session → CSRF → role gate.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import re
+import secrets
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from fastapi import Request
+
+from sqlplus.app import api_error
+from sqlplus.db import assist_connection
+
+COOKIE_NAME = "sqlplus_session"
+IDLE_TTL = timedelta(minutes=30)
+ABSOLUTE_TTL = timedelta(hours=12)
+SECRET_BYTES = 32
+# 32 bytes → 43 base64url characters without padding.
+_WIRE_SECRET_RE = re.compile(r"[A-Za-z0-9_-]{43}")
+
+
+def new_secret() -> str:
+    raw = secrets.token_bytes(SECRET_BYTES)
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def secret_hash(wire: str) -> bytes:
+    return hashlib.sha256(wire.encode("ascii")).digest()
+
+
+def session_cookie_line(token: str) -> str:
+    """Exact Set-Cookie value (decision D4): no Domain, Max-Age or Expires."""
+    return f"{COOKIE_NAME}={token}; HttpOnly; Secure; SameSite=Lax; Path=/"
+
+
+def presented_token(request: Request) -> str | None:
+    """The session cookie if it has the wire shape; anything else is absent."""
+    value = request.cookies.get(COOKIE_NAME)
+    if value is None or not _WIRE_SECRET_RE.fullmatch(value):
+        return None
+    return value
+
+
+def idle_deadline(now: datetime, expires_at: datetime) -> datetime:
+    return min(expires_at, now + IDLE_TTL)
+
+
+@dataclass(frozen=True)
+class Principal:
+    session_id: int
+    user_id: int
+    login: str
+    display_name: str
+    role: str
+
+    def user_self(self) -> dict[str, str]:
+        return {
+            "user_id": str(self.user_id),
+            "login": self.login,
+            "display_name": self.display_name,
+            "role": self.role,
+        }
+
+
+def is_active(
+    now: datetime,
+    revoked_at: datetime | None,
+    user_active: bool,
+    idle_expires_at: datetime,
+    expires_at: datetime,
+) -> bool:
+    """SECURITY §5.2: not revoked, active user, now before both deadlines."""
+    return (
+        revoked_at is None
+        and user_active
+        and now < idle_expires_at
+        and now < expires_at
+    )
+
+
+# Lock-then-clock (F-S2b1-1): no time predicate in SQL. The clock is read
+# after the row lock, so a request held between reading and deciding cannot
+# act on a deadline another request has already seen pass.
+_SELECT_SESSION = """
+SELECT s.id, u.id, u.login, u.display_name, u.role,
+       s.revoked_at, u.is_active, s.idle_expires_at, s.expires_at
+FROM session AS s
+JOIN app_user AS u ON u.id = s.user_id
+WHERE s.token_hash = %(token_hash)s
+FOR SHARE OF s
+"""
+
+_LOCK_SESSION = """
+SELECT s.revoked_at, u.is_active, s.idle_expires_at, s.expires_at
+FROM session AS s
+JOIN app_user AS u ON u.id = s.user_id
+WHERE s.id = %(id)s
+FOR UPDATE OF s
+"""
+
+# expires_at never moves; greatest() keeps session_time_order_ck if the
+# wall clock stepped back.
+_REFRESH_IDLE = """
+UPDATE session
+SET last_seen_at = greatest(%(now)s, created_at),
+    idle_expires_at = least(expires_at, %(idle)s)
+WHERE id = %(id)s
+"""
+
+
+async def lock_active_session(conn, clock, session_id: int) -> datetime:
+    """Lock the session row, then read the clock; 401 unless still active."""
+    cursor = await conn.execute(_LOCK_SESSION, {"id": session_id})
+    row = await cursor.fetchone()
+    now: datetime = clock()
+    if row is None or not is_active(now, *row):
+        raise api_error(401)
+    return now
+
+
+async def _session_stage(request: Request) -> Principal:
+    token = presented_token(request)
+    if token is None:
+        raise api_error(401)
+    async with assist_connection(request.app.state.assist_pool) as conn:
+        async with conn.transaction():
+            cursor = await conn.execute(
+                _SELECT_SESSION, {"token_hash": secret_hash(token)}
+            )
+            row = await cursor.fetchone()
+            now: datetime = request.app.state.clock()
+            # Decide while FOR SHARE is still held (F-S2b1-5).
+            if row is None or not is_active(now, *row[5:]):
+                raise api_error(401)
+    session_id, user_id, login, display_name, role = row[:5]
+    return Principal(session_id, user_id, login, display_name, role)
+
+
+async def _refresh_idle(request: Request, principal: Principal) -> None:
+    async with assist_connection(request.app.state.assist_pool) as conn:
+        async with conn.transaction():
+            now = await lock_active_session(
+                conn, request.app.state.clock, principal.session_id
+            )
+            await conn.execute(
+                _REFRESH_IDLE,
+                {"id": principal.session_id, "now": now, "idle": now + IDLE_TTL},
+            )
+
+
+class SessionGuard:
+    """FastAPI dependency; its only parameter is Request, so no 422/params.
+
+    Stages run in order and a failed stage changes no row. The idle window
+    is refreshed only after every stage accepted the request. S2b2 adds the
+    CSRF and role stages between the session stage and the refresh.
+    """
+
+    async def __call__(self, request: Request) -> Principal:
+        principal = await _session_stage(request)
+        # S2b2: CSRF stage (mutating methods), then role gate.
+        await _refresh_idle(request, principal)
+        return principal
+
+
+require_session = SessionGuard()

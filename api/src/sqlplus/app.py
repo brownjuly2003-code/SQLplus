@@ -7,6 +7,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
+import anyio
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import HTTPException as FastAPIHTTPException
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -15,6 +16,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from sqlplus import __version__
+from sqlplus.clock import utc_now
 from sqlplus.config import Settings, load_settings
 from sqlplus.db import (
     ASSIST_OK,
@@ -26,6 +28,7 @@ from sqlplus.db import (
     silence_psycopg_loggers,
 )
 from sqlplus.log import bind_trace_id, configure_logging, emit, reset_trace_id
+from sqlplus.passwords import Passwords
 from sqlplus.loop import install_windows_selector_event_loop_policy
 from sqlplus.schemas import error_responses
 
@@ -45,6 +48,36 @@ _UNIQUE_STATUS: dict[int, tuple[int, str, str, str]] = {
     423: (423, "locked", "Вход временно заблокирован", "auth.locked"),
 }
 _INTERNAL = (500, "internal", "Непредвиденная ошибка сервера", "server.internal")
+_SERVICE_UNAVAILABLE = (
+    503,
+    "service_unavailable",
+    "Сервис временно недоступен",
+    "service.unavailable",
+)
+# Argon2id hash/verify slots off the event loop (64 MiB each with defaults).
+ARGON2_CONCURRENCY = 2
+
+
+class ApiError(Exception):
+    """A handled error answered with the four-field envelope, no input echo."""
+
+    def __init__(
+        self, status_code: int, error_class: str, message: str, message_key: str
+    ) -> None:
+        super().__init__(error_class)
+        self.status_code = status_code
+        self.error_class = error_class
+        self.message = message
+        self.message_key = message_key
+
+
+def api_error(status_code: int) -> ApiError:
+    """ApiError for a status with one error class (400/401/404/423)."""
+    return ApiError(*map_http_status(status_code))
+
+
+def service_unavailable() -> ApiError:
+    return ApiError(*_SERVICE_UNAVAILABLE)
 
 
 class UTF8JSONResponse(JSONResponse):
@@ -159,6 +192,17 @@ async def http_exception_handler(
     )
 
 
+async def api_error_handler(request: Request, exc: Exception) -> Response:
+    assert isinstance(exc, ApiError)
+    return error_envelope(
+        request,
+        status_code=exc.status_code,
+        error_class=exc.error_class,
+        message=exc.message,
+        details={"message_key": exc.message_key},
+    )
+
+
 class TrailingNewlineGuard:
     """A path ending in a newline is an unknown route (404 not_found).
 
@@ -190,6 +234,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     pool = create_assist_pool(settings)
     app.state.assist_pool = pool
     app.state.ready_checks = None
+    app.state.argon2_limiter = anyio.CapacityLimiter(ARGON2_CONCURRENCY)
     await pool.open(wait=False)
     try:
         yield
@@ -218,12 +263,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.assist_pool = None
     app.state.ready_checks = None
+    app.state.argon2_limiter = None
+    # Auth seams (decision D1, SI-09): tests replace them, never via env.
+    app.state.clock = utc_now
+    app.state.passwords = Passwords()
     # Added first, so it runs inside TraceAccessMiddleware (trace_id, access).
     app.add_middleware(TrailingNewlineGuard)
     app.add_middleware(TraceAccessMiddleware)
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
     app.add_exception_handler(FastAPIHTTPException, http_exception_handler)
     app.add_exception_handler(404, http_exception_handler)
+    app.add_exception_handler(ApiError, api_error_handler)
 
     @app.get("/health/live")
     def health_live() -> dict[str, str]:

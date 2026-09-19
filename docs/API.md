@@ -27,6 +27,10 @@ OpenAPI генерируется из кода в S2a и обязан совпа
   syntax либо query/body DTO возвращает `400 invalid_request`; validation
   runtime execution inputs после разрешения ревизии возвращает
   `400 invalid_parameter` для report parameters и sort.
+- Raw JSON request body ограничен 1 MiB (1 048 576 bytes) для каждого
+  endpoint со strict JSON body. Больший body даёт `400 invalid_request`
+  (`details.message_key=request.invalid`), остаток не читается. Пробелы
+  JSON входят в лимит, но ниже него не влияют на результат.
 - Path parameters проверяет router до DTO. Значение, не соответствующее wire
   rule идентификатора, не совпадает с route и возвращает `404 not_found`, а не
   `400 invalid_request`.

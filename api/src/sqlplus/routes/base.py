@@ -8,7 +8,9 @@ the request takes the unknown-route path (404 not_found), never 400/422.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from fastapi import APIRouter, Request, Response
 from starlette.convertors import Convertor, register_url_convertor
@@ -109,17 +111,27 @@ def _path_parameters(path: str) -> list[dict[str, object]]:
     ]
 
 
-def stub_router(tag: str, operations: list[Op]) -> APIRouter:
-    """Routes answering 501; OpenAPI declares exactly the row's statuses.
+def stub_router(
+    tag: str,
+    operations: list[Op],
+    handlers: Mapping[tuple[str, str], Callable[..., Any]] | None = None,
+) -> APIRouter:
+    """Routes for API.md rows; OpenAPI declares exactly the row's statuses.
 
-    The handler declares no parameters or body, so FastAPI neither validates
-    the request nor adds a 422 response.
+    A row without an entry in `handlers` answers 501. Every handler, stub or
+    real, declares no query/header/cookie/body parameter (only Request and
+    Request-only dependencies), so FastAPI neither validates the request nor
+    adds a 422 response.
     """
+    handlers = handlers or {}
+    unknown = set(handlers) - {(op.method, op.path) for op in operations}
+    if unknown:
+        raise ValueError(f"handlers for rows outside the router: {sorted(unknown)}")
     router = APIRouter(tags=[tag])
     for op in operations:
         router.add_api_route(
             _PARAM_RE.sub(lambda m: f"{{{m[1]}:{PARAM_CONVERTORS[m[1]]}}}", op.path),
-            not_implemented,
+            handlers.get((op.method, op.path), not_implemented),
             methods=[op.method],
             status_code=op.success,
             response_model=None,

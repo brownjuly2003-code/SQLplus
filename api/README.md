@@ -155,6 +155,35 @@ API.md rules: a malformed value does not match the route and gets the same
 an index path only by a trailing `/` or a trailing newline is an unknown
 route too (404, no redirect).
 
+## Auth (S2b1)
+
+Implemented rows: `POST /api/v1/auth/login`, `GET /api/v1/auth/me`,
+`GET /api/v1/auth/csrf` (`sqlplus.routes.auth`); the other auth rows are
+still 501. Contract: `docs/specs/auth.md`.
+
+- Request bodies are parsed strictly by `sqlplus.strict_json` (media type
+  `application/json`, strict UTF-8, no duplicate keys, unknown fields,
+  NaN/Infinity, lone surrogates or U+0000; raw body at most 1 MiB, the
+  rule in `docs/API.md`); every failure is 400 `invalid_request`, never
+  422.
+- Passwords: Argon2id (`sqlplus.passwords.Passwords`, library defaults),
+  run in worker threads behind a small `anyio.CapacityLimiter`. Unknown or
+  inactive logins verify a dummy hash. Five wrong passwords lock the user
+  for 15 minutes (423 `locked`); the user row is locked `FOR UPDATE`.
+- Sessions (`sqlplus.sessions`): 32-byte secrets as unpadded base64url; the
+  database keeps SHA-256 only. Idle 30 minutes, absolute 12 hours. Cookie
+  line: `sqlplus_session=<token>; HttpOnly; Secure; SameSite=Lax; Path=/`.
+  `SessionGuard` is the ordered guard dependency (session stage now; S2b2
+  adds CSRF and role gate), refreshing the idle window only after all
+  stages accepted.
+- Every auth timestamp comes from `app.state.clock` (UTC); tests replace
+  the clock and `app.state.passwords`, never through the environment.
+  Lock-then-clock: the clock is read only after the row is locked
+  (`FOR SHARE OF s` in the session stage, `FOR UPDATE OF s` for the idle
+  refresh and CSRF rotation, `FOR UPDATE` of the user row in login), and
+  the decision is taken in that same transaction.
+- Assist pool timeout or connection failure is 503 `service_unavailable`.
+
 The app does not serve `/openapi.json`, `/docs` or `/redoc`. Compare the
 document `app.openapi()` builds with the API.md index (no environment, no
 database):

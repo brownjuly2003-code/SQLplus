@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
+import psycopg
 from psycopg.conninfo import make_conninfo
 from psycopg_pool import AsyncConnectionPool
 
@@ -68,6 +71,24 @@ def create_assist_pool(settings: Settings) -> AsyncConnectionPool:
         reconnect_timeout=timeout_s,
         name="assist",
     )
+
+
+@asynccontextmanager
+async def assist_connection(pool: AsyncConnectionPool | None) -> AsyncIterator[Any]:
+    """Checkout from the assist pool; pool/connection failure → 503.
+
+    PoolTimeout and PoolClosed are OperationalError subclasses. The mapped
+    error carries no DSN, host or exception text (`from None`).
+    """
+    from sqlplus.app import service_unavailable
+
+    if pool is None:
+        raise service_unavailable()
+    try:
+        async with pool.connection() as conn:
+            yield conn
+    except (psycopg.OperationalError, psycopg.InterfaceError):
+        raise service_unavailable() from None
 
 
 def _classify_revisions(rows: list[Any], head: str) -> str:

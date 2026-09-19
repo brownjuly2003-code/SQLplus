@@ -57,3 +57,45 @@ Cookie `sqlplus_session` SHALL иметь атрибуты `HttpOnly; Secure; Sa
 - **GIVEN** clean `assist`, затем active sessions
 - **WHEN** пытаются bootstrap admin по HTTP, создают admin CLI, replay used reset token и выполняют global revoke CLI
 - **THEN** HTTP bootstrap даёт HTTP 404 и `error_class=not_found`; CLI success exit 0 без secrets в output; replay даёт HTTP 400 и `error_class=invalid_request`; revoked cookie даёт HTTP 401 и `error_class=unauthenticated`
+
+## Requirement: JSON body auth-запросов разбирается строго
+Request body `POST /api/v1/auth/login` SHALL разбираться строго, без FastAPI body validation и без HTTP 422 (`docs/API.md` «Base path и представления»). Body SHALL иметь media type `application/json` (параметры вроде `charset=utf-8` допустимы), SHALL декодироваться как strict UTF-8 без BOM и SHALL быть одним JSON object. Duplicate object keys, неизвестные fields, отсутствующее обязательное field, не-string значение, `NaN`/`Infinity`/`-Infinity`, строка с lone surrogate (`\ud800`) или U+0000, JSON syntax error и другой media type SHALL давать HTTP 400 и `error_class=invalid_request` с `details.message_key=request.invalid`; envelope SHALL NOT повторять отклонённый input. `LoginRequest.login` и `LoginRequest.password` SHALL быть непустыми строками; `password` длиннее 1024 characters SHALL отклоняться до Argon2id как HTTP 400. Well-formed login с password ровно 1024 characters и login в другом регистре SHALL проходить как обычный login. Raw body SHALL быть не больше 1 MiB (1 048 576 bytes); больший body SHALL давать HTTP 400 и `error_class=invalid_request` с `details.message_key=request.invalid`, остаток SHALL NOT читаться. Валидный JSON с whitespace в пределах лимита SHALL приниматься так же, как компактный.
+
+### Scenario: strict body — malformed login даёт 400, никогда 422
+- **GIVEN** active unlocked user с password ровно 1024 characters
+- **WHEN** отправляют login с syntax error, duplicate key, unknown field, missing field, non-string value, `NaN`, lone surrogate, U+0000, password 1025 characters, пустыми строками, `Content-Type: text/plain` и body 1 048 577 bytes, затем well-formed login с тем же password и login в другом регистре — компактный и с 65 536 ведущими пробелами
+- **THEN** каждый malformed request даёт HTTP 400 и `error_class=invalid_request` с `details.message_key=request.invalid` без отражения input; оба well-formed login дают HTTP 200
+
+## Requirement: auth timestamps берутся из часов приложения
+Все auth timestamps (`session.created_at`, `last_seen_at`, `expires_at`, `idle_expires_at`, `revoked_at`, `app_user.locked_until`) SHALL вычисляться одним injectable clock приложения (UTC, microseconds) и передаваться в SQL параметром; SQL SHALL NOT использовать для них `now()`, `current_timestamp` или column defaults. Каждое сравнение сохранённого deadline с часами и каждый записываемый timestamp SHALL использовать значение часов, прочитанное ПОСЛЕ блокировки соответствующей row в той же транзакции, что и решение: session stage (`FOR SHARE`), idle refresh и CSRF rotation (`FOR UPDATE` session row с повторной проверкой revoked/active/idle/absolute), login (`FOR UPDATE` `app_user`). Wire timestamps SHALL быть RFC 3339 UTC с суффиксом `Z` и шестью цифрами microseconds (`docs/API.md` «Идентификаторы и время»).
+
+### Scenario: frozen clock задаёт времена session
+- **GIVEN** управляемые часы приложения на момент `t0`
+- **WHEN** выполняют успешный login
+- **THEN** HTTP 200; `created_at = last_seen_at = t0`, `expires_at = t0 + 12 hours`, `idle_expires_at = t0 + 30 minutes`; `session_expires_at` и `idle_expires_at` в response — те же моменты в формате `YYYY-MM-DDTHH:MM:SS.ffffffZ`
+
+### Scenario: задержанный idle refresh не оживляет истёкшую session
+- **GIVEN** request A прошёл session stage на 29-й минуте и задержан перед idle refresh
+- **WHEN** часы переходят на `idle_expires_at`, request B с той же cookie получает ответ, затем A отпускают
+- **THEN** B и A дают HTTP 401 и `error_class=unauthenticated`; cookie после этого даёт HTTP 401; session row не изменена
+
+## Requirement: строка Set-Cookie session фиксирована
+Успешный login SHALL выдавать ровно одну строку `Set-Cookie: sqlplus_session=<token>; HttpOnly; Secure; SameSite=Lax; Path=/`, где `<token>` — unpadded base64url от 32 bytes CSPRNG. Строка SHALL NOT содержать `Domain`, `Max-Age` или `Expires`: expiry обеспечивает сервер. CSRF token SHALL иметь ту же форму, а `token_hash`/`csrf_hash` SHALL быть SHA-256 ASCII bytes wire-строки. `ip` и `user_agent` session SHALL оставаться NULL: v1 не хранит client data (`docs/SECURITY.md` §5.3).
+
+### Scenario: cookie line exact
+- **GIVEN** active unlocked user
+- **WHEN** выполняют успешный login
+- **THEN** HTTP 200; единственный `Set-Cookie` равен `sqlplus_session=<token>; HttpOnly; Secure; SameSite=Lax; Path=/`, `<token>` — 43 символа base64url без `=`; session row имеет `ip IS NULL` и `user_agent IS NULL`
+
+## Requirement: истёкший lock и неактивный user при login
+После окончания lock первая неверная попытка SHALL начинать новое окно из пяти попыток: `failed_attempts=1`, `locked_until=NULL`, HTTP 401 и `error_class=unauthenticated`; пятая неверная попытка нового окна SHALL снова ставить lock на 15 minutes. Login неактивного user SHALL обрабатываться как login неизвестного: dummy Argon2id verify, HTTP 401 и `error_class=unauthenticated` с тем же телом, в том числе при действующем `locked_until`, без изменения `failed_attempts` и `locked_until`. Lockout `docs/SECURITY.md` §5.1 описан для active user, а `is_active=false` по `docs/API.md` «Session, CSRF, role и ACL» даёт 401; поэтому HTTP 423 получает только active user, и login не раскрывает lock-состояние деактивированной учётной записи.
+
+### Scenario: истёкший lock начинает новое окно попыток
+- **GIVEN** user после пяти неверных попыток и управляемые часы, сдвинутые на 15 minutes
+- **WHEN** вводят неверный password, ещё четыре неверных, затем правильный во время нового lock и после него
+- **THEN** первая неверная попытка даёт HTTP 401 и `error_class=unauthenticated`, `failed_attempts=1`, `locked_until IS NULL`; после пятой `locked_until = now + 15 minutes`; правильный password во время lock даёт HTTP 423 и `error_class=locked`, после lock — HTTP 200
+
+### Scenario: неактивный user с действующим lock получает 401, а не 423
+- **GIVEN** inactive user с `failed_attempts=5` и `locked_until` в будущем
+- **WHEN** вводят его правильный password
+- **THEN** HTTP 401 и `error_class=unauthenticated`, тело совпадает с ответом на неизвестный login кроме `trace_id`; `failed_attempts` и `locked_until` не изменились; session не создана
