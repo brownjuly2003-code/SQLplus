@@ -1,48 +1,128 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-09-19. S2b1 (login, сессии и guard) закрыт коммитом, в
-котором лежит этот файл. Здесь владелец попросил поставить точку. Следующая
-работа — S2b2 (CSRF и role gate, logout, смена пароля), затем S2b3 (раздел
-«Фаза 1»). Начать: `$MF continue`, затем `$MF next --new-turn --task S2b2`.
-`scope allow` для S2b2 и S2b3 заведён заранее. glm-5.3 и grok недоступны:
-ревью идёт через Codex, писатель — `opus-high` (пункт 5 ниже).
+Обновлено 2026-09-23. S2b2 закрыт — коммит с этим файлом (CSRF, role
+gate, logout, logout-all, смена пароля и отзыв сессий), push в
+`origin/main` сразу после коммита. Следующая задача — S2b3. Задачи S2c и
+дальше в реестр MyFlow ещё не заведены.
 
 ## Как продолжить
 
 Команды — из `D:\SQLplus`, `MF = python C:/Users/uedom/.claude/skills/myflow_new/scripts/myflow_new.py`.
 
-1. `$MF continue` — последний checkpoint, фаза, живые job'ы. Расхождение
-   `.myflow` ↔ git ↔ процессы — `$MF reconcile`.
-2. Слайс: `$MF next --new-turn --task <T>` → `$MF writer --task <T>
-   --prompt .myflow/writer/<T>.md --detach` → одно ожидание `$MF job wait
-   <id> --max 3600` в фоне → `$MF done <T> --detach` → `$MF review-run
-   --detach` → `$MF gate --full` → `git diff --cached --check` → scoped
-   commit → `$MF attach-commit <T> --summary-file .myflow/summary-<T>.md`.
-3. Push в `origin/main` (github.com/brownjuly2003-code/SQLplus, private)
-   после каждого закрытого слайса. Владелец разрешил 2026-09-18: «Комиты и
-   пуши тоже на тебе».
-4. Шаг гейта `git diff --check` не видит неотслеживаемые файлы (дефект
-   контура записан 2026-09-18). До исправления перед коммитом обязателен
-   `git diff --cached --check`. С 2026-09-19 статические шаги гейта
-   (`whitespace`, `ruff`, `ruff-format`, `api-index`, `api-sync`) имеют
-   `level: both`: `gate --full` перепроверяет их на дереве коммита, в том
-   числе после правки статусных документов.
-5. Роли на 2026-09-19: glm-5.3 и grok недоступны (слова владельца; glm
-   падает с `unrecognized_model`). Ревью — `$MF review-run --use codex
-   --detach`, писатель — `$MF writer --task <T> --prompt <файл> --use
-   opus-high --detach`. Config ролей не менялся. Перед возвратом glm —
-   `python C:/Users/uedom/.claude/skills/myflow_new/scripts/glm_setup.py
-   --check`.
-6. Пока идут `writer`, `review-run` или `gate`, рабочее дерево не трогать,
-   HANDOFF.md тоже. Правку дерева во время ревью контроллер приписывает
-   ревьюеру и отбрасывает вердикт (2026-09-19, раздел S2a2). Статусные
-   документы править до `gate --full`: коммит обязан совпасть с деревом
-   гейта.
-7. Ожидание job'а — `Monitor` с until-loop по `.myflow/jobs/<id>.json`
-   (`status` ≠ `running`), а не фоновый `job wait`. 2026-09-19 так прошли
-   четыре ожидания подряд, ни одно не снято. Слово `codex` сразу после `(`,
-   `;` или `|` в Bash-команде guard считает вызовом CLI и блокирует. Поэтому
-   длинные заметки — файлом: `--note-file`, `workorder --notes`.
+1. `$MF continue` — сверить фазу; незавершённого слайса после S2b2 нет.
+2. S2b3: сначала `$MF scope allow --task S2b3 --paths
+   api/tests/conftest.py,api/tests/test_endpoint_stubs.py --reason "…"`
+   (detail задачи называет оба файла), затем `$MF next --new-turn --task S2b3`.
+3. Писатель — GLM-5.3 xhigh (решение владельца 2026-09-23), кандидат
+   `opus-cli` роли writer. Запускать только с префиксом окружения, иначе
+   detached job не попадёт в z.ai:
+   `env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_BASE_URL
+   -u ANTHROPIC_MODEL -u ANTHROPIC_SMALL_FAST_MODEL -u ENABLE_TOOL_SEARCH
+   CLAUDE_CONFIG_DIR=C:/Users/uedom/.claude-glm $MF writer --task <T>
+   --prompt .myflow/writer/<T>.md --use opus-cli --detach`.
+   Проверка маршрута: сессия писателя появляется в
+   `C:/Users/uedom/.claude-glm/projects/D--SQLplus/`, модель `glm-5.3`.
+   `~/.claude-glm/settings.json` не трогать и `glm_setup.py` не
+   запускать: он перезапишет токен.
+4. Ревьюер — Codex: `$MF review-run --use codex --reason "writer is
+   GLM-5.3, so the glm-5.3 reviewer is the writer's engine; grok
+   unavailable" --detach`. Проход S2b2 занял 210 с.
+5. Ожидание job — Monitor с фильтром по колонке статуса:
+   `until $MF job status <id> 2>&1 | grep -Eq 'pid=[0-9]+
+   +(done|failed|canceled|interrupted\??)( |$)'; do sleep 60; done`,
+   затем `$MF job wait <id>`. Простой `grep done` срабатывает сразу на job
+   вида `done`.
+6. Bash-инструмент Claude Code на этой машине получает PATH в
+   Windows-формате: `git` и `ls` — «command not found». Первой строкой
+   команды экспортировать POSIX PATH: `/usr/bin:/bin:/mingw64/bin`,
+   `/c/Program Files/Git/cmd`,
+   `/c/Users/uedom/AppData/Local/Programs/Python/Python313` и его
+   `Scripts`, `/c/Program Files/nodejs`, `/c/Users/uedom/.local/bin`,
+   `/c/Windows/System32`, `/c/Windows`.
+7. Задачи S2c и дальше завести через `task-add` со `spec_refs`, затем
+   `plan-validate`. Порядок по графу `plan.md`: S2c, S3a, S3b, S4a, S5a,
+   S5b, S4b, S6a, S6b, S7a, S7b, S8, S9, S10, S12, S13, S14a, S14b, S15.
+8. Перед коммитом: свежий `git status`, staging только явных путей
+   слайса, `git diff --cached --check`; затем `$MF attach-commit <T>` и
+   `git push origin main` (push разрешён владельцем).
+9. GitHub Actions не ждать: CI limit исчерпан до октября. WSL/Docker на
+   Windows не запускать; при необходимости использовать Mac.
+
+## S2b2: результат
+
+- Реализованы три строки `API.md`: `POST /api/v1/auth/logout`,
+  `POST /api/v1/auth/logout-all` и `PUT /api/v1/auth/password`.
+  `POST /api/v1/auth/password/reset` отвечает 501 до S2b3. `openapi_diff`
+  — `0 differences (51 operations)`.
+- Guard (`sessions.py`) — стадии session → CSRF → role gate.
+  - CSRF: SHA-256 от `X-CSRF-Token` сравнивается с `csrf_hash` этой
+    сессии через `hmac.compare_digest`. Нет токена или токен другой
+    сессии того же user → 403 `csrf`.
+  - `require_role(...)` → 403 `denied`. Role gate проверен маршрутом
+    тестового экземпляра app; в production-приложении лишних маршрутов
+    нет.
+  - Idle refresh — только после всех стадий: отказ по CSRF, роли или
+    ошибка handler окно не двигают.
+- Logout отзывает текущую сессию, logout-all — все сессии user. Оба
+  отвечают 204 и очищают cookie строкой
+  `sqlplus_session=""; Max-Age=0; HttpOnly; Secure; SameSite=Lax; Path=/`.
+- Password policy D5: новый пароль — 15..1024 символов (Python `len`, без
+  правил состава и нормализации), иначе 400 `auth.password_policy`.
+  Функция `passwords.violates_password_policy` общая для S2b3 и S10;
+  правило записано и в `docs/API.md` «Auth schemas».
+- `PUT /api/v1/auth/password`: стадии session → CSRF, затем одна
+  транзакция.
+  - Сначала строка user `FOR UPDATE`, затем предъявленная сессия
+    `FOR UPDATE OF s` с повторной проверкой (`lock_active_session`), и
+    только потом часы.
+  - Неверный `current_password` → 400 `auth.current_password_invalid`
+    (D6). Сюда же относятся пустое значение и значение длиннее 1024
+    символов: такое значение не может быть текущим паролем. Для слишком
+    длинного Argon2 не вызывается.
+  - Успех: новый hash, `password_changed_at`, отзыв всех сессий user,
+    новая сессия этому браузеру (200 `AuthSession`).
+- `sqlplus.users.change_user` — новый модуль.
+  - Смена роли и деактивация отзывают все сессии user.
+  - Реактивация ничего не отзывает и не оживляет.
+  - Неизменённое значение — no-op; неизвестный user → 404.
+
+  HTTP `PATCH /api/v1/admin/users/{user_id}` остаётся 501 до S10.
+- Порядок блокировок: строка user, затем строки session.
+- Спеки: 77 requirement / 115 scenario (после S2b1 было 74/110).
+- Тесты:
+  - новый `api/tests/test_auth_s2b2.py` — 19 функций, 23 теста;
+  - `test_endpoint_stubs.py` — три строки больше не заглушки;
+  - весь `api/`: 224 passed, 1 warning (127 с) на PostgreSQL 16.
+- Писатель — GLM-5.3 xhigh: основной заход 22.09, ремонты 1 и 2.
+- Ревью шло через Codex, три прохода.
+  - Проход 1 — три находки, все исправлены в ремонте 1:
+    - F-S2b2-1, sev 7: guard продлевал idle до handler смены пароля, и
+      неверный `current_password` двигал окно;
+    - F-S2b2-2, sev 6: пустой `new_password` давал `request.invalid`
+      вместо `auth.password_policy`;
+    - F-S2b2-3, sev 6: `require_role` продлевал idle до проверки роли.
+  - Проход 2 — прежние находки признаны исправленными. Две новые:
+    - F-S2b2-7, sev 8: смена пароля, задержанная после guard, обгоняла
+      параллельный logout-all: пароль менялся, выдавалась новая сессия;
+    - F-S2b2-8, sev 6: пустой `current_password` давал `request.invalid`.
+
+    Ремонт 2: сессия блокируется и перепроверяется в транзакции смены
+    пароля; тест паркует PUT до коммита logout-all и ждёт 401. После
+    ремонта оркестратор нашла, что `current_password` длиннее 1024
+    символов тоже давал `request.invalid`, и вернула это писателю вторым
+    заходом того же ремонта.
+  - Проход 3 — F-S2b2-7 и F-S2b2-8 признаны исправленными. Новая
+    F-S2b2-11, sev 4: устаревший HANDOFF; исправлена оркестратором (этот
+    файл, `repair --confirm`).
+- Заметки на будущее (не дефекты S2b2):
+  - `LoginRequest.password` сохраняет границы 1..1024 из S2b1: слишком
+    длинный пароль при login даёт 400 `request.invalid`, а не 401. Это
+    Argon2 DoS cap из контракта S2b1.
+  - S2c: для AES-256-GCM нужна новая зависимость. У `cryptography` ≥ 49
+    нет wheel для Intel macOS (iMac), а у 48.0.1 — три advisory (X.509 и
+    PKCS7, AES-GCM не затронут). Выбор — `pycryptodomex==3.23.0`: abi3
+    wheel для win_amd64 и Intel macOS, без зависимостей, известных
+    advisory нет. Решение записать в ADR-001 вместе с pin.
 
 ## S2b1: результат
 
@@ -399,9 +479,9 @@ S2b (plan.md) разбит на три задачи. У всех `spec_refs: aut
   а не WSL-shim из System32. Из Bash-инструмента Claude Code это так
   (проверено 2026-09-18).
 - Код продукта: `api/` в `main` — S2a1 (`/health/live`), S2a2 (Alembic
-  `0001`, `/health/ready`), S2a3 (маршруты всех строк `API.md`) и S2b1
-  (login, `/auth/me`, `/auth/csrf`). 46 строк пока заглушки 501. `web/`
-  ещё не создан.
+  `0001`, `/health/ready`), S2a3 (маршруты всех строк `API.md`), S2b1
+  (login, `/auth/me`, `/auth/csrf`) и S2b2 (logout, logout-all, смена
+  пароля). 43 строки пока заглушки 501. `web/` ещё не создан.
 
 ## Завершённые слайсы
 
@@ -410,7 +490,7 @@ S1a1 `79496ea`, S1a2 `a3471b5`, S1a3 `3709dfe`,
 S1a4 `cdfa37a`, S1a5 `315b898`, S1aR `cdf060f`, S1b1 `d29ff7c`,
 S1b2 `14af3b7`, S1b3 `5f677d3`, S1b4 `a65fdd0`, S1b5 `0112120`,
 S1c `32850bc`, S1d `5eb108f`, S2a1 `75e5d9a`, S2a2 `6e883bd`,
-S2a3 `3152115`, S2b1 — коммит с этим файлом. Описание результатов —
+S2a3 `3152115`, S2b1 `4a344aa`, S2b2 — коммит с этим файлом. Описание результатов —
 `README.md`.
 
 ## Машины и ограничения
@@ -461,16 +541,18 @@ S2a3 `3152115`, S2b1 — коммит с этим файлом. Описание
 Контроллер: `C:/Users/uedom/.claude/skills/myflow_new/scripts/myflow_new.py`.
 Сначала сверять эти файлы с Git, затем выбирать незавершённую задачу.
 
-Роли с 2026-09-18 (решение владельца, записано через `roles set`):
+Роли с 2026-09-23 (решение владельца: писатель GLM-5.3 xhigh, grok
+недоступен):
 
-- writer — `grokw` (grok-4.6 xhigh, `GROK_HOME=.grok-work`); запасной —
-  `grok`.
-- reviewer — `glm-5.3` (Codex недоступен). Codex остался в цепочке только
-  запасным, по возвращении не нужен без нового указания.
+- writer — `opus-cli · glm-5.3 xhigh`, первый в цепочке; запуск только
+  с префиксом окружения из «Как продолжить», п. 3. Дальше в цепочке —
+  `grokw` и `grok` (недоступны), `opus-high`, `terra`, `sonnet`.
+- reviewer — в config первым стоит `glm-5.3`. При писателе GLM это тот
+  же движок, поэтому ревью идёт через `review-run --use codex`.
   2026-09-19 glm-5.3 и grok недоступны (слова владельца; glm падает с
   `unrecognized_model`), владелец указал на Codex. В S2a2, S2a3 и S2b1 ревью
-  шло через `review-run --use codex`, писатель — `writer --use opus-high`.
-  Config ролей не менялся.
+  шло через `review-run --use codex`, писатель — `writer --use opus-high`;
+  S2b2 — писатель GLM-5.3, ревью Codex.
 - reviewer2 — fable medium.
 
 Дефекты контроллера: `D:/Runbook/issues/issues21.md` и журнал `defect`.

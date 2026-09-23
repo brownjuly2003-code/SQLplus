@@ -54,6 +54,10 @@ _SERVICE_UNAVAILABLE = (
     "Сервис временно недоступен",
     "service.unavailable",
 )
+# 403 has two error classes (csrf, denied), so like 503 they get factories
+# instead of a row in _UNIQUE_STATUS.
+_CSRF = (403, "csrf", "CSRF-проверка не пройдена", "auth.csrf")
+_DENIED = (403, "denied", "Недостаточно прав", "auth.denied")
 # Argon2id hash/verify slots off the event loop (64 MiB each with defaults).
 ARGON2_CONCURRENCY = 2
 
@@ -78,6 +82,14 @@ def api_error(status_code: int) -> ApiError:
 
 def service_unavailable() -> ApiError:
     return ApiError(*_SERVICE_UNAVAILABLE)
+
+
+def csrf_rejected() -> ApiError:
+    return ApiError(*_CSRF)
+
+
+def access_denied() -> ApiError:
+    return ApiError(*_DENIED)
 
 
 class UTF8JSONResponse(JSONResponse):

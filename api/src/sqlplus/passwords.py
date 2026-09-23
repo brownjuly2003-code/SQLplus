@@ -1,4 +1,7 @@
-"""Argon2id password hashing (SI-09). Plaintext and hashes are never logged."""
+"""Argon2id password hashing and the shared password policy (SI-09, D5).
+
+Plaintext and hashes are never logged.
+"""
 
 from __future__ import annotations
 
@@ -8,6 +11,16 @@ import anyio
 import anyio.to_thread
 from argon2 import PasswordHasher, Type
 from argon2.exceptions import InvalidHashError, VerificationError
+
+# Decision D5 (NIST SP 800-63B-4, single-factor): length is the only rule.
+# Python len(), no composition rules, no normalization in v1. One shared
+# check: password change (S2b2), reset (S2b3) and temporary passwords (S10).
+MIN_PASSWORD_CHARS = 15
+MAX_PASSWORD_CHARS = 1024
+
+
+def violates_password_policy(new_password: str) -> bool:
+    return not MIN_PASSWORD_CHARS <= len(new_password) <= MAX_PASSWORD_CHARS
 
 
 class Passwords:

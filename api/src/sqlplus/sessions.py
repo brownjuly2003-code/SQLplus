@@ -9,22 +9,28 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import re
 import secrets
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from fastapi import Request
 
-from sqlplus.app import api_error
+from sqlplus.app import access_denied, api_error, csrf_rejected
 from sqlplus.db import assist_connection
 
 COOKIE_NAME = "sqlplus_session"
+CSRF_HEADER = "x-csrf-token"
 IDLE_TTL = timedelta(minutes=30)
 ABSOLUTE_TTL = timedelta(hours=12)
 SECRET_BYTES = 32
 # 32 bytes → 43 base64url characters without padding.
 _WIRE_SECRET_RE = re.compile(r"[A-Za-z0-9_-]{43}")
+# The CSRF stage covers every authenticated mutating method; login and the
+# public password reset are unauthenticated exceptions.
+MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
 def new_secret() -> str:
@@ -39,6 +45,15 @@ def secret_hash(wire: str) -> bytes:
 def session_cookie_line(token: str) -> str:
     """Exact Set-Cookie value (decision D4): no Domain, Max-Age or Expires."""
     return f"{COOKIE_NAME}={token}; HttpOnly; Secure; SameSite=Lax; Path=/"
+
+
+def cleared_cookie_line() -> str:
+    """Logout Set-Cookie: the same attributes, Max-Age=0, no Domain.
+
+    SECURITY §5.3: logout clears the cookie with the same Path/SameSite/
+    Secure attributes (an Expires in the past next to Max-Age=0 is fine).
+    """
+    return f'{COOKIE_NAME}=""; Max-Age=0; HttpOnly; Secure; SameSite=Lax; Path=/'
 
 
 def presented_token(request: Request) -> str | None:
@@ -60,6 +75,8 @@ class Principal:
     login: str
     display_name: str
     role: str
+    # SHA-256 of this session's CSRF secret, for the guard's CSRF stage.
+    csrf_hash: bytes
 
     def user_self(self) -> dict[str, str]:
         return {
@@ -90,7 +107,7 @@ def is_active(
 # after the row lock, so a request held between reading and deciding cannot
 # act on a deadline another request has already seen pass.
 _SELECT_SESSION = """
-SELECT s.id, u.id, u.login, u.display_name, u.role,
+SELECT s.id, u.id, u.login, u.display_name, u.role, s.csrf_hash,
        s.revoked_at, u.is_active, s.idle_expires_at, s.expires_at
 FROM session AS s
 JOIN app_user AS u ON u.id = s.user_id
@@ -138,10 +155,28 @@ async def _session_stage(request: Request) -> Principal:
             row = await cursor.fetchone()
             now: datetime = request.app.state.clock()
             # Decide while FOR SHARE is still held (F-S2b1-5).
-            if row is None or not is_active(now, *row[5:]):
+            if row is None or not is_active(now, *row[6:]):
                 raise api_error(401)
-    session_id, user_id, login, display_name, role = row[:5]
-    return Principal(session_id, user_id, login, display_name, role)
+    session_id, user_id, login, display_name, role, csrf_hash = row[:6]
+    return Principal(session_id, user_id, login, display_name, role, csrf_hash)
+
+
+def _csrf_stage(request: Request, principal: Principal) -> None:
+    """The header's SHA-256 against this session's csrf_hash, constant time.
+
+    A missing or foreign token (another session of the same user included)
+    is 403 csrf before any role or resource lookup.
+    """
+    header = request.headers.get(CSRF_HEADER)
+    if header is None:
+        raise csrf_rejected()
+    try:
+        digest = secret_hash(header)
+    except UnicodeEncodeError:
+        # Non-ASCII header bytes cannot encode to a wire secret.
+        raise csrf_rejected() from None
+    if not hmac.compare_digest(digest, principal.csrf_hash):
+        raise csrf_rejected()
 
 
 async def _refresh_idle(request: Request, principal: Principal) -> None:
@@ -156,19 +191,54 @@ async def _refresh_idle(request: Request, principal: Principal) -> None:
             )
 
 
-class SessionGuard:
-    """FastAPI dependency; its only parameter is Request, so no 422/params.
+# Same lock order everywhere: the app_user row first, then session rows
+# (login locks the user row, then the presented session row).
+_LOCK_USER = """
+SELECT id FROM app_user WHERE id = %(id)s FOR UPDATE
+"""
 
-    Stages run in order and a failed stage changes no row. The idle window
-    is refreshed only after every stage accepted the request. S2b2 adds the
-    CSRF and role stages between the session stage and the refresh.
-    """
+_REVOKE_USER_SESSIONS = """
+UPDATE session SET revoked_at = %(now)s
+WHERE user_id = %(user_id)s AND revoked_at IS NULL
+"""
+
+
+async def lock_user_row(conn, user_id: int) -> None:
+    await conn.execute(_LOCK_USER, {"id": user_id})
+
+
+async def revoke_user_sessions(conn, user_id: int, now: datetime) -> None:
+    await conn.execute(_REVOKE_USER_SESSIONS, {"user_id": user_id, "now": now})
+
+
+async def require_session_stages(request: Request) -> Principal:
+    """Validate session and CSRF without changing the session row."""
+    principal = await _session_stage(request)
+    if request.method in MUTATING_METHODS:
+        _csrf_stage(request, principal)
+    return principal
+
+
+class SessionGuard:
+    """Validate all request stages, then refresh the accepted session."""
 
     async def __call__(self, request: Request) -> Principal:
-        principal = await _session_stage(request)
-        # S2b2: CSRF stage (mutating methods), then role gate.
+        principal = await require_session_stages(request)
         await _refresh_idle(request, principal)
         return principal
 
 
 require_session = SessionGuard()
+
+
+def require_role(*roles: str) -> Callable[[Request], Awaitable[Principal]]:
+    """Role gate: 403 denied without target data; runs after session + CSRF."""
+
+    async def _role_gate(request: Request) -> Principal:
+        principal = await require_session_stages(request)
+        if principal.role not in roles:
+            raise access_denied()
+        await _refresh_idle(request, principal)
+        return principal
+
+    return _role_gate

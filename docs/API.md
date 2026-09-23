@@ -418,6 +418,15 @@ order.
 | `PasswordChangeRequest` | `current_password: string`, `new_password: string` — оба обязательны |
 | `PasswordResetRequest` | `token: string`, `new_password: string` — оба обязательны; token одноразовый |
 
+Password policy (единая для change, reset и temporary password): новый
+password — 15..1024 characters по Python `len`, без composition rules и без
+normalization в v1 (NIST SP 800-63B-4 для single-factor). Нарушение даёт
+`400 invalid_request` с `details.message_key=auth.password_policy`. Неверный
+`current_password` в `PUT /api/v1/auth/password` даёт `400 invalid_request` с
+`details.message_key=auth.current_password_invalid` и не меняет
+`failed_attempts`, sessions или password hash: 401 заставил бы browser сбросить
+session (SCREENS §2).
+
 ### Auth endpoints
 
 | Endpoint | Назначение и guard | Request | Success response | Ошибки |

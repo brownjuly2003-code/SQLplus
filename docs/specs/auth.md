@@ -22,7 +22,12 @@
 - **THEN** до границы HTTP 200; при `now >=` любой границы HTTP 401 и `error_class=unauthenticated`; `expires_at` не сдвинут; expired/revoked row не становится active
 
 ## Requirement: logout и смена identity отзывают предусмотренные sessions
-Active session SHALL требовать `revoked_at IS NULL`, active user и `now` строго раньше обоих expiry. Logout SHALL отзывать только текущую session; logout-all, password change/reset, смена роли и deactivation SHALL отзывать предусмотренные sessions. Reactivation SHALL NOT оживлять отозванную cookie (`docs/SECURITY.md` §5.2; `docs/API.md` Auth).
+Active session SHALL требовать `revoked_at IS NULL`, active user и `now` строго раньше обоих expiry. Logout SHALL отзывать только текущую session; logout-all, password change/reset, смена роли и deactivation SHALL отзывать предусмотренные sessions. Reactivation SHALL NOT оживлять отозванную cookie (`docs/SECURITY.md` §5.2; `docs/API.md` Auth). Password change SHALL в своей transaction после блокировки user row повторно блокировать и проверять предъявленную session: если параллельный logout/logout-all отозвал её после guard stage, запрос SHALL дать HTTP 401 `unauthenticated` без изменения password hash, `password_changed_at`, sessions и без выдачи новой session.
+
+### Scenario: задержанная смена пароля не обгоняет logout-all
+- **GIVEN** у user две active sessions; запрос password change прошёл session/CSRF stage и задержан перед identity-transaction
+- **WHEN** параллельный logout-all завершается HTTP 204 и отзывает обе sessions, затем задержанный запрос отпускают
+- **THEN** задержанный запрос даёт HTTP 401 и `error_class=unauthenticated`; password hash, `password_changed_at` и sessions не изменены; новая session не создаётся
 
 ### Scenario: SEC-S2B-04 — logout и logout-all отзывают cookie
 - **GIVEN** у user несколько active sessions
@@ -33,6 +38,35 @@ Active session SHALL требовать `revoked_at IS NULL`, active user и `no
 - **GIVEN** у user несколько sessions и одноразовые reset links
 - **WHEN** table-driven выполняют password change, successful reset, role change, deactivation и reactivation
 - **THEN** password change, role change и active-state PATCH дают HTTP 200; reset даёт HTTP 204; старые cookies дают HTTP 401 и `error_class=unauthenticated`; used reset token даёт HTTP 400 и `error_class=invalid_request`; reactivation не оживляет cookie
+
+## Requirement: password policy единая, неверный текущий пароль — 400
+Новый password SHALL быть 15..1024 characters по Python `len`, без composition rules и без normalization в v1 (решение D5; NIST SP 800-63B-4 для single-factor). Нарушение SHALL давать HTTP 400 `invalid_request` с `details.message_key=auth.password_policy` до Argon2; правило проверяет одна разделяемая функция, которую переиспользуют password reset (S2b3) и temporary password (S10). Неверный `current_password` в `PUT /api/v1/auth/password` (включая пустую строку — это неверный текущий пароль, а не malformed DTO) SHALL давать HTTP 400 `invalid_request` с `details.message_key=auth.current_password_invalid` (решение D6: 401 заставил бы browser сбросить session, SCREENS §2) и SHALL NOT менять `failed_attempts`, `locked_until`, sessions или password hash (`docs/API.md` Auth).
+
+### Scenario: policy и неверный текущий пароль при смене пароля
+- **GIVEN** active user с session и известным password sentinel
+- **WHEN** отправляют `PUT /api/v1/auth/password` с `new_password` длиной 14, затем ровно 15, ровно 1024 и с не-ASCII characters, затем с неверным (в том числе пустым или длиннее максимума policy) `current_password` и policy-совместимым `new_password`
+- **THEN** 14 characters дают HTTP 400 `invalid_request` с `auth.password_policy` без изменения hash и sessions; 15, 1024 и не-ASCII принимаются; неверный `current_password`, включая пустой и длиннее максимума policy, даёт HTTP 400 `invalid_request` с `auth.current_password_invalid` без изменения `failed_attempts`, sessions и hash
+
+### Scenario: успешная смена пароля отзывает все sessions и выдаёт новую
+- **GIVEN** у user несколько active sessions и управляемые часы
+- **WHEN** выполняют `PUT /api/v1/auth/password` с верным `current_password` и policy-совместимым `new_password`
+- **THEN** HTTP 200 `AuthSession`; выданы новые cookie и CSRF secret; каждая старая cookie (включая предъявленную) даёт HTTP 401 и `error_class=unauthenticated`; `password_changed_at = now`; новый hash — валидный Argon2id, принимающий новый sentinel; browser продолжает работать с новой cookie
+
+## Requirement: logout очищает cookie теми же атрибутами
+`POST /api/v1/auth/logout` и `POST /api/v1/auth/logout-all` SHALL отвечать HTTP 204 без body и SHALL выдавать ровно одну строку `Set-Cookie: sqlplus_session=""; Max-Age=0; HttpOnly; Secure; SameSite=Lax; Path=/` без `Domain` (`Expires` в прошлом рядом с `Max-Age=0` допустим). Logout SHALL отзывать только текущую session; logout-all — каждую session user, включая текущую (`docs/SECURITY.md` §5.3).
+
+### Scenario: logout и logout-all очищают cookie точной строкой
+- **GIVEN** у user несколько active sessions
+- **WHEN** выполняют logout одной session, затем отдельно logout-all
+- **THEN** каждый mutator даёт HTTP 204 без body и ровно одну строку `Set-Cookie` `sqlplus_session=""; Max-Age=0; HttpOnly; Secure; SameSite=Lax; Path=/`; после logout отозвана только текущая session, после logout-all — каждая session user
+
+## Requirement: сервисная операция изменения user отзывает sessions
+Role change и deactivation через сервисную операцию изменения user SHALL в одной transaction с заблокированной строкой user отзывать все его sessions; reactivation SHALL NOT ничего отзывать и SHALL NOT оживлять отозванные cookie; неизменённое значение SHALL быть no-op без revocation (`docs/SECURITY.md` §7.0). Timestamps SHALL вычисляться часами приложения после блокировки строки. HTTP `PATCH /api/v1/admin/users/{user_id}` остаётся заглушкой до S10.
+
+### Scenario: role change, deactivation и reactivation через сервисную операцию
+- **GIVEN** у user несколько active sessions и управляемые часы
+- **WHEN** сервисная операция меняет role, отдельно деактивирует, отдельно реактивирует user и повторно применяется с неизменённым значением
+- **THEN** role change и deactivation отзывают все sessions: каждая отозванная cookie даёт HTTP 401 и `error_class=unauthenticated`; reactivation не оживляет отозванную cookie; no-op ничего не отзывает; `revoked_at` равен значению часов приложения
 
 ## Requirement: CSRF проверяется до role и resource ACL
 Authenticated POST/PUT/PATCH/DELETE, кроме public login/reset, SHALL требовать `X-CSRF-Token`, привязанный к найденной session. Отсутствующий или чужой token SHALL давать HTTP 403 и `error_class=csrf` до lookup `report_acl` и `connection_acl`. `GET /api/v1/auth/csrf` SHALL менять только CSRF secret (`docs/SECURITY.md` §5.3, SI-12; `docs/API.md` guard order).
@@ -67,7 +101,7 @@ Request body `POST /api/v1/auth/login` SHALL разбираться строго
 - **THEN** каждый malformed request даёт HTTP 400 и `error_class=invalid_request` с `details.message_key=request.invalid` без отражения input; оба well-formed login дают HTTP 200
 
 ## Requirement: auth timestamps берутся из часов приложения
-Все auth timestamps (`session.created_at`, `last_seen_at`, `expires_at`, `idle_expires_at`, `revoked_at`, `app_user.locked_until`) SHALL вычисляться одним injectable clock приложения (UTC, microseconds) и передаваться в SQL параметром; SQL SHALL NOT использовать для них `now()`, `current_timestamp` или column defaults. Каждое сравнение сохранённого deadline с часами и каждый записываемый timestamp SHALL использовать значение часов, прочитанное ПОСЛЕ блокировки соответствующей row в той же транзакции, что и решение: session stage (`FOR SHARE`), idle refresh и CSRF rotation (`FOR UPDATE` session row с повторной проверкой revoked/active/idle/absolute), login (`FOR UPDATE` `app_user`). Wire timestamps SHALL быть RFC 3339 UTC с суффиксом `Z` и шестью цифрами microseconds (`docs/API.md` «Идентификаторы и время»).
+Все auth timestamps (`session.created_at`, `last_seen_at`, `expires_at`, `idle_expires_at`, `revoked_at`, `app_user.locked_until`) SHALL вычисляться одним injectable clock приложения (UTC, microseconds) и передаваться в SQL параметром; SQL SHALL NOT использовать для них `now()`, `current_timestamp` или column defaults. Каждое сравнение сохранённого deadline с часами и каждый записываемый timestamp SHALL использовать значение часов, прочитанное ПОСЛЕ блокировки соответствующей row в той же транзакции, что и решение: session stage (`FOR SHARE`), idle refresh и CSRF rotation (`FOR UPDATE` session row с повторной проверкой revoked/active/idle/absolute), login (`FOR UPDATE` `app_user`) и password change (`FOR UPDATE` `app_user`, затем `FOR UPDATE` session row предъявленной session с той же повторной проверкой). Wire timestamps SHALL быть RFC 3339 UTC с суффиксом `Z` и шестью цифрами microseconds (`docs/API.md` «Идентификаторы и время»).
 
 ### Scenario: frozen clock задаёт времена session
 - **GIVEN** управляемые часы приложения на момент `t0`

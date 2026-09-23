@@ -155,11 +155,13 @@ API.md rules: a malformed value does not match the route and gets the same
 an index path only by a trailing `/` or a trailing newline is an unknown
 route too (404, no redirect).
 
-## Auth (S2b1)
+## Auth (S2b1–S2b2)
 
-Implemented rows: `POST /api/v1/auth/login`, `GET /api/v1/auth/me`,
-`GET /api/v1/auth/csrf` (`sqlplus.routes.auth`); the other auth rows are
-still 501. Contract: `docs/specs/auth.md`.
+Implemented rows: `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`,
+`POST /api/v1/auth/logout-all`, `GET /api/v1/auth/me`,
+`GET /api/v1/auth/csrf`, `PUT /api/v1/auth/password`
+(`sqlplus.routes.auth`); `POST /api/v1/auth/password/reset` is still 501
+(S2b3). Contract: `docs/specs/auth.md`.
 
 - Request bodies are parsed strictly by `sqlplus.strict_json` (media type
   `application/json`, strict UTF-8, no duplicate keys, unknown fields,
@@ -173,15 +175,34 @@ still 501. Contract: `docs/specs/auth.md`.
 - Sessions (`sqlplus.sessions`): 32-byte secrets as unpadded base64url; the
   database keeps SHA-256 only. Idle 30 minutes, absolute 12 hours. Cookie
   line: `sqlplus_session=<token>; HttpOnly; Secure; SameSite=Lax; Path=/`.
-  `SessionGuard` is the ordered guard dependency (session stage now; S2b2
-  adds CSRF and role gate), refreshing the idle window only after all
-  stages accepted.
+- Guard order (`sqlplus.sessions`): session → CSRF → role gate. The CSRF
+  stage covers every authenticated POST/PUT/PATCH/DELETE: SHA-256 of
+  `X-CSRF-Token` against this session's `csrf_hash`, constant time; a
+  missing or foreign token is 403 `csrf`. `require_role(...)` answers 403
+  `denied`. `SessionGuard` refreshes the idle window only after every stage
+  accepted; a rejected request moves nothing.
+- Logout revokes the current session, logout-all every session of the user;
+  both answer 204 and clear the cookie with
+  `sqlplus_session=""; Max-Age=0; HttpOnly; Secure; SameSite=Lax; Path=/`.
+- Password policy (D5, `sqlplus.passwords.violates_password_policy`): a new
+  password is 15..1024 characters, otherwise 400 `auth.password_policy`.
+  `PUT /api/v1/auth/password` runs session → CSRF, then one transaction:
+  the user row and the presented session are locked and re-checked, a wrong
+  `current_password` is 400 `auth.current_password_invalid` (D6), success
+  sets the new hash, revokes every session of the user and issues a new
+  one (200 `AuthSession`).
+- `sqlplus.users.change_user` is the service operation for role change,
+  deactivation and reactivation: the first two revoke every session of the
+  user, reactivation revokes and revives nothing. The HTTP
+  `PATCH /api/v1/admin/users/{user_id}` stays 501 until S10.
 - Every auth timestamp comes from `app.state.clock` (UTC); tests replace
   the clock and `app.state.passwords`, never through the environment.
   Lock-then-clock: the clock is read only after the row is locked
   (`FOR SHARE OF s` in the session stage, `FOR UPDATE OF s` for the idle
-  refresh and CSRF rotation, `FOR UPDATE` of the user row in login), and
-  the decision is taken in that same transaction.
+  refresh, CSRF rotation and logout, `FOR UPDATE` of the user row in login,
+  logout-all, password change and `change_user`), and the decision is
+  taken in that same transaction. Lock order is the user row first, then
+  session rows.
 - Assist pool timeout or connection failure is 503 `service_unavailable`.
 
 The app does not serve `/openapi.json`, `/docs` or `/redoc`. Compare the

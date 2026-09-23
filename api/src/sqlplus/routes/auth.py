@@ -8,19 +8,23 @@ from typing import Annotated
 from fastapi import Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
-from sqlplus.app import UTF8JSONResponse, api_error
+from sqlplus.app import ApiError, UTF8JSONResponse, api_error
 from sqlplus.clock import rfc3339
 from sqlplus.db import assist_connection
-from sqlplus.passwords import run_argon2
+from sqlplus.passwords import MAX_PASSWORD_CHARS, run_argon2, violates_password_policy
 from sqlplus.routes.base import Op, stub_router
 from sqlplus.sessions import (
     ABSOLUTE_TTL,
     Principal,
+    cleared_cookie_line,
     idle_deadline,
     lock_active_session,
+    lock_user_row,
     new_secret,
     presented_token,
     require_session,
+    require_session_stages,
+    revoke_user_sessions,
     secret_hash,
     session_cookie_line,
 )
@@ -28,9 +32,20 @@ from sqlplus.strict_json import read_strict_body
 
 MAX_FAILED_ATTEMPTS = 5
 LOCKOUT = timedelta(minutes=15)
-# Argon2 DoS cap; longer passwords are 400 before any hashing.
-MAX_PASSWORD_CHARS = 1024
 NO_STORE = {"Cache-Control": "no-store"}
+# Decision D5/D6: 400 invalid_request with a message key of their own.
+PASSWORD_POLICY = (
+    400,
+    "invalid_request",
+    "Некорректный запрос",
+    "auth.password_policy",
+)
+CURRENT_PASSWORD_INVALID = (
+    400,
+    "invalid_request",
+    "Некорректный запрос",
+    "auth.current_password_invalid",
+)
 
 
 class LoginRequest(BaseModel):
@@ -38,6 +53,18 @@ class LoginRequest(BaseModel):
 
     login: Annotated[StrictStr, Field(min_length=1)]
     password: Annotated[StrictStr, Field(min_length=1, max_length=MAX_PASSWORD_CHARS)]
+
+
+class PasswordChangeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    # An empty or over-long current_password is a wrong current password
+    # (D6), not a malformed DTO: a value beyond D5's maximum can never be
+    # the stored password, so the handler classifies both itself.
+    current_password: StrictStr
+    # The new password follows the shared policy (D5), checked after the
+    # strict body with its own message key.
+    new_password: StrictStr
 
 
 _SELECT_USER = """
@@ -84,13 +111,30 @@ _ROTATE_CSRF = """
 UPDATE session SET csrf_hash = %(csrf_hash)s WHERE id = %(id)s
 """
 
+Issued = tuple[str, str, datetime, datetime]
+
+_SELECT_USER_BY_ID = """
+SELECT password_hash, is_active FROM app_user WHERE id = %(id)s FOR UPDATE
+"""
+
+_SET_PASSWORD = """
+UPDATE app_user
+SET password_hash = %(hash)s, password_changed_at = %(now)s
+WHERE id = %(id)s
+"""
+
+_REVOKE_SESSION = """
+UPDATE session SET revoked_at = %(now)s
+WHERE id = %(id)s AND revoked_at IS NULL
+"""
+
 
 async def login(request: Request) -> Response:
     body = await read_strict_body(request, LoginRequest)
     state = request.app.state
     passwords = state.passwords
     presented = presented_token(request)
-    issued: tuple[str, str, datetime, datetime] | None = None
+    issued: Issued | None = None
     user: dict[str, str] = {}
     locked = False
     async with assist_connection(state.assist_pool) as conn:
@@ -142,6 +186,11 @@ async def login(request: Request) -> Response:
         raise api_error(423)
     if issued is None:
         raise api_error(401)
+    return _auth_session_response(user, issued)
+
+
+def _auth_session_response(user: dict[str, str], issued: Issued) -> UTF8JSONResponse:
+    """200 AuthSession: body, no-store and the exact session cookie line."""
     token, csrf_token, expires_at, idle_expires_at = issued
     response = UTF8JSONResponse(
         {
@@ -204,6 +253,91 @@ async def csrf(
     return UTF8JSONResponse({"csrf_token": token}, headers=NO_STORE)
 
 
+def _cleared_204() -> Response:
+    """204 with no body and the cookie cleared by the same attributes."""
+    response = Response(status_code=204, headers=NO_STORE)
+    response.headers.append("set-cookie", cleared_cookie_line())
+    return response
+
+
+async def logout(
+    request: Request, principal: Annotated[Principal, Depends(require_session)]
+) -> Response:
+    """Revoke only the current session (docs/API.md Auth)."""
+    state = request.app.state
+    async with assist_connection(state.assist_pool) as conn:
+        async with conn.transaction():
+            now = await lock_active_session(conn, state.clock, principal.session_id)
+            await conn.execute(
+                _REVOKE_SESSION, {"id": principal.session_id, "now": now}
+            )
+    return _cleared_204()
+
+
+async def logout_all(
+    request: Request, principal: Annotated[Principal, Depends(require_session)]
+) -> Response:
+    """Revoke every session of the user, the current one included."""
+    state = request.app.state
+    async with assist_connection(state.assist_pool) as conn:
+        async with conn.transaction():
+            # Same lock order as login (user row, then session rows), so a
+            # concurrent login cannot outlive this revocation.
+            await lock_user_row(conn, principal.user_id)
+            now = await lock_active_session(conn, state.clock, principal.session_id)
+            await revoke_user_sessions(conn, principal.user_id, now)
+    return _cleared_204()
+
+
+async def change_password(
+    request: Request, principal: Annotated[Principal, Depends(require_session_stages)]
+) -> Response:
+    """PUT /api/v1/auth/password: verify, revoke all, reissue one session."""
+    body = await read_strict_body(request, PasswordChangeRequest)
+    if violates_password_policy(body.new_password):
+        raise ApiError(*PASSWORD_POLICY)
+    state = request.app.state
+    issued: Issued | None = None
+    async with assist_connection(state.assist_pool) as conn:
+        async with conn.transaction():
+            # FOR UPDATE on the user row serializes this against logins.
+            cursor = await conn.execute(_SELECT_USER_BY_ID, {"id": principal.user_id})
+            row = await cursor.fetchone()
+            if row is None or not row[1]:
+                raise api_error(401)
+            # The guard ran before this transaction: re-lock the presented
+            # session inside it (F-S2b2-7), so a logout/logout-all that
+            # commits in between fails this request instead of being
+            # overtaken by a reissued session. The row stays locked until
+            # commit and its clock reading covers every write below.
+            now: datetime = await lock_active_session(
+                conn, state.clock, principal.session_id
+            )
+            if len(body.current_password) > MAX_PASSWORD_CHARS:
+                # Beyond D5's maximum the value can never be the stored
+                # password: a failed verify (D6) without Argon2 work.
+                raise ApiError(*CURRENT_PASSWORD_INVALID)
+            if not await run_argon2(
+                state.argon2_limiter,
+                state.passwords.verify,
+                row[0],
+                body.current_password,
+            ):
+                # Decision D6: 400, not 401 — the browser keeps its session.
+                raise ApiError(*CURRENT_PASSWORD_INVALID)
+            encoded = await run_argon2(
+                state.argon2_limiter, state.passwords.hash, body.new_password
+            )
+            await conn.execute(
+                _SET_PASSWORD,
+                {"id": principal.user_id, "hash": encoded, "now": now},
+            )
+            await revoke_user_sessions(conn, principal.user_id, now)
+            issued = await _issue_session(conn, principal.user_id, None, now)
+    assert issued is not None
+    return _auth_session_response(principal.user_self(), issued)
+
+
 router = stub_router(
     "auth",
     [
@@ -217,7 +351,10 @@ router = stub_router(
     ],
     handlers={
         ("POST", "/api/v1/auth/login"): login,
+        ("POST", "/api/v1/auth/logout"): logout,
+        ("POST", "/api/v1/auth/logout-all"): logout_all,
         ("GET", "/api/v1/auth/me"): me,
         ("GET", "/api/v1/auth/csrf"): csrf,
+        ("PUT", "/api/v1/auth/password"): change_password,
     },
 )
