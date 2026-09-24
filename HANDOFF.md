@@ -1,24 +1,47 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-09-24. S2c1 закрыт — коммит с этим файлом (keyring,
-AES-256-GCM envelope секретов, `sqlplus secrets rotate`), push в
-`origin/main` сразу после коммита. Следующая задача — S2c2. В реестре
-MyFlow заведены S2c2–S2c4 и S3a; набросок разбиения S3b на пять задач —
-`.myflow/orchestrator/S3b-split-outline.md` (вне Git).
+Обновлено 2026-09-24, точка остановки по просьбе владельца. S2c1 закрыт
+коммитом `58191ea` (keyring, AES-256-GCM envelope секретов,
+`sqlplus secrets rotate`), push в `origin/main` сделан. Следующая задача —
+S2c2: detail дополнен, писатель был запущен и остановлен до первых правок,
+задача запаркована (`park`), дерево чистое. MyFlow в фазе READY: 23 задачи
+закрыты, 3 открыты (S2c3, S2c4, S3a), 1 запаркована (S2c2). Набросок
+разбиения S3b на пять задач — `.myflow/orchestrator/S3b-split-outline.md`
+(вне Git).
 
 ## Как продолжить
 
 Команды — из `D:\SQLplus`, `MF = python C:/Users/uedom/.claude/skills/myflow_new/scripts/myflow_new.py`.
 
-1. `$MF continue` — сверить фазу; незавершённого слайса после S2c1 нет.
-2. S2c2: перечитать detail и сверить с итогом S2c1 (`sqlplus.secrets`:
-   `Keyring`, `open`, `SecretsUnavailable`), затем
-   `$MF next --new-turn --task S2c2`.
-3. Писатель — `opus-high` (`claude -p`). GLM-5.3 упал посреди S2b3
+1. `$MF continue` — сверить фазу (ожидается READY, открытого слайса нет).
+2. S2c2: `$MF unpark S2c2`, затем `$MF next --new-turn --task S2c2`. Без
+   `unpark` команда `next` выберет S3a: S2c3 зависит от S2c2. Detail S2c2
+   уже дополнен после S2c1 (копия дополнения —
+   `.myflow/orchestrator/S2c2-append-after-s2c1.md`):
+   - путь секрета через `sqlplus.secrets`;
+   - сбой connect при lease — класс `connection`, не `queue_timeout`: у
+     `psycopg_pool` 3.3.1 фоновые повторы прячут ошибку от ожидающего и
+     пишут текст драйвера (host, user) в лог `psycopg.pool`;
+   - пароль — через callable `kwargs` пула при каждом connect;
+   - правило развёртывания для прочих `PG*`-переменных libpq;
+   - запасы в проверках времени.
+   Среда для тестов S2c2 проверена 2026-09-24: `northwind_ro` на
+   `northwind` — ровно ожидания SEC-S2C-03, записи в pgpass есть для
+   `localhost` и `127.0.0.1`. Писателю передать
+   `--note-file .myflow/orchestrator/note-s2c2.md`.
+3. S2c3: detail дополнен после S2c1
+   (`.myflow/orchestrator/S2c3-append-after-s2c1.md`): запись секрета —
+   только на READ COMMITTED, `SecretsUnavailable` → 503
+   `secrets.unavailable`, maintenance lock до `FOR UPDATE` строки (порядок
+   как у rotate, иначе возможен deadlock). После коммита S2c2 дописать в
+   detail S2c3 имена её API (разрешение секрета, test, audit, `invalidate`,
+   счётчик connect) через `task-edit S2c3 --detail-append`.
+4. Писатель — `opus-high` (`claude -p`). GLM-5.3 упал посреди S2b3
    (23.09): сначала 429 от z.ai, затем, по словам владельца, недоступен.
    Указание владельца — «используй то, что есть». Запуск:
    `$MF writer --task <T> --prompt .myflow/writer/<T>.md --use opus-high
-   --reason-file <файл> [--note-file <файл>] --detach`.
+   --reason-file .myflow/orchestrator/reason-writer-opus.txt
+   [--note-file <файл>] --detach`.
    Если GLM вернётся — кандидат `opus-cli`, только с префиксом окружения,
    иначе detached job не попадёт в z.ai:
    `env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_BASE_URL
@@ -29,16 +52,17 @@ MyFlow заведены S2c2–S2c4 и S3a; набросок разбиения 
    `C:/Users/uedom/.claude-glm/projects/D--SQLplus/`, модель `glm-5.3`.
    `~/.claude-glm/settings.json` не трогать и `glm_setup.py` не
    запускать: он перезапишет токен.
-4. Ревьюер — Codex: `$MF review-run --use codex --reason-file <файл>
-   --detach`. Причину передавать файлом: слово codex после `;` или `|`
-   guard считает вызовом CLI. Проход S2b3 занимал ≈260 с.
-5. Ожидание job — Monitor с фильтром по колонке статуса:
+5. Ревьюер — Codex: `$MF review-run --use codex --reason-file
+   .myflow/orchestrator/reason-review-codex.txt --detach`. Причину
+   передавать файлом: слово codex после `;` или `|` guard считает вызовом
+   CLI. Проход занимает 140–320 с.
+6. Ожидание job — Monitor с фильтром по колонке статуса:
    `until $MF job status <id> 2>&1 | grep -Eq 'pid=[0-9]+
    +(done|failed|canceled|interrupted\??)( |$)'; do sleep 30; done`,
    затем `$MF job wait <id>`. Простой `grep done` срабатывает сразу на job
    вида `done`. Перед тем как вооружить Monitor, один раз выполнить его
-   проверку в Bash: без PATH (п. 6) цикл молча крутится до таймаута.
-6. Bash-инструмент Claude Code на этой машине стартует без POSIX-путей и
+   проверку в Bash: без PATH (п. 7) цикл молча крутится до таймаута.
+7. Bash-инструмент Claude Code на этой машине стартует без POSIX-путей и
    Python: `git`, `ls`, `cat`, `tail`, `python` — «command not found»
    (код 127). В начале каждой команды, в том числе внутри Monitor,
    экспортировать PATH: `/usr/bin:/bin:/mingw64/bin`,
@@ -46,16 +70,21 @@ MyFlow заведены S2c2–S2c4 и S3a; набросок разбиения 
    `/c/Users/uedom/AppData/Local/Programs/Python/Python313` и его
    `Scripts`, `/c/Program Files/nodejs`, `/c/Users/uedom/.local/bin`,
    `/c/Windows/System32`, `/c/Windows`.
-7. Порядок: S2c2 → S2c3 → S2c4 → S3a. Затем завести S3b1–S3b5 по
+8. Порядок: S2c2 → S2c3 → S2c4 → S3a. Затем завести S3b1–S3b5 по
    наброску: полный detail каждой задачи — до `task-add`, открытые
    вопросы наброска закрыть в detail. Дальше по графу `plan.md`: S4a,
    S5a, S5b, S4b, S6a, S6b, S7a, S7b, S8, S9, S10, S12, S13, S14a, S14b,
    S15.
-8. Перед коммитом: свежий `git status`, staging только явных путей
+9. Перед коммитом: свежий `git status`, staging только явных путей
    слайса, `git diff --cached --check`; затем `$MF attach-commit <T>` и
    `git push origin main` (push разрешён владельцем).
-9. GitHub Actions не ждать: CI limit исчерпан до октября. WSL/Docker на
-   Windows не запускать; при необходимости использовать Mac.
+10. GitHub Actions не ждать: CI limit исчерпан до октября. WSL/Docker на
+    Windows не запускать; при необходимости использовать Mac.
+11. В конце сессии погасить брокер Codex companion, который поднял
+    `review-run`: хуком `session-lifecycle-hook.mjs SessionEnd` с
+    `CLAUDE_PLUGIN_DATA` = корень `%TEMP%\myflow-companion\…` и
+    `{"cwd":"D:\\SQLplus"}` на stdin. Гасить только брокер с
+    `--cwd D:\SQLplus`, чужие деревья app-server не трогать.
 
 ## S2c1: результат
 
@@ -588,8 +617,8 @@ S2b (plan.md) разбит на три задачи. У всех `spec_refs: aut
   `SQLPLUS_SECRET_KEY`.
 
 S2c (plan.md) разбит на четыре задачи, заведены 2026-09-23. У всех
-`spec_refs: connections`, у S2c1 ещё `operations`. S2c1 закрыт, S2c2–S2c4
-открыты.
+`spec_refs: connections`, у S2c1 ещё `operations`. S2c1 закрыт
+(`58191ea`), S2c2 запаркована в точке остановки, S2c3 и S2c4 открыты.
 
 - S2c1 — keyring, AEAD-envelope секретов подключений и расширений, CLI
   `sqlplus secrets rotate`.
@@ -681,9 +710,8 @@ S1a1 `79496ea`, S1a2 `a3471b5`, S1a3 `3709dfe`,
 S1a4 `cdfa37a`, S1a5 `315b898`, S1aR `cdf060f`, S1b1 `d29ff7c`,
 S1b2 `14af3b7`, S1b3 `5f677d3`, S1b4 `a65fdd0`, S1b5 `0112120`,
 S1c `32850bc`, S1d `5eb108f`, S2a1 `75e5d9a`, S2a2 `6e883bd`,
-S2a3 `3152115`, S2b1 `4a344aa`, S2b2 `c22d47f`, S2b3 `f7d6ab2`, S2c1 —
-коммит с этим файлом. Описание результатов —
-`README.md`.
+S2a3 `3152115`, S2b1 `4a344aa`, S2b2 `c22d47f`, S2b3 `f7d6ab2`,
+S2c1 `58191ea`. Описание результатов — `README.md`.
 
 ## Машины и ограничения
 
