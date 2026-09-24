@@ -1,20 +1,19 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-09-23. S2b3 закрыт — коммит с этим файлом (сброс пароля
-подписанной ссылкой, операторский CLI, форматы `SQLPLUS_SECRET_KEY` и
-`SQLPLUS_PUBLIC_ORIGIN`), push в `origin/main` сразу после коммита.
-Следующая задача — S2c1. В реестре MyFlow заведены S2c1–S2c4 и S3a;
-набросок разбиения S3b на пять задач —
+Обновлено 2026-09-24. S2c1 закрыт — коммит с этим файлом (keyring,
+AES-256-GCM envelope секретов, `sqlplus secrets rotate`), push в
+`origin/main` сразу после коммита. Следующая задача — S2c2. В реестре
+MyFlow заведены S2c2–S2c4 и S3a; набросок разбиения S3b на пять задач —
 `.myflow/orchestrator/S3b-split-outline.md` (вне Git).
 
 ## Как продолжить
 
 Команды — из `D:\SQLplus`, `MF = python C:/Users/uedom/.claude/skills/myflow_new/scripts/myflow_new.py`.
 
-1. `$MF continue` — сверить фазу; незавершённого слайса после S2b3 нет.
-2. S2c1: `$MF next --new-turn --task S2c1`. Detail задачи опирается на
-   итог S2b3: `sqlplus.keys` (`decode_master_key`, `hkdf_sha256`), формат
-   ключа D7, CLI с `SafeArgumentParser` и `_connect`.
+1. `$MF continue` — сверить фазу; незавершённого слайса после S2c1 нет.
+2. S2c2: перечитать detail и сверить с итогом S2c1 (`sqlplus.secrets`:
+   `Keyring`, `open`, `SecretsUnavailable`), затем
+   `$MF next --new-turn --task S2c2`.
 3. Писатель — `opus-high` (`claude -p`). GLM-5.3 упал посреди S2b3
    (23.09): сначала 429 от z.ai, затем, по словам владельца, недоступен.
    Указание владельца — «используй то, что есть». Запуск:
@@ -47,7 +46,7 @@
    `/c/Users/uedom/AppData/Local/Programs/Python/Python313` и его
    `Scripts`, `/c/Program Files/nodejs`, `/c/Users/uedom/.local/bin`,
    `/c/Windows/System32`, `/c/Windows`.
-7. Порядок: S2c1 → S2c2 → S2c3 → S2c4 → S3a. Затем завести S3b1–S3b5 по
+7. Порядок: S2c2 → S2c3 → S2c4 → S3a. Затем завести S3b1–S3b5 по
    наброску: полный detail каждой задачи — до `task-add`, открытые
    вопросы наброска закрыть в detail. Дальше по графу `plan.md`: S4a,
    S5a, S5b, S4b, S6a, S6b, S7a, S7b, S8, S9, S10, S12, S13, S14a, S14b,
@@ -57,6 +56,86 @@
    `git push origin main` (push разрешён владельцем).
 9. GitHub Actions не ждать: CI limit исчерпан до октября. WSL/Docker на
    Windows не запускать; при необходимости использовать Mac.
+
+## S2c1: результат
+
+- HTTP не менялся: 42 строки — заглушки 501, `openapi_diff` —
+  `0 differences (51 operations)`.
+- D9: `pycryptodomex==3.23.0` — точный pin в `api/pyproject.toml` и
+  `api/uv.lock`, других новых пакетов нет. Строка в таблице pins и
+  запись журнала от 2026-09-24 — в `docs/ADR-001-platform.md`.
+  Оркестратор проверила на iMac (скрипт
+  `.myflow/orchestrator/imac_s2c1_wheels.sh`): `uv sync --locked
+  --no-build` проходит, ставится wheel `cp37-abi3-macosx_10_9_x86_64`,
+  AES-GCM round trip проходит, подделанный tag отвергается.
+- D10: версия активного ключа — `SQLPLUS_SECRET_KEY_VERSION`, по умолчанию
+  1. Каноническое целое 1..2147483647: без знака, пробелов, ведущих нулей
+  и `_`. Один валидатор `keys.parse_key_version` для настройки и для
+  `--new-key-version`. Ключ envelope — HKDF-SHA256 от master с info
+  `sqlplus:v1:secret-envelope`. Смена master гасит и выданные ссылки
+  сброса.
+- `sqlplus.secrets` — один модуль для `connection.secret_payload` и
+  `extension.auth_ref`:
+  - envelope — ровно `key_version`, `nonce` (12 байт), `ciphertext`, `tag`
+    (16 байт); все три — canonical unpadded base64url. AAD —
+    `sqlplus:v1:<table>:<row_id>:<column>`;
+  - `open` разбирает форму строго до криптографии, отвергает чужую версию
+    и проверяет tag через `decrypt_and_verify`. Любой отказ —
+    `SecretsUnavailable` с одним и тем же текстом (HTTP 503
+    `secrets.unavailable` подключит S2c3);
+  - запись из API (`envelope_for_row`, `envelope_for_new_row`) — в
+    транзакции вызывающего и только на READ COMMITTED: shared advisory lock
+    `MAINTENANCE_LOCK_KEY = 8318549216623551843` (ASCII `sqlp_sec`), затем
+    проверка уровня изоляции и отказ, если хоть один сохранённый envelope
+    другой версии. REPEATABLE READ и SERIALIZABLE получают тот же
+    `SecretsUnavailable`: их snapshot может быть старше ротации. Новая
+    строка получает id через `nextval` до шифрования, вставка — с
+    `OVERRIDING SYSTEM VALUE`;
+  - глубина JSON не упирается в рекурсию: проверка в `seal` итеративная, а
+    `RecursionError` из `json.dumps` и `json.loads` становится
+    `SecretsUnavailable`.
+- `sqlplus secrets rotate --new-key-version N --new-key-env ENV`:
+  - аргументы, новый ключ и N проверяются до подключения к базе;
+  - `pg_try_advisory_xact_lock` без ожидания, затем `FOR UPDATE` строк
+    connection, потом extension. Сначала проверяются версии всех строк,
+    затем перешифровка; любая ошибка откатывает всё;
+  - после commit — контрольная расшифровка новым ключом;
+  - вывод — только версии и счётчики:
+    `rotated key_version 1 -> 2: connections=… extensions=…`.
+- Ограничение записано в `docs/specs/connections.md` и `docs/API.md`:
+  ротация пустых таблиц не оставляет в базе следа новой версии, поэтому
+  процесс API со старым ключом не обнаруживается, пока нет ни одного
+  envelope. Это закрывает правило контракта: на время ротации API workers
+  остановлены и стартуют только с новым ключом. Если старые envelopes всё
+  же записаны, восстановление — `secrets rotate` со старым ключом и версией
+  как текущими и новой, более высокой версией.
+- Две правки CLI из S2b3: общая строка отказа называет полный путь
+  команды (`sqlplus: admin create failed`); Ctrl+C — одна строка
+  `sqlplus: interrupted`, exit 130. Тест S2b3 закреплял старую строку —
+  его три ожидаемых значения оркестратор обновила (`scope allow`).
+- Спеки: 84 requirement / 136 scenario (после S2b3 было 80/128).
+- Тесты: новые `test_secrets_codec_s2c1.py` (78, без PostgreSQL),
+  `test_cli_secrets_s2c1.py` (41, без PostgreSQL),
+  `test_secrets_rotate_s2c1.py` (11, PostgreSQL: SEC-S2C-05, -06, -08) и
+  `test_secrets_repair_s2c1.py` (10, ремонт). Всего в `api/` собирается
+  575 тестов.
+- Гейт: `limits.step_timeout_sec` поднят с 900 до 1800 с. В S2b3 первый
+  полный прогон `api-pytest` упёрся в 900 с под нагрузкой; на свободной
+  машине набор шёл 310 с, зависаний нет.
+- Нагрузка ещё раз: первый полный прогон писателя в ремонте — 570 passed и
+  5 ERROR в `test_auth_session.py` за 903 с, повтор — 575 passed за 246 с.
+  В логе PostgreSQL с 05:55 до 05:59 нет ни одного `DROP DATABASE`, затем
+  клиент оборвал 8 подключений: машина стояла, и фикстуры не дождались
+  подключения. Если повторится на свободной машине, начинать с
+  `connect_timeout=3` в `api/tests/pgutil.py`.
+- Ревью Codex:
+  - проход 1 — F-S2c1-1 (sev 8: под REPEATABLE READ проверка версии видела
+    snapshot до ротации, и процесс со старым ключом записывал envelope v1
+    рядом с v2) и F-S2c1-2 (sev 6: `RecursionError` вместо
+    `SecretsUnavailable` на глубокой вложенности); обе исправлены в
+    ремонте 1 с тестами;
+  - проход 2 — обе опровергнуты прогоном тестов, новых находок нет.
+- Писатель — opus-high: основной заход и ремонт 1.
 
 ## S2b3: результат
 
@@ -509,7 +588,8 @@ S2b (plan.md) разбит на три задачи. У всех `spec_refs: aut
   `SQLPLUS_SECRET_KEY`.
 
 S2c (plan.md) разбит на четыре задачи, заведены 2026-09-23. У всех
-`spec_refs: connections`, у S2c1 ещё `operations`.
+`spec_refs: connections`, у S2c1 ещё `operations`. S2c1 закрыт, S2c2–S2c4
+открыты.
 
 - S2c1 — keyring, AEAD-envelope секретов подключений и расширений, CLI
   `sqlplus secrets rotate`.
@@ -567,8 +647,8 @@ S2c (plan.md) разбит на четыре задачи, заведены 2026
   Пример: в S2a1/S2a3 — `operations.md`, trace-id/log allowlist, OpenAPI
   = API.md, 404 на malformed id.
 - Пробел контракта: формат `SQLPLUS_SECRET_KEY` закрыт в S2b3 (решение
-  D7). Откуда берётся текущий `key_version`, пока не записано ни в API.md,
-  ни в DATA_MODEL; S2c1 закрывает это решением D10 и обновляет контракты.
+  D7), источник текущего `key_version` — в S2c1 (решение D10:
+  `SQLPLUS_SECRET_KEY_VERSION`, записано в API.md и DATA_MODEL).
 
 ## Проверенное состояние фазы 0
 
@@ -590,8 +670,9 @@ S2c (plan.md) разбит на четыре задачи, заведены 2026
 - Код продукта: `api/` в `main` — S2a1 (`/health/live`), S2a2 (Alembic
   `0001`, `/health/ready`), S2a3 (маршруты всех строк `API.md`), S2b1
   (login, `/auth/me`, `/auth/csrf`), S2b2 (logout, logout-all, смена
-  пароля) и S2b3 (сброс пароля, операторский CLI). 42 строки пока
-  заглушки 501. `web/` ещё не создан.
+  пароля), S2b3 (сброс пароля, операторский CLI) и S2c1 (keyring,
+  envelope секретов, `secrets rotate`). 42 строки пока заглушки 501.
+  `web/` ещё не создан.
 
 ## Завершённые слайсы
 
@@ -600,8 +681,8 @@ S1a1 `79496ea`, S1a2 `a3471b5`, S1a3 `3709dfe`,
 S1a4 `cdfa37a`, S1a5 `315b898`, S1aR `cdf060f`, S1b1 `d29ff7c`,
 S1b2 `14af3b7`, S1b3 `5f677d3`, S1b4 `a65fdd0`, S1b5 `0112120`,
 S1c `32850bc`, S1d `5eb108f`, S2a1 `75e5d9a`, S2a2 `6e883bd`,
-S2a3 `3152115`, S2b1 `4a344aa`, S2b2 `c22d47f`, S2b3 — коммит с этим
-файлом. Описание результатов —
+S2a3 `3152115`, S2b1 `4a344aa`, S2b2 `c22d47f`, S2b3 `f7d6ab2`, S2c1 —
+коммит с этим файлом. Описание результатов —
 `README.md`.
 
 ## Машины и ограничения

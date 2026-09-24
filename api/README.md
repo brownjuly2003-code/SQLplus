@@ -30,6 +30,13 @@ Optional:
   (`https://Example.COM:443/` → `https://example.com`). Required only by
   `sqlplus admin reset-link`; a malformed value names the variable, never
   the value.
+- `SQLPLUS_SECRET_KEY_VERSION` — version of the active `SQLPLUS_SECRET_KEY`
+  (decision D10): a canonical positive decimal integer 1..2147483647 (no
+  sign, spaces, leading zeros or `_`). Unset or empty means `1`. Every local
+  secret envelope carries this version; a malformed value aborts startup and
+  every CLI command with one stderr line naming the variable, never the
+  value. The envelope key is `HKDF-SHA256(master, "sqlplus:v1:secret-envelope")`,
+  never the master key itself.
 
 Passwords are not placed in URLs. libpq reads them from pgpass
 (`%APPDATA%\postgresql\pgpass.conf` on Windows, `~/.pgpass` on macOS).
@@ -232,9 +239,11 @@ Implemented rows: `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`,
 Sync psycopg with `SQLPLUS_DATABASE_URL`; `SQLPLUS_SECRET_KEY` must be valid.
 Exit 0 on success; every failure is exit 1 with one `sqlplus: ...` line on
 stderr (a failed connect to the assist database is `... the assist database
-is unavailable`; any later driver error is `sqlplus: <command> failed`). An
+is unavailable`; any later driver error is `sqlplus: <command> failed` with
+the full command path, e.g. `sqlplus: admin create failed`). An
 argument error is exit 2 with one line that never repeats an argv value;
-`--help` is unchanged. The password, `--login` and `--display-name` follow
+`--help` is unchanged. Ctrl+C (also at the password prompt) prints one line
+`sqlplus: interrupted` and exits 130. The password, `--login` and `--display-name` follow
 the HTTP text rule (`sqlplus.strict_json.is_contract_text`: no U+0000,
 encodable as UTF-8). No password, hash, token, key or DSN is ever printed.
 
@@ -254,11 +263,28 @@ encodable as UTF-8). No password, hash, token, key or DSN is ever printed.
 - `sqlplus sessions revoke-all` — locks every user row, revokes every
   session with `revoked_at IS NULL` (expired ones included) and prints only
   the number of rows revoked.
+- `sqlplus secrets rotate --new-key-version N --new-key-env ENV_NAME` —
+  re-encrypts every local secret envelope (`connection` with
+  `secret_provider = 'local_aead'`, non-null `extension.auth_ref`) from the
+  current key (`SQLPLUS_SECRET_KEY` / `SQLPLUS_SECRET_KEY_VERSION`) to the
+  key held in the variable named by `ENV_NAME` (`^[A-Z_][A-Z0-9_]{0,127}$`,
+  a valid key different from the current one) with fresh nonces and version
+  `N` (canonical integer, greater than the active and every stored
+  version). Run it with the API stopped: it takes the maintenance lock
+  without waiting (`maintenance lock is held` otherwise), works in one
+  transaction and rolls everything back on any error, then decrypts every
+  rotated row with the new key as a control. Prints only
+  `rotated key_version 1 -> 2: connections=3 extensions=1`. After success
+  set `SQLPLUS_SECRET_KEY` to the new key and `SQLPLUS_SECRET_KEY_VERSION=N`
+  before starting the API, and back up the new key: an `assist` backup is
+  useless without the matching key. Rotating the master key also
+  invalidates outstanding reset links.
 
 ```
 printf '%s\n' "$PASSWORD" | uv run --directory api --frozen sqlplus admin create --login admin --display-name "Admin" --password-stdin
 uv run --directory api --frozen sqlplus admin reset-link --login admin --expires-in-seconds 900
 uv run --directory api --frozen sqlplus sessions revoke-all
+SQLPLUS_NEW_KEY="$NEW_KEY" uv run --directory api --frozen sqlplus secrets rotate --new-key-version 2 --new-key-env SQLPLUS_NEW_KEY
 ```
 
 The app does not serve `/openapi.json`, `/docs` or `/redoc`. Compare the

@@ -342,9 +342,9 @@ class _DeadlockConnection:
 @pytest.mark.parametrize(
     ("argv", "command"),
     [
-        (["sessions", "revoke-all"], "sessions"),
-        (["admin", "reset-link", "--login", ADMIN_LOGIN], "admin"),
-        (create_argv() + ["--password-stdin"], "admin"),
+        (["sessions", "revoke-all"], "sessions revoke-all"),
+        (["admin", "reset-link", "--login", ADMIN_LOGIN], "admin reset-link"),
+        (create_argv() + ["--password-stdin"], "admin create"),
     ],
     ids=["revoke_all", "reset_link", "create"],
 )

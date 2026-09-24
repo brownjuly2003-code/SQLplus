@@ -11,6 +11,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import getpass
+import hmac
+import os
+import re
 import sys
 from collections.abc import Sequence
 from datetime import datetime, timezone
@@ -20,13 +23,21 @@ from urllib.parse import quote
 import psycopg
 import uvicorn
 from psycopg.conninfo import make_conninfo
+from psycopg.types.json import Jsonb
 
 from sqlplus import reset_tokens
+from sqlplus import secrets as secret_store
 from sqlplus.app import create_app
 from sqlplus.clock import rfc3339, utc_now
-from sqlplus.config import Settings, SettingsError, load_settings
+from sqlplus.config import (
+    KEY_FORM,
+    KEY_VERSION_FORM,
+    Settings,
+    SettingsError,
+    load_settings,
+)
 from sqlplus.db import silence_psycopg_loggers
-from sqlplus.keys import decode_master_key
+from sqlplus.keys import decode_master_key, parse_key_version
 from sqlplus.loop import install_windows_selector_event_loop_policy, loop_factory
 from sqlplus.passwords import MAX_PASSWORD_CHARS, Passwords, violates_password_policy
 from sqlplus.strict_json import is_contract_text
@@ -72,6 +83,40 @@ UVICORN_LOG_CONFIG: dict[str, object] = {
 MAX_PASSWORD_STDIN_BYTES = 4 * MAX_PASSWORD_CHARS + 2
 POLICY_MESSAGE = "admin create: the password must be 15..1024 characters"
 LOGIN_EXISTS_MESSAGE = "admin create: the login already exists"
+ENV_NAME_RE = re.compile(r"[A-Z_][A-Z0-9_]{0,127}")
+INTERRUPTED_EXIT = 130
+ROTATE = "secrets rotate"
+ROTATE_OPEN_FAILED = (
+    f"{ROTATE}: an envelope does not open with the current key; nothing was changed"
+)
+ROTATE_FOREIGN_VERSION = (
+    f"{ROTATE}: an envelope carries a key_version other than the active"
+    " version; nothing was changed"
+)
+# The highest stored key_version as numeric: the CHECK allows any digits.
+_MAX_STORED_VERSION_SQL = (
+    "SELECT max(v) FROM ("
+    "SELECT (secret_payload ->> 'key_version')::numeric AS v FROM connection"
+    " WHERE secret_provider = 'local_aead'"
+    " UNION ALL"
+    " SELECT (auth_ref ->> 'key_version')::numeric FROM extension"
+    " WHERE auth_ref IS NOT NULL) stored"
+)
+# (table, column) -> (lock and read, update, control read).
+_ROTATE_SQL = {
+    ("connection", "secret_payload"): (
+        "SELECT id, secret_payload FROM connection"
+        " WHERE secret_provider = 'local_aead' ORDER BY id FOR UPDATE",
+        "UPDATE connection SET secret_payload = %(envelope)s WHERE id = %(id)s",
+        "SELECT id, secret_payload FROM connection WHERE id = ANY(%(ids)s) ORDER BY id",
+    ),
+    ("extension", "auth_ref"): (
+        "SELECT id, auth_ref FROM extension"
+        " WHERE auth_ref IS NOT NULL ORDER BY id FOR UPDATE",
+        "UPDATE extension SET auth_ref = %(envelope)s WHERE id = %(id)s",
+        "SELECT id, auth_ref FROM extension WHERE id = ANY(%(ids)s) ORDER BY id",
+    ),
+}
 
 
 class CliError(Exception):
@@ -121,6 +166,20 @@ def build_parser() -> argparse.ArgumentParser:
     sessions_p = sub.add_parser("sessions", help="Session maintenance")
     sessions_sub = sessions_p.add_subparsers(dest="sessions_command", required=True)
     sessions_sub.add_parser("revoke-all", help="Revoke every unrevoked session")
+
+    secrets_p = sub.add_parser("secrets", help="Secret envelope maintenance")
+    secrets_sub = secrets_p.add_subparsers(dest="secrets_command", required=True)
+    rotate_p = secrets_sub.add_parser(
+        "rotate", help="Re-encrypt every local secret envelope with a new key"
+    )
+    # A string, not type=int: int() accepts "+2", " 2", "02" and "2_0".
+    rotate_p.add_argument("--new-key-version", dest="new_key_version", required=True)
+    rotate_p.add_argument(
+        "--new-key-env",
+        dest="new_key_env",
+        required=True,
+        help="Name of the environment variable holding the new key",
+    )
     return parser
 
 
@@ -303,6 +362,128 @@ def _sessions_revoke_all(args: argparse.Namespace) -> int:
     return 0
 
 
+def _rotate_keyrings(
+    args: argparse.Namespace, settings: Settings
+) -> tuple[secret_store.Keyring, secret_store.Keyring]:
+    """Validate every argument before the database is touched."""
+    new_version = parse_key_version(args.new_key_version)
+    if new_version is None:
+        raise CliError(f"{ROTATE}: --new-key-version {KEY_VERSION_FORM}")
+    if ENV_NAME_RE.fullmatch(args.new_key_env) is None:
+        raise CliError(
+            f"{ROTATE}: --new-key-env must name an environment variable"
+            " matching ^[A-Z_][A-Z0-9_]{0,127}$"
+        )
+    current_master = decode_master_key(settings.secret_key.get_secret_value())
+    if current_master is None:
+        # Unreachable through load_settings (decision D7).
+        raise CliError(f"{ROTATE}: SQLPLUS_SECRET_KEY is malformed")
+    new_master = decode_master_key(os.environ.get(args.new_key_env) or "")
+    if new_master is None:
+        # Neither the variable name nor its value reaches the output.
+        raise CliError(f"{ROTATE}: the key named by --new-key-env {KEY_FORM}")
+    if hmac.compare_digest(new_master, current_master):
+        raise CliError(f"{ROTATE}: the new key must differ from the current key")
+    if new_version <= settings.secret_key_version:
+        raise CliError(
+            f"{ROTATE}: --new-key-version must be greater than the active key version"
+        )
+    current = secret_store.Keyring(current_master, settings.secret_key_version)
+    return current, secret_store.Keyring(new_master, new_version)
+
+
+def _secrets_rotate(args: argparse.Namespace) -> int:
+    """Re-encrypt every local envelope in one transaction (API.md, SI-15).
+
+    The exclusive maintenance lock is tried, never awaited. Every envelope
+    must carry the active version and open with the current key and its row
+    AAD; any failure rolls everything back. After commit every rotated row
+    is decrypted with the new key as a control.
+    """
+    settings = load_settings()
+    current, new = _rotate_keyrings(args, settings)
+    rotated: dict[tuple[str, str], list[int]] = {}
+    with _connect(settings, ROTATE) as conn:
+        with conn.transaction():
+            locked = conn.execute(
+                "SELECT pg_try_advisory_xact_lock(%(key)s)",
+                {"key": secret_store.MAINTENANCE_LOCK_KEY},
+            ).fetchone()
+            if locked is None or locked[0] is not True:
+                raise CliError(f"{ROTATE}: maintenance lock is held")
+            stored = conn.execute(_MAX_STORED_VERSION_SQL).fetchone()
+            if stored is not None and stored[0] is not None:
+                if new.version <= stored[0]:
+                    raise CliError(
+                        f"{ROTATE}: --new-key-version must be greater than"
+                        " every stored key_version"
+                    )
+            rows = {
+                location: conn.execute(sql[0]).fetchall()
+                for location, sql in _ROTATE_SQL.items()
+            }
+            # Versions first: a foreign or mixed set decrypts nothing.
+            for location_rows in rows.values():
+                for _row_id, envelope in location_rows:
+                    try:
+                        version = secret_store.envelope_version(envelope)
+                    except secret_store.SecretsUnavailable:
+                        raise CliError(ROTATE_OPEN_FAILED) from None
+                    if version != current.version:
+                        raise CliError(ROTATE_FOREIGN_VERSION)
+            for (table, column), location_rows in rows.items():
+                update_sql = _ROTATE_SQL[(table, column)][1]
+                ids: list[int] = []
+                for raw_id, envelope in location_rows:
+                    row_id = int(raw_id)
+                    try:
+                        plaintext = secret_store.open(
+                            current, table, row_id, column, envelope
+                        )
+                    except secret_store.SecretsUnavailable:
+                        raise CliError(ROTATE_OPEN_FAILED) from None
+                    sealed = secret_store.seal(new, table, row_id, column, plaintext)
+                    conn.execute(update_sql, {"envelope": Jsonb(sealed), "id": row_id})
+                    ids.append(row_id)
+                rotated[(table, column)] = ids
+        try:
+            _control_decrypt(conn, new, rotated)
+        except Exception:
+            raise CliError(
+                f"{ROTATE}: committed, but the control decrypt with the new key failed"
+            ) from None
+    connections = len(rotated[("connection", "secret_payload")])
+    extensions = len(rotated[("extension", "auth_ref")])
+    print(
+        f"rotated key_version {current.version} -> {new.version}:"
+        f" connections={connections} extensions={extensions}"
+    )
+    return 0
+
+
+def _control_decrypt(
+    conn: psycopg.Connection,
+    keyring: secret_store.Keyring,
+    rotated: dict[tuple[str, str], list[int]],
+) -> None:
+    """Every rotated row is still there and opens with the new key."""
+    for (table, column), ids in rotated.items():
+        read_sql = _ROTATE_SQL[(table, column)][2]
+        rows = conn.execute(read_sql, {"ids": ids}).fetchall()
+        if [int(row_id) for row_id, _envelope in rows] != ids:
+            raise secret_store.SecretsUnavailable
+        for row_id, envelope in rows:
+            secret_store.open(keyring, table, int(row_id), column, envelope)
+
+
+_COMMANDS = {
+    ("admin", "create"): _admin_create,
+    ("admin", "reset-link"): _admin_reset_link,
+    ("sessions", "revoke-all"): _sessions_revoke_all,
+    ("secrets", "rotate"): _secrets_rotate,
+}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     try:
         args = build_parser().parse_args(argv)
@@ -322,12 +503,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return code
             return 1
         return 0
+    # The full command path from declared names only, never argv values.
+    subcommand = getattr(args, f"{args.command}_command")
+    command = f"{args.command} {subcommand}"
     try:
-        if args.command == "admin":
-            if args.admin_command == "create":
-                return _admin_create(args)
-            return _admin_reset_link(args)
-        return _sessions_revoke_all(args)
+        return _COMMANDS[(args.command, subcommand)](args)
+    except KeyboardInterrupt:
+        # Ctrl+C at a prompt or mid-command; an open transaction rolled back.
+        print("sqlplus: interrupted", file=sys.stderr)
+        return INTERRUPTED_EXIT
     except SettingsError:
         # load_settings already printed its one stderr line.
         return 1
@@ -336,7 +520,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     except Exception:
         # A traceback could name the DSN, SQL or row data; one safe line.
-        print(f"sqlplus: {args.command} failed", file=sys.stderr)
+        print(f"sqlplus: {command} failed", file=sys.stderr)
         return 1
 
 

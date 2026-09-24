@@ -11,10 +11,12 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, SecretStr
 
-from sqlplus.keys import decode_master_key
+from sqlplus.keys import MAX_KEY_VERSION, decode_master_key, parse_key_version
 
 DATABASE_URL_VAR = "SQLPLUS_DATABASE_URL"
 SECRET_KEY_VAR = "SQLPLUS_SECRET_KEY"
+SECRET_KEY_VERSION_VAR = "SQLPLUS_SECRET_KEY_VERSION"
+DEFAULT_SECRET_KEY_VERSION = 1
 PUBLIC_ORIGIN_VAR = "SQLPLUS_PUBLIC_ORIGIN"
 READY_TIMEOUT_VAR = "SQLPLUS_READY_TIMEOUT_S"
 DEFAULT_READY_TIMEOUT_S = 3.0
@@ -23,6 +25,11 @@ KEY_FORM = (
     "must be exactly 32 bytes as canonical unpadded base64url "
     '(43 characters, no "=" padding; generate with '
     'python -c "import secrets; print(secrets.token_urlsafe(32))")'
+)
+# Decision D10: the version of the active master key.
+KEY_VERSION_FORM = (
+    f"must be a positive decimal integer (1..{MAX_KEY_VERSION}) "
+    "without sign, spaces, leading zeros or underscores"
 )
 # Decision D8: the public origin of reset links.
 ORIGIN_FORM = (
@@ -54,6 +61,8 @@ class Settings(BaseModel):
 
     database_url: SecretStr
     secret_key: SecretStr
+    # Decision D10: the key_version every local secret envelope carries.
+    secret_key_version: int = DEFAULT_SECRET_KEY_VERSION
     # Decision D8: only commands that issue a reset link require it.
     public_origin: str | None = None
     ready_timeout_s: float = DEFAULT_READY_TIMEOUT_S
@@ -102,6 +111,18 @@ def _secret_key() -> str:
         print(message, file=sys.stderr)
         raise SettingsError(SECRET_KEY_VAR, message)
     return value
+
+
+def _secret_key_version() -> int:
+    raw = os.environ.get(SECRET_KEY_VERSION_VAR)
+    if raw is None or raw == "":
+        return DEFAULT_SECRET_KEY_VERSION
+    version = parse_key_version(raw)
+    if version is None:
+        message = f"{SECRET_KEY_VERSION_VAR} {KEY_VERSION_FORM}"
+        print(message, file=sys.stderr)
+        raise SettingsError(SECRET_KEY_VERSION_VAR, message)
+    return version
 
 
 def normalize_public_origin(value: str) -> str:
@@ -189,6 +210,7 @@ def load_settings() -> Settings:
     return Settings(
         database_url=SecretStr(database_url),
         secret_key=SecretStr(_secret_key()),
+        secret_key_version=_secret_key_version(),
         public_origin=_public_origin(),
         ready_timeout_s=_ready_timeout_s(),
     )

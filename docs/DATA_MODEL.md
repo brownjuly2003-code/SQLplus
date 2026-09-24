@@ -1624,6 +1624,12 @@ AAD — UTF-8 строка sqlplus:v1:<table>:<row_id>:<column>. Для ново
 провайдер-специфичными полями; extension — JSON auth-конфигурации. Provider
 env вместо ciphertext хранит ровно имя переменной в объекте env_var.
 
+AES-256-GCM key не равен master key: K_env = HKDF-SHA256(master, info
+"sqlplus:v1:secret-envelope"), 32 bytes (решение D10). Master —
+SQLPLUS_SECRET_KEY, его версия — SQLPLUS_SECRET_KEY_VERSION (по умолчанию 1);
+key_version envelope равен этой версии. Reset-token key выводится из того же
+master с другим info, поэтому смена master инвалидирует и выданные reset links.
+
 secret_payload и auth_ref write-only на уровне API DTO, structured logging и
 экспорта; ни masked ciphertext, ни env_var не возвращаются. Доступ DBA к
 assist не считается API-доступом, а backup без keyring не расшифровывается.

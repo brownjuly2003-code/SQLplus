@@ -10,11 +10,15 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import re
 
 KEY_CHARS = 43
 KEY_BYTES = 32
 SHA256_BYTES = hashlib.sha256().digest_size
 _B64URL = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+MAX_KEY_VERSION = 2_147_483_647
+# `[0-9]`, not `\d`: `\d` also matches non-ASCII digits that int() accepts.
+_KEY_VERSION_RE = re.compile(r"[1-9][0-9]{0,9}")
 
 
 def decode_master_key(value: str) -> bytes | None:
@@ -36,6 +40,19 @@ def decode_master_key(value: str) -> bytes | None:
     if base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii") != value:
         return None
     return raw
+
+
+def parse_key_version(value: str) -> int | None:
+    """A canonical key version 1..2147483647, else None (decision D10).
+
+    Canonical means ASCII decimal digits only: no sign, spaces, leading
+    zeros or `_` separators, all of which int() would accept. One rule for
+    `SQLPLUS_SECRET_KEY_VERSION` and `secrets rotate --new-key-version`.
+    """
+    if _KEY_VERSION_RE.fullmatch(value) is None:
+        return None
+    version = int(value)
+    return version if version <= MAX_KEY_VERSION else None
 
 
 def hkdf_sha256(master: bytes, info: bytes, length: int = 32) -> bytes:

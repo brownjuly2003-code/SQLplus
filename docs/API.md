@@ -848,7 +848,10 @@ UTF-8; нарушение — ненулевой exit с одной строко
 Недоступная `assist` DB (сбой подключения) — одна строка stderr о
 недоступности базы без DSN, host и текста driver; любая другая ошибка
 driver после подключения (deadlock, lock timeout, cancel) — общая строка
-`<command> failed`, тоже без текста driver.
+`<command> failed` с полным путём команды (например, `sqlplus: admin create
+failed`, `sqlplus: secrets rotate failed`), тоже без текста driver. Ctrl+C
+во время любой operator command, включая prompt пароля, — одна строка
+`sqlplus: interrupted` и exit 130, без traceback.
 
 ### Connections и connection ACL
 
@@ -1133,18 +1136,42 @@ unpadded base64url: 43 characters без `=` (генерация:
 значение — неверная длина, `=` padding, символ вне base64url alphabet или
 non-canonical последний character — прерывает старт `SettingsError` с одной
 stderr-строкой, которая называет переменную и ожидаемую форму, но не значение.
-`version` — положительный integer, строго больше каждого
-сохранённого `key_version`. CLI берёт exclusive maintenance lock и в одной
+Версия текущего ключа — optional `SQLPLUS_SECRET_KEY_VERSION`: canonical
+positive decimal integer 1..2147483647 без знака, пробелов, leading zeros и
+`_`; не заданная или пустая — 1; некорректная — тот же `SettingsError` с
+именем переменной и формой, без значения.
+`version` — положительный integer той же canonical формы, строго больше
+активной версии и каждого сохранённого `key_version`; `<ENV_NAME>`
+соответствует `^[A-Z_][A-Z0-9_]{0,127}$`, а его key отличается от текущего.
+Нарушение — non-zero exit до чтения строк `FOR UPDATE`. CLI берёт exclusive
+maintenance lock `pg_try_advisory_xact_lock(8318549216623551843)` без
+ожидания (занят — non-zero exit `maintenance lock is held`) и в одной
 assist DB transaction блокирует и перешифровывает свежими nonces все
 `connection.secret_payload` с `secret_provider=local_aead` и все non-null
-`extension.auth_ref`. Env-provider references не меняются.
+`extension.auth_ref`; envelope с версией, отличной от активной, — non-zero
+exit и rollback. Env-provider references не меняются. Каждая запись
+envelope через API сначала берёт `pg_advisory_xact_lock_shared` той же
+константы в своей transaction и отказывает 503 `service_unavailable`
+(`details.message_key=secrets.unavailable`), если сохранённый envelope имеет
+версию, отличную от активной (stale keyring после rotate), или если
+transaction идёт не на уровне изоляции READ COMMITTED: только там проверка
+версии после lock видит rotate, закоммиченный до или во время ожидания.
 
 Ошибка чтения/дешифрования/шифрования или database update откатывает всю
-transaction; смешанных key versions после ошибки нет. Success выводит только
-старую/новую versions и counts обработанных connection/extension rows, но не
-ключи, plaintext, ciphertext, nonce/tag или environment names. После commit
-operator назначает новый key активным `SQLPLUS_SECRET_KEY` до запуска API;
-backup assist DB без соответствующего key остаётся непригодным для
+transaction; смешанных key versions после ошибки нет. После commit каждая
+перешифрованная строка контрольно расшифровывается новым key; сбой — non-zero
+exit, который об этом говорит. Success выводит только
+старую/новую versions и counts обработанных connection/extension rows
+(`rotated key_version 1 -> 2: connections=3 extensions=1`), но не
+ключи, plaintext, ciphertext, nonce/tag, AAD или environment names. После commit
+operator назначает новый key активным `SQLPLUS_SECRET_KEY` и
+`SQLPLUS_SECRET_KEY_VERSION=<version>` до запуска API; API workers во время
+rotate остановлены и стартуют только с новым key. Rotate пустых таблиц не
+оставляет сохранённой версии, поэтому процесс, запущенный со старым key, не
+отличим от актуального, пока не появится первый envelope; если envelopes
+старой версии всё же записаны, восстановление — `secrets rotate` со старыми
+key и версией как текущим keyring и новой, более высокой версией.
+Backup assist DB без соответствующего key остаётся непригодным для
 восстановления секретов.
 
 ## Git-format export/import
