@@ -40,6 +40,10 @@ Optional:
 
 Passwords are not placed in URLs. libpq reads them from pgpass
 (`%APPDATA%\postgresql\pgpass.conf` on Windows, `~/.pgpass` on macOS).
+This is the assist connection only. Target credentials come exclusively from
+the write-only connection secret at connect time: the API process must not set
+`PGSERVICE`, `PGHOSTADDR`, `PGSSLROOTCERT` or `PGTARGETSESSIONATTRS`, and target
+connects neutralize pgpass, `PGPASSWORD` and `PGOPTIONS`.
 
 ## Sync
 

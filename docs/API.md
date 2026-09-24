@@ -889,6 +889,21 @@ Failure возвращает envelope, а не `ok=false`. `GrantAudit` соде
 - sorted arrays `schemas`, `tables`, `functions`, где каждый object содержит
   canonical name и effective privileges.
 
+**D12 — bounded target test/audit.** Один service-level deadline в 10 секунд
+охватывает connect и все queries как `ConnectionTest`, так и `GrantAudit`;
+`connect_timeout` получает оставшееся время, округлённое вверх (minimum 2).
+Это module constant с явным test seam, не environment setting. `connection`
+failure имеет `details.message_key=connection.failed`, deadline —
+`connection.timeout`; после deadline нет settle window, поэтому libpq timeout
+на границе тоже остаётся `connection.timeout`; ни один не раскрывает driver
+text или target identity.
+
+Внутренний pool lease имеет сигнатуру
+`lease(connection_id, load_row, *, timeout_s)`: он перечитывает committed row
+при каждой попытке и после invalidate/replacement, а не переиспользует stale
+конфигурацию. Отказанный target port является `connection` на каждой supported
+platform; `queue_timeout` означает только отсутствие issued lease до bound.
+
 POST create выполняет тот же bounded connection test и grant audit до commit;
 неуспех не сохраняет secret/config. Write privileges дают warning, не reject.
 

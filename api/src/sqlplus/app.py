@@ -27,9 +27,9 @@ from sqlplus.db import (
     probe_ready,
     silence_psycopg_loggers,
 )
+from sqlplus.loop import install_windows_selector_event_loop_policy
 from sqlplus.log import bind_trace_id, configure_logging, emit, reset_trace_id
 from sqlplus.passwords import Passwords
-from sqlplus.loop import install_windows_selector_event_loop_policy
 from sqlplus.schemas import error_responses
 
 TRACE_HEADER = "X-SQLplus-Trace-Id"
@@ -241,16 +241,25 @@ class TrailingNewlineGuard:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    # Deferred import avoids the existing strict_json -> app dependency while
+    # keeping target secrets available before any pool can lease.
+    from sqlplus.secrets import Keyring
+    from sqlplus.targets import TargetPoolRegistry
+
     silence_psycopg_loggers()
     settings: Settings = app.state.settings
     pool = create_assist_pool(settings)
+    target_pools = TargetPoolRegistry(Keyring.from_settings(settings))
     app.state.assist_pool = pool
+    app.state.target_pools = target_pools
     app.state.ready_checks = None
     app.state.argon2_limiter = anyio.CapacityLimiter(ARGON2_CONCURRENCY)
     await pool.open(wait=False)
     try:
         yield
     finally:
+        await target_pools.close()
+        app.state.target_pools = None
         await pool.close(timeout=1.0)
         app.state.assist_pool = None
 
@@ -274,6 +283,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.assist_pool = None
+    app.state.target_pools = None
     app.state.ready_checks = None
     app.state.argon2_limiter = None
     # Auth seams (decision D1, SI-09): tests replace them, never via env.

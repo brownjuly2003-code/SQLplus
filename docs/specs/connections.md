@@ -106,3 +106,175 @@ Per-user RLS и tenant isolation SHALL NOT существовать в v1 и SHA
 - **GIVEN** author имеет `can_use` только зоны A; роль A видит отдельный canary
 - **WHEN** делают preview canary в A и тот же intent в зоне B
 - **THEN** A даёт HTTP 200 (широкая власть роли A доказана); B даёт HTTP 403 и `error_class=denied`; target B не вызван
+
+## Requirement: runtime target secret и connect не используют ambient libpq credentials
+Runtime target connection SHALL получать пароль только из connection row: `local_aead`
+открывается через `sqlplus.secrets.open(keyring, "connection", row_id,
+"secret_payload", envelope)` и берёт непустой `password`; `env` берёт
+непустое значение process variable с именем из `env_var`. Отсутствующий/пустой
+пароль и любой отказ envelope SHALL давать только `SecretsUnavailable` до
+attempt target connect. Connect SHALL передавать keyword parameters `host`,
+`port`, `dbname`, `user`, `password`, `sslmode`, `connect_timeout` и
+`application_name="sqlplus"`; DSN с паролем и log этих значений запрещены.
+Для target connect libpq не получает пароль или options из pgpass, `PGPASSWORD`
+либо `PGOPTIONS`: код передаёт непустой password и neutralizes эти three sources
+на время libpq call. Deployment SHALL NOT set other target-affecting libpq
+variables (`PGSERVICE`, `PGHOSTADDR`, `PGSSLROOTCERT`,
+`PGTARGETSESSIONATTRS`) in the API process. Plaintext существует только внутри
+connect call; copy password in `conn.info.password` у live libpq connection
+неизбежна. (`docs/SECURITY.md` SI-14, SI-17, SEC-S2C-03/04.)
+
+### Scenario: target secret failure и ambient credentials не открывают target
+- **GIVEN** connection с empty/bad `local_aead`, unset/empty `env`, отдельные
+  sentinels в `PGPASSWORD`, pgpass и `PGOPTIONS`
+- **WHEN** service test, audit или first pool lease пытается получить target
+- **THEN** secret failures дают `SecretsUnavailable` и target connect count 0;
+  empty secret не берёт `PGPASSWORD`; wrong stored password не заменяется pgpass;
+  `PGOPTIONS` не достигает server `search_path`; exception и captured logs не
+  содержат secret, env name, host, user, dbname, SQLSTATE или driver text
+
+## Requirement: D12 ограничивает один target test/audit budget
+`ConnectionTest` и `GrantAudit` SHALL разделять один module constant D12 overall
+budget 10 seconds, который tests заменяют только явным seam, не environment.
+Каждый physical connect получает remaining budget, округлённый вверх в
+`connect_timeout`, минимум 2 seconds. Test измеряет monotonic latency и на
+success возвращает ровно `{ok: true, latency_ms: int, server_version: str}`
+после `SHOW server_version`. Refused, DNS, authentication, SSL и reset дают
+typed `connection` с key `connection.failed`; истёкший D12 даёт typed `timeout`
+с key `connection.timeout`. Они не содержат driver text или target identity.
+После D12 нет settle window: если libpq сообщает connect timeout на границе
+bound, результат всё равно `timeout`, а не `connection`.
+
+Grant audit SHALL использовать одну read-only target transaction в том же D12,
+`checked_at` из application clock в RFC 3339 UTC `Z` с microseconds, и вернуть
+`server_version`, `current_user`, `superuser`, `createdb`, `can_temp`.
+Он перечисляет только effective grants current user: schemas кроме system/temp
+families с `USAGE`/`CREATE`; relations kinds table/partitioned table/view/
+materialized view/foreign table в этих schemas с table или applicable column
+privileges; functions/procedures в этих schemas с `EXECUTE`. Names SHALL быть
+respectively `format('%I',
+schema)`, `format('%I.%I', relation)` и `oid::regprocedure::text`; privilege
+arrays upper-case and sorted, result arrays sorted by name. Warning SHALL быть
+true для superuser, createdb, TEMP, database CREATE, schema CREATE, любого
+table privilege кроме SELECT либо любой function EXECUTE, но SHALL NOT reject.
+
+### Scenario: SEC-S2C-03 / SI-03 service — northwind_ro audit is minimal
+- **GIVEN** local PostgreSQL 16 `northwind` и `northwind_ro` из S0b
+- **WHEN** runtime executes connection test and grant audit with its pgpass
+  password resolved only by the test fixture
+- **THEN** test succeeds; audit has `superuser=false`, `createdb=false`,
+  `can_temp=false`, only `public` with `USAGE`, every relation exactly
+  `SELECT`, no functions and `write_capability_warning=false`
+
+### Scenario: SEC-S2C-04 / SI-03 service — effective write grants warn
+- **GIVEN** throw-away `sqlplus_test_` roles separately have INSERT, TEMP,
+  EXECUTE and a control has only CONNECT/USAGE/SELECT
+- **WHEN** each runs grant audit
+- **THEN** each extra grant is listed and gives warning true; the control gives
+  warning false; no role/database outside the `sqlplus_test_` fixtures changes
+
+### Scenario: connection and deadline failures preserve typed, silent boundary
+- **GIVEN** wrong password, closed port and a local TCP peer that accepts but
+  never speaks, with a shortened explicit D12 seam
+- **WHEN** target test or audit runs
+- **THEN** wrong password/closed port give `connection`; stalled peer gives
+  `timeout` within D12 plus a scheduling margin; all messages and logs omit
+  fixture host, username, database, password, SQLSTATE and driver text
+
+## Requirement: lazy target pool is beneath admission and retires by fingerprint
+Application lifespan SHALL create and shutdown one target pool registry on
+`app.state`. A pool is lazy on first lease only, `min_size=0`,
+`max_size=connection.max_concurrency`, and keyed by connection id plus a
+fingerprint of host, port, dbname, username, sslmode, provider, payload and
+`max_concurrency`. Changed fingerprint SHALL create a new pool;
+`invalidate(connection_id)` immediately closes the old pool to new admission,
+including already queued waiters, while already issued connections remain usable
+until their contexts return. Idle retirement SHALL close and leave no retained
+registry entry. An inactive connection SHALL give a typed refusal without target
+connect. A lease caller supplies its own overall bound: expiry before issuance,
+whether a healthy pool is full or a physical connect is still pending, gives
+typed `queue_timeout`; the pending case SHALL NOT retire a healthy pool. This
+layer neither queues, reorders nor counts per-user runs: S3b owns the bounded
+FIFO admission queue.
+
+The internal lease signature SHALL be
+`lease(connection_id, load_row, *, timeout_s)`, where `load_row` is an async
+committed-row reader and may return `None`. Every attempt reads the registry
+generation, calls `load_row` outside the registry lock within the remaining
+lease bound, and uses its result only if that generation is still current under
+the lock. `invalidate(connection_id)` increments that generation and retires
+the live entry before it returns. Every attempt that retires the live entry
+because of a newer loaded row (a changed fingerprint, or a missing/inactive
+row) SHALL increment the generation under the same lock; the attempt that
+installs the replacement binds to the new generation. `load_row` SHALL read
+with a fresh snapshot on every call and never reuse a transaction, cache or
+snapshot opened before that call. A retry after `PoolClosed`, `PoolTimeout`, a
+retirement, or a stale issuance SHALL reload the row; it SHALL NOT recreate a
+pool from a cached row. Missing/inactive rows retire any live entry and give
+`TargetInactive` with no target connect. A row whose id differs from
+`connection_id` is a programming error before target connect; loader errors
+propagate unchanged. Once a connection is issued, every exception from the
+lease body propagates as the same object, with no retry or second yield;
+bookkeeping still releases its retired entry. Returning a connection never
+commits: an open or failed transaction is rolled back; a connection that is
+broken, still active or whose rollback fails is closed; in every case the
+connection is handed back with `putconn`, so its pool slot is freed. Release
+errors never replace the body exception.
+
+Every physical pool connect SHALL resolve its secret in psycopg_pool's async
+`kwargs` callback, so the registry, conninfo, pool kwargs, fingerprint,
+exception and log never retain plaintext. A new physical connect failure SHALL
+be delivered promptly as typed `connection` (or `SecretsUnavailable`), retire
+the failed pool and prevent background retries; it SHALL NOT become
+`queue_timeout`. Pool name contains no target values and `psycopg.pool` logging
+is silenced to preserve SI-17. The registry SHALL retain only a safe failure
+code, never a driver exception, traceback or connect kwargs. A pool physical
+connect reaching `POOL_CONNECT_TIMEOUT_S` is typed `timeout` without a settle
+window.
+
+Every target physical connect SHALL use the target connection class that waits
+for write-readiness after `connect_start()` and before its first libpq
+`connect_poll()`. Thus a refused port is typed `connection` on every supported
+host platform, rather than being delayed to the target deadline. Pool-close
+tasks SHALL remain strongly referenced until completion and their exceptions
+are retrieved. After a successful connect, a lazy pool grows again only when a
+client is waiting (or `min_size` requires it), so one lease does not fill the
+pool to `max_size`.
+
+### Scenario: lazy pool, failure, retirement and full-pool control
+- **GIVEN** active/inactive rows, `max_concurrency=2`, a target connect counter
+  seam, short caller lease bounds and a held lease
+- **WHEN** a first lease, third concurrent lease, failed new physical connect,
+  decrease/increase of `max_concurrency`, fingerprint change, invalidate with
+  a queued waiter and inactive lease are exercised
+- **THEN** no connect precedes first lease; full pool or pending healthy connect
+  at the caller bound gives `queue_timeout`; actual connect failure gives
+  `connection`, has no later background attempts and leaks no sentinel; old
+  held lease survives fingerprint change/invalidation but a queued waiter never
+  receives its old connection; each changed concurrency limit creates a pool
+  of that exact size; idle retirement is removed; inactive row is refused with
+  connect count 0
+
+### Scenario: committed-row generation reload and lease-body boundary
+- **GIVEN** a mutable committed row loader, a held old-fingerprint lease and a
+  confirmed pending waiter (`requests_waiting > 0`)
+- **WHEN** a concurrent lease changes the fingerprint, or `invalidate` runs
+  while the holder changes the row or deactivates it; separately, a loader's
+  first old result is overtaken by an invalidate
+- **THEN** every retry reloads the current row; the waiter uses only the new
+  fingerprint, never recreates the old pool; a deactivated waiter gives
+  `TargetInactive` without increasing connect count; and a stale first result
+  never creates an old pool. `ValueError`, `PoolTimeout`, `PoolClosed` and
+  `TargetQueueTimeout` raised in a lease body emerge as the identical object,
+  including when invalidated during that body.
+
+### Scenario: replacements and broken lease release preserve the live pool
+- **GIVEN** a held pool A, a confirmed waiter whose second load is gated, and
+  committed replacements B then C with distinct `max_concurrency`; separately,
+  a single-slot pool with a broken connection or a rollback that raises
+- **WHEN** B and C replace the live entry while the gated B result is stale, or
+  the lease returns its broken/rollback-failed connection
+- **THEN** the waiter completes against the C entry with C's exact
+  `max_concurrency`; a stale active result after inactive retirement creates no
+  pool; and the only pool slot is returned so a subsequent lease succeeds,
+  while the original body error remains the same object
