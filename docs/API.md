@@ -442,7 +442,8 @@ session (SCREENS §2).
 После пяти неверных login attempts сервер ставит `locked_until` на 15 минут;
 запрос во время lockout возвращает 423. Ответы для неизвестного login и
 неверного password одинаковы. Reset token invalid/expired/used даёт
-`400 invalid_request` без различения причины.
+`400 invalid_request` с `details.message_key=auth.reset_token_invalid` без
+различения причины (malformed, expired, forged, replayed, неактивный user).
 
 ## Catalog
 
@@ -787,9 +788,12 @@ deactivation revoke все sessions user в той же transaction. Reactivatio
 `ResetLinkRequest` содержит optional `expires_in_seconds: integer` (default
 900, range 60..86400). `ResetLink` содержит обязательные `reset_url` и
 `expires_at`; bearer token появляется только в этом response, хранится как
-signed value и запрещён в logs. Token связывает `user_id`, expiry и текущее
-`password_changed_at`; успешный reset атомарно меняет `password_changed_at`,
-поэтому повтор и все ранее выпущенные links становятся невалидны без новой
+signed value и запрещён в logs. Token связывает `user_id`, expiry, текущее
+`password_changed_at` и текущий password hash (MAC покрывает lower-case hex
+SHA-256 от hash; сам hash не покидает сервер); успешный reset и смена пароля
+атомарно записывают новый `password_changed_at` и новый Argon2id hash со
+свежей salt, поэтому повтор и все ранее выпущенные links становятся
+невалидны — даже если обе записи прочитали одно значение часов — без новой
 control-plane таблицы.
 `reset_url` — configured public origin + `/login#reset_token=<URL-encoded token>`.
 Browser потребляет fragment по SCREENS §3 и не отправляет его в GET/logs.
@@ -804,6 +808,47 @@ Browser потребляет fragment по SCREENS §3 и не отправля�
 Первый admin создаётся только CLI `sqlplus admin create`; HTTP bootstrap без
 существующей admin session отсутствует. Глобальный emergency revoke — только
 CLI `sqlplus sessions revoke-all`.
+
+Операторский CLI (sync psycopg с `SQLPLUS_DATABASE_URL`; успех — exit 0,
+любая ошибка — ненулевой exit и одна строка stderr; пароль, hash, token,
+key и DSN не попадают ни в один output). Ошибка аргументов (неизвестная
+option или subcommand, неверное целое, отсутствующий обязательный
+аргумент) — exit 2 и одна строка stderr без значений из argv, в том числе
+в subcommands; `--help` работает как обычно. Пароль, login и display name
+подчиняются правилу текста HTTP strict JSON: без U+0000 и кодируемы в
+UTF-8; нарушение — ненулевой exit с одной строкой, называющей аргумент, но
+не значение:
+
+- `sqlplus admin create --login L --display-name N [--password-stdin]` —
+  создаёт активного `admin`. Пароль читается из stdin как bytes в strict
+  UTF-8 (не более 4 × 1024 + 2 bytes; ровно один завершающий `\n` или
+  `\r\n` отбрасывается; невалидный UTF-8 — ненулевой exit) либо вводится
+  дважды в интерактивном prompt, никогда из argv; применяется единая
+  password policy. Login — 1..128 characters, display name — 1..256, оба
+  без окружающих пробелов (не мягче DDL). Существующий case-insensitive
+  login, в том числе при гонке на unique index, — ненулевой exit, ничего
+  не создаётся.
+- `sqlplus admin reset-link --login L [--expires-in-seconds N]` — печатает
+  ровно две строки: `reset_url` и `expires_at` (RFC 3339, равный expiry
+  token). Lifetime — default 900, range 60..86400. `reset_url` =
+  `SQLPLUS_PUBLIC_ORIGIN` + `/login#reset_token=<URL-encoded token>`;
+  ссылка — ожидаемый output команды и больше нигде не логируется. Origin —
+  `http` или `https`, host, optional port и ничего больше (без userinfo,
+  path кроме пустого или `/`, query, fragment — даже пустых: символы `?` и
+  `#` не допускаются); host — LDH DNS name (IDN
+  только в punycode), dotted-quad IPv4 или IPv6 в скобках без zone id;
+  default port схемы отбрасывается при нормализации. Переменная требуется
+  только там, где выдаётся ссылка; отсутствующее или некорректное значение
+  завершает команду ненулевым code, называя переменную, но не значение.
+- `sqlplus sessions revoke-all` — в одной transaction блокирует все строки
+  `app_user` (`FOR UPDATE ORDER BY id`), затем отзывает каждую session с
+  `revoked_at IS NULL`, включая истёкшие, с `revoked_at =
+  greatest(now, created_at)`, и печатает только число отозванных rows.
+
+Недоступная `assist` DB (сбой подключения) — одна строка stderr о
+недоступности базы без DSN, host и текста driver; любая другая ошибка
+driver после подключения (deadlock, lock timeout, cancel) — общая строка
+`<command> failed`, тоже без текста driver.
 
 ### Connections и connection ACL
 
@@ -1082,7 +1127,13 @@ SQL exception или migration credentials.
 
 Текущий ключ читается из `SQLPLUS_SECRET_KEY`; `<ENV_NAME>` называет process
 environment variable с новым 32-byte key, но само значение ключа никогда не
-передаётся в argv. `version` — положительный integer, строго больше каждого
+передаётся в argv. `SQLPLUS_SECRET_KEY` — ровно 32 bytes в canonical
+unpadded base64url: 43 characters без `=` (генерация:
+`python -c "import secrets; print(secrets.token_urlsafe(32))"`). Некорректное
+значение — неверная длина, `=` padding, символ вне base64url alphabet или
+non-canonical последний character — прерывает старт `SettingsError` с одной
+stderr-строкой, которая называет переменную и ожидаемую форму, но не значение.
+`version` — положительный integer, строго больше каждого
 сохранённого `key_version`. CLI берёт exclusive maintenance lock и в одной
 assist DB transaction блокирует и перешифровывает свежими nonces все
 `connection.secret_payload` с `secret_provider=local_aead` и все non-null

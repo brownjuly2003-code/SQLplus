@@ -52,6 +52,67 @@ Active session SHALL требовать `revoked_at IS NULL`, active user и `no
 - **WHEN** выполняют `PUT /api/v1/auth/password` с верным `current_password` и policy-совместимым `new_password`
 - **THEN** HTTP 200 `AuthSession`; выданы новые cookie и CSRF secret; каждая старая cookie (включая предъявленную) даёт HTTP 401 и `error_class=unauthenticated`; `password_changed_at = now`; новый hash — валидный Argon2id, принимающий новый sentinel; browser продолжает работать с новой cookie
 
+## Requirement: password reset выполняется одноразовым подписанным token
+`POST /api/v1/auth/password/reset` SHALL быть публичным (без session и CSRF) со строгим body `PasswordResetRequest`; `token` и `new_password` — plain strings без DTO-границ (F-S2b2-2/F-S2b2-8): нарушение формы JSON даёт `request.invalid`, пустой или длиннее максимума policy `new_password` — `auth.password_policy`, а пустой, длиннее небольшого фиксированного максимума или malformed `token` — тот же reset-invalid `message_key`, что и любой другой отказ token, до любого HMAC. Token SHALL иметь форму `<user_id>.<exp>.<mac>`: `exp` — Unix seconds, `mac` — unpadded base64url HMAC-SHA256 от `sqlplus:v1:reset:<user_id>:<exp>:<password_changed_at как integer microseconds>:<lower-case hex SHA-256 от UTF-8 password_hash>` (решение D13) с ключом `K_reset = HKDF-SHA256(master 32-byte SQLPLUS_SECRET_KEY, info=sqlplus:v1:reset-token)` (RFC 5869, stdlib `hmac`, без новых зависимостей; одна переиспользуемая функция `hkdf_sha256`). Десятичные части канонические: `user_id` — `[1-9][0-9]{0,18}`, `exp` — `[1-9][0-9]{0,11}`; запись с ведущим нулём — тот же `auth.reset_token_invalid`. Ни `password_changed_at`, ни hash в token не входят, hash не покидает процесс и не логируется; verification пересчитывает MAC из текущей строки user, а каждая запись пароля сохраняет Argon2id hash со свежей salt, поэтому успешный reset и смена пароля инвалидируют каждую ранее выданную ссылку даже при одинаковом чтении часов, без новой control-plane таблицы. Lifetime — из семантики `ResetLinkRequest`: default 900 s, range 60..86400. Reset SHALL выполняться одной transaction с заблокированной строкой user (`FOR UPDATE`); token проверяется первым — форма, MAC в constant time, expiry по часам, прочитанным после блокировки в той же transaction, active user, текущие `password_changed_at` и password hash — и только принятый token доходит до password policy. Malformed, expired, forged, replayed token и token неактивного user SHALL давать HTTP 400 `invalid_request` с одним `details.message_key=auth.reset_token_invalid` для всех причин; пароль, нарушающий policy, SHALL давать HTTP 400 `auth.password_policy` без изменений и с сохранением ссылки. Успех SHALL атомарно записывать новый Argon2id hash, `password_changed_at = now`, `failed_attempts = 0`, `locked_until = NULL`, отзывать каждую session user и не создавать session: HTTP 204 без body. Все timestamps — из часов приложения (`docs/API.md` «Users», «Auth»; `docs/SECURITY.md` §5.2, SI-11, SI-16).
+
+### Scenario: успешный reset отзывает sessions и гасит каждую ссылку
+- **GIVEN** у user несколько sessions, несколько reset links и действующий lockout; часы управляемые
+- **WHEN** выполняют reset по одной ссылке, затем повторяют её и каждую ранее и позднее выданную ссылку, затем login старым и новым паролем
+- **THEN** reset даёт HTTP 204 без body и без `Set-Cookie`; каждая старая cookie даёт HTTP 401 и `error_class=unauthenticated`; каждая ссылка и повтор — HTTP 400 `invalid_request`; `password_changed_at = now`, `failed_attempts=0`, `locked_until IS NULL`; старый пароль даёт 401, новый — HTTP 200; новая session не создаётся
+
+### Scenario: смена пароля гасит неиспользованную ссылку
+- **GIVEN** у user session и неиспользованная reset link
+- **WHEN** выполняют `PUT /api/v1/auth/password`, затем reset по ссылке
+- **THEN** смена даёт HTTP 200; reset даёт HTTP 400 `invalid_request` с `auth.reset_token_invalid`
+
+### Scenario: D13 — ссылка одноразова при любом разрешении часов
+- **GIVEN** active user; управляемые часы не двигаются
+- **WHEN** выполняют reset ссылкой L1, выпускают L2, выполняют reset ссылкой L2 при том же чтении часов и повторяют L2 и L1; отдельно ставят `password_changed_at` равным чтению часов, выпускают ссылку и выполняют `PUT /api/v1/auth/password` без сдвига часов
+- **THEN** оба reset дают HTTP 204 при неизменном `password_changed_at`; повтор L2 и L1 и ссылка после смены пароля дают HTTP 400 `invalid_request` с `auth.reset_token_invalid`
+
+### Scenario: token-negatives дают одно неразличимое 400
+- **GIVEN** active user и его валидная ссылка
+- **WHEN** отправляют malformed shape, `user_id` или `exp` с ведущим нулём, tampered MAC, чужой `user_id`, expired token (часы переведены за `exp`), token под другим key и валидный token деактивированного user
+- **THEN** каждый запрос даёт HTTP 400 `invalid_request` с `details.message_key=auth.reset_token_invalid` и одинаковым телом кроме `trace_id`, без изменения rows и sessions
+
+### Scenario: FALSE-REJECT CONTROL — свежая и граничные ссылки сбрасывают
+- **GIVEN** active user
+- **WHEN** сбрасывают пароль свежей ссылкой с default lifetime, ссылкой с 60 s minimum за мгновение до expiry, ссылкой с 86400 s maximum, затем паролями ровно 15, ровно 1024 и с не-ASCII characters
+- **THEN** каждый сброс даёт HTTP 204; login каждым новым паролем даёт HTTP 200
+
+### Scenario: policy violation на валидном token не гасит ссылку
+- **GIVEN** у user валидная ссылка и active session
+- **WHEN** отправляют reset с пустым, 14-character и длиннее максимума `new_password`, затем с policy-совместимым паролем по той же ссылке
+- **THEN** каждый отказ — HTTP 400 `invalid_request` с `auth.password_policy` без изменения hash, `password_changed_at`, sessions; та же ссылка затем даёт HTTP 204
+
+## Requirement: операторский CLI — admin create, reset-link, revoke-all
+`sqlplus admin create --login L --display-name N` SHALL создавать активного `admin`: пароль читается с `--password-stdin` как bytes и декодируется strict UTF-8 (невалидный UTF-8 — ненулевой exit с сообщением об этом; читается не более 4 × 1024 + 2 bytes, более длинный ввод — ошибка policy без дочитывания; ровно один завершающий `\n` или `\r\n` отбрасывается, одиночный `\r` и второй terminator остаются частью пароля) или из интерактивного prompt с вводом дважды, никогда из argv; применяется единая password policy. Проверки имён SHALL NOT быть мягче DDL: login 1..128 characters и display name 1..256 characters, оба без окружающих пробелов, так что CHECK violation не превращается в общую строку ошибки. Существующий case-insensitive login — в том числе проигранная гонка на `app_user_login_ci_uq` — завершает команду ненулевым code с тем же сообщением «login already exists», ничего не создавая. `sqlplus admin reset-link --login L [--expires-in-seconds N]` SHALL печатать только `reset_url` и `expires_at` (RFC 3339, равный expiry token); `reset_url` = `SQLPLUS_PUBLIC_ORIGIN` + `/login#reset_token=<URL-encoded token>`; ссылка — ожидаемый output команды и не логируется. `sqlplus sessions revoke-all` SHALL в одной transaction сначала блокировать все строки `app_user` (`SELECT id FROM app_user ORDER BY id FOR UPDATE`, тот же порядок блокировок: user row, затем session rows), затем отзывать каждую session с `revoked_at IS NULL`, включая истёкшие, и печатать только число отозванных rows. Каждый путь отзыва (CLI, logout, logout-all и `revoke_user_sessions`, отзыв предъявленной cookie при login) SHALL писать `revoked_at = greatest(now, created_at)`, чтобы часы, отстающие от часов создавшего row хоста, не нарушали `session_time_order_ck`. CLI использует sync psycopg с `SQLPLUS_DATABASE_URL`; успех — exit 0; любая ошибка — ненулевой exit и одна строка stderr; ошибка аргументов (неизвестная option или subcommand, неверное целое, отсутствующий обязательный аргумент — на верхнем уровне и в каждой subcommand) SHALL давать exit 2 и одну строку stderr без значений из argv, `--help` работает как обычно; пароль (stdin и prompt), `--login` и `--display-name` SHALL подчиняться тому же правилу текста, что HTTP strict JSON (одна функция `is_contract_text`: без U+0000, кодируемы в UTF-8), нарушение — ненулевой exit с одной строкой, называющей аргумент, но не значение, ничего не создаётся; недоступная `assist` DB (сбой подключения) — одна строка о недоступности базы без DSN, host и текста driver, а ошибка driver после подключения (deadlock, lock timeout, cancel) — общая строка `<command> failed`; пароль, hash, token, key и DSN SHALL NOT появляться ни в одном output (`docs/SECURITY.md` SI-16, §7.1; `docs/API.md` «Users»).
+
+### Scenario: SEC-S2B-08 / SI-16 — CLI bootstrap, replay и global revoke
+- **GIVEN** чистая `assist`, затем созданный CLI admin с активными sessions
+- **WHEN** пытаются bootstrap admin по HTTP (`/api/v1/bootstrap`, `/api/v1/setup`, `/api/v1/auth/register`), создают admin CLI, логинятся, повторяют used reset token и выполняют `sqlplus sessions revoke-all`
+- **THEN** HTTP bootstrap даёт HTTP 404 и `error_class=not_found`; `admin create` — exit 0 без secrets в output, login работает; replay даёт HTTP 400 `invalid_request`; `revoke-all` — exit 0, каждая отозванная cookie даёт HTTP 401 и `error_class=unauthenticated`
+
+### Scenario: admin create читает пароль как strict UTF-8 и не мягче DDL
+- **GIVEN** чистая `assist`
+- **WHEN** передают в `--password-stdin` невалидный UTF-8, пароль с `\r\n`, `\n`, одиночным `\r`, двумя terminators, 1024 четырёхбайтовых characters с `\r\n` и ввод длиннее 4 × 1024 + 2 bytes; передают login или display name пустые, с окружающими пробелами или длиннее границы; запускают create параллельно с незакоммиченным create того же login
+- **THEN** невалидный UTF-8 и длинный ввод — ненулевой exit без создания row (длинный ввод прочитан не дальше bound + 1 byte); отбрасывается ровно один terminator; 1024 четырёхбайтовых characters принимаются; неверные имена — ненулевой exit с сообщением о границах, не общая ошибка; проигравший гонку — «login already exists», создан один row
+
+### Scenario: CLI не повторяет argv в ошибках и держит правило текста HTTP
+- **GIVEN** чистая `assist` и sentinel-значение в argv
+- **WHEN** запускают CLI с неизвестной option, неверным целым, без обязательного аргумента, с неизвестной и без subcommand на каждом уровне; передают в `admin create` пароль (stdin и prompt), login или display name с U+0000 или lone surrogate; затем пароль из кириллицы и emoji; driver падает deadlock после подключения
+- **THEN** ошибки аргументов — exit 2, одна строка stderr без sentinel, `--help` — exit 0; нарушение правила текста — ненулевой exit, одна строка с именем аргумента без значения, row не создан; кириллица и emoji приняты, и HTTP login с этим паролем даёт HTTP 200; deadlock — общая строка `<command> failed`, не «база недоступна»
+
+### Scenario: revoke-all переживает сдвиг часов и отзывает истёкшие rows
+- **GIVEN** session, созданная API-хостом, чьи часы на час впереди часов CLI, и истёкшая неотозванная session
+- **WHEN** выполняют `sqlplus sessions revoke-all`
+- **THEN** exit 0, stdout — `2`; `revoked_at` сдвинутой session равен её `created_at`, истёкшей — чтению часов CLI; сдвинутая cookie даёт HTTP 401; без доступной `assist` DB каждая команда CLI даёт одну строку stderr о недоступности базы без DSN
+
+### Scenario: reset-link CLI печатает только ссылку и срок
+- **GIVEN** active user и `SQLPLUS_PUBLIC_ORIGIN=https://testserver`
+- **WHEN** выполняют `sqlplus admin reset-link --login L`, затем сбрасывают пароль по напечатанной ссылке
+- **THEN** exit 0; stdout — ровно две строки: `reset_url` (origin + `/login#reset_token=` + token) и `expires_at` в RFC 3339, равный expiry token; сброс даёт HTTP 204; без origin, с некорректным origin, с неизвестным login или lifetime вне 60..86400 — ненулевой exit, одна строка stderr с причиной и без secrets
+
 ## Requirement: logout очищает cookie теми же атрибутами
 `POST /api/v1/auth/logout` и `POST /api/v1/auth/logout-all` SHALL отвечать HTTP 204 без body и SHALL выдавать ровно одну строку `Set-Cookie: sqlplus_session=""; Max-Age=0; HttpOnly; Secure; SameSite=Lax; Path=/` без `Domain` (`Expires` в прошлом рядом с `Max-Age=0` допустим). Logout SHALL отзывать только текущую session; logout-all — каждую session user, включая текущую (`docs/SECURITY.md` §5.3).
 

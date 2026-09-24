@@ -1,21 +1,27 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-09-23. S2b2 закрыт — коммит с этим файлом (CSRF, role
-gate, logout, logout-all, смена пароля и отзыв сессий), push в
-`origin/main` сразу после коммита. Следующая задача — S2b3. Задачи S2c и
-дальше в реестр MyFlow ещё не заведены.
+Обновлено 2026-09-23. S2b3 закрыт — коммит с этим файлом (сброс пароля
+подписанной ссылкой, операторский CLI, форматы `SQLPLUS_SECRET_KEY` и
+`SQLPLUS_PUBLIC_ORIGIN`), push в `origin/main` сразу после коммита.
+Следующая задача — S2c1. В реестре MyFlow заведены S2c1–S2c4 и S3a;
+набросок разбиения S3b на пять задач —
+`.myflow/orchestrator/S3b-split-outline.md` (вне Git).
 
 ## Как продолжить
 
 Команды — из `D:\SQLplus`, `MF = python C:/Users/uedom/.claude/skills/myflow_new/scripts/myflow_new.py`.
 
-1. `$MF continue` — сверить фазу; незавершённого слайса после S2b2 нет.
-2. S2b3: сначала `$MF scope allow --task S2b3 --paths
-   api/tests/conftest.py,api/tests/test_endpoint_stubs.py --reason "…"`
-   (detail задачи называет оба файла), затем `$MF next --new-turn --task S2b3`.
-3. Писатель — GLM-5.3 xhigh (решение владельца 2026-09-23), кандидат
-   `opus-cli` роли writer. Запускать только с префиксом окружения, иначе
-   detached job не попадёт в z.ai:
+1. `$MF continue` — сверить фазу; незавершённого слайса после S2b3 нет.
+2. S2c1: `$MF next --new-turn --task S2c1`. Detail задачи опирается на
+   итог S2b3: `sqlplus.keys` (`decode_master_key`, `hkdf_sha256`), формат
+   ключа D7, CLI с `SafeArgumentParser` и `_connect`.
+3. Писатель — `opus-high` (`claude -p`). GLM-5.3 упал посреди S2b3
+   (23.09): сначала 429 от z.ai, затем, по словам владельца, недоступен.
+   Указание владельца — «используй то, что есть». Запуск:
+   `$MF writer --task <T> --prompt .myflow/writer/<T>.md --use opus-high
+   --reason-file <файл> [--note-file <файл>] --detach`.
+   Если GLM вернётся — кандидат `opus-cli`, только с префиксом окружения,
+   иначе detached job не попадёт в z.ai:
    `env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_BASE_URL
    -u ANTHROPIC_MODEL -u ANTHROPIC_SMALL_FAST_MODEL -u ENABLE_TOOL_SEARCH
    CLAUDE_CONFIG_DIR=C:/Users/uedom/.claude-glm $MF writer --task <T>
@@ -24,29 +30,111 @@ gate, logout, logout-all, смена пароля и отзыв сессий), p
    `C:/Users/uedom/.claude-glm/projects/D--SQLplus/`, модель `glm-5.3`.
    `~/.claude-glm/settings.json` не трогать и `glm_setup.py` не
    запускать: он перезапишет токен.
-4. Ревьюер — Codex: `$MF review-run --use codex --reason "writer is
-   GLM-5.3, so the glm-5.3 reviewer is the writer's engine; grok
-   unavailable" --detach`. Проход S2b2 занял 210 с.
+4. Ревьюер — Codex: `$MF review-run --use codex --reason-file <файл>
+   --detach`. Причину передавать файлом: слово codex после `;` или `|`
+   guard считает вызовом CLI. Проход S2b3 занимал ≈260 с.
 5. Ожидание job — Monitor с фильтром по колонке статуса:
    `until $MF job status <id> 2>&1 | grep -Eq 'pid=[0-9]+
-   +(done|failed|canceled|interrupted\??)( |$)'; do sleep 60; done`,
+   +(done|failed|canceled|interrupted\??)( |$)'; do sleep 30; done`,
    затем `$MF job wait <id>`. Простой `grep done` срабатывает сразу на job
-   вида `done`.
-6. Bash-инструмент Claude Code на этой машине получает PATH в
-   Windows-формате: `git` и `ls` — «command not found». Первой строкой
-   команды экспортировать POSIX PATH: `/usr/bin:/bin:/mingw64/bin`,
+   вида `done`. Перед тем как вооружить Monitor, один раз выполнить его
+   проверку в Bash: без PATH (п. 6) цикл молча крутится до таймаута.
+6. Bash-инструмент Claude Code на этой машине стартует без POSIX-путей и
+   Python: `git`, `ls`, `cat`, `tail`, `python` — «command not found»
+   (код 127). В начале каждой команды, в том числе внутри Monitor,
+   экспортировать PATH: `/usr/bin:/bin:/mingw64/bin`,
    `/c/Program Files/Git/cmd`,
    `/c/Users/uedom/AppData/Local/Programs/Python/Python313` и его
    `Scripts`, `/c/Program Files/nodejs`, `/c/Users/uedom/.local/bin`,
    `/c/Windows/System32`, `/c/Windows`.
-7. Задачи S2c и дальше завести через `task-add` со `spec_refs`, затем
-   `plan-validate`. Порядок по графу `plan.md`: S2c, S3a, S3b, S4a, S5a,
-   S5b, S4b, S6a, S6b, S7a, S7b, S8, S9, S10, S12, S13, S14a, S14b, S15.
+7. Порядок: S2c1 → S2c2 → S2c3 → S2c4 → S3a. Затем завести S3b1–S3b5 по
+   наброску: полный detail каждой задачи — до `task-add`, открытые
+   вопросы наброска закрыть в detail. Дальше по графу `plan.md`: S4a,
+   S5a, S5b, S4b, S6a, S6b, S7a, S7b, S8, S9, S10, S12, S13, S14a, S14b,
+   S15.
 8. Перед коммитом: свежий `git status`, staging только явных путей
    слайса, `git diff --cached --check`; затем `$MF attach-commit <T>` и
    `git push origin main` (push разрешён владельцем).
 9. GitHub Actions не ждать: CI limit исчерпан до октября. WSL/Docker на
    Windows не запускать; при необходимости использовать Mac.
+
+## S2b3: результат
+
+- `POST /api/v1/auth/password/reset` реализован: публичный, без session
+  и CSRF. Заглушками 501 остаются 42 строки. `openapi_diff` —
+  `0 differences (51 operations)`.
+  - Token — `<user_id>.<exp_unix>.<mac>`: канонические десятичные без
+    ведущих нулей, MAC — 43 символа base64url, вся строка не длиннее 96.
+    Ключ MAC выводится из `SQLPLUS_SECRET_KEY` через HKDF-SHA256 (info
+    `sqlplus:v1:reset-token`). Модуль `sqlplus.keys` (`decode_master_key`,
+    `hkdf_sha256`) переиспользуют S2c1 и S2c3.
+  - D13: MAC = HMAC-SHA256 от строки
+    `sqlplus:v1:reset:<user_id>:<exp>:<password_changed_at в
+    микросекундах>:<lower-hex SHA-256 от password_hash>`. Reset и смена
+    пароля пишут новый Argon2id hash со свежей salt, поэтому ссылка
+    одноразова, даже если обе записи прочитали одно показание часов.
+  - Одна транзакция: строка user `FOR UPDATE`, затем часы; проверка
+    token (форма, MAC через `compare_digest`, срок, активный user), затем
+    password policy, Argon2id, запись hash и `password_changed_at` со
+    сбросом `failed_attempts`/`locked_until` и отзыв всех сессий user.
+    Ответ 204 с `Cache-Control: no-store`, новой сессии нет.
+  - Любой отказ token (malformed, истёк, подделан, повтор, неактивный
+    user) — одно 400 `invalid_request` с `auth.reset_token_invalid`.
+    Нарушение policy на валидном token ничего не меняет, ссылка остаётся
+    годной.
+- Операторский CLI (`sqlplus.cli`, sync psycopg):
+  - `admin create` — пароль из stdin (strict UTF-8, не больше 4·1024 + 2
+    байт, снимается один завершающий `\n` или `\r\n`) или из двойного
+    prompt. Login 1..128 и display name 1..256 без окружающих пробелов.
+    Существующий login, в том числе при гонке на unique index, — «login
+    already exists», ничего не создаётся.
+  - `admin reset-link` — ровно две строки: ссылка
+    `SQLPLUS_PUBLIC_ORIGIN/login#reset_token=…` и `expires_at`. Lifetime
+    60..86400 с, по умолчанию 900.
+  - `sessions revoke-all` — строки `app_user` `FOR UPDATE` по id, затем
+    отзыв всех неотозванных сессий, включая истёкшие; печатает только
+    число строк.
+  - Ошибка аргументов — одна строка stderr без значений argv и exit 2
+    (`SafeArgumentParser`, его наследуют все subparsers); `--help` как
+    обычно.
+  - Пароль, login и display name проходят то же правило текста, что HTTP
+    strict JSON: `strict_json.is_contract_text` — без U+0000 и
+    кодируемо в UTF-8.
+  - «the assist database is unavailable» печатается только при сбое
+    подключения. Deadlock или lock timeout после подключения дают общую
+    строку `<command> failed`.
+- Все пути отзыва (logout, отзыв сессий user, revoke-all) пишут
+  `revoked_at = greatest(now, created_at)`: часы хоста CLI, отстающие от
+  API, не нарушат `session_time_order_ck`.
+- Настройки:
+  - D7 — `SQLPLUS_SECRET_KEY` ровно 43 символа canonical base64url
+    (32 байта); иначе `SettingsError` с именем переменной и формой, без
+    значения;
+  - D8 — `SQLPLUS_PUBLIC_ORIGIN` необязателен, нужен только
+    `admin reset-link`. Допустимы схема http/https, host (LDH-имя, IPv4,
+    IPv6 в скобках без zone id) и порт; userinfo, path кроме `/`, `?` и
+    `#` запрещены. Нормализация: нижний регистр, сжатый IPv6, без порта
+    по умолчанию.
+- Спеки: 80 requirement / 128 scenario (после S2b2 было 77/115).
+- Тесты: новые `test_auth_reset_s2b3.py` (41), `test_config_s2b3.py`
+  (71), `test_keys_reset_tokens.py` (47), `test_cli_repair_s2b3.py` (52).
+  В `conftest.py` sentinel-ключ стал валидным ключом D7 (scope allow).
+  Весь `api/`: 435 passed на PostgreSQL 16.
+- Писатель: основной заход начал GLM-5.3 и упал на 429 z.ai, закончил
+  opus-high; ремонт 1 — opus-high.
+- Ревью Codex, проход 1 — три находки, все исправлены в ремонте 1:
+  - F-S2b3-1, sev 7: ошибки argparse печатали usage и значения argv, и
+    значение из `--expires-in-seconds` или `--password` попадало в stderr;
+  - F-S2b3-2, sev 6: CLI принимал пароль с U+0000, который HTTP-вход
+    отвергает;
+  - F-S2b3-3, sev 6: origin пропускал пустые `?` и `#`.
+
+  В тот же ремонт оркестратор добавила правило текста для login и
+  display name и сузила «database unavailable» до сбоя подключения.
+- Проход 2 — все три находки признаны исправленными, новых нет.
+- Отложено в S2c1 (добавлено в detail, CLI там расширяется): общая строка
+  отказа называет только первое слово команды (`sqlplus: admin failed`);
+  Ctrl+C в prompt пароля печатает traceback, а не одну строку.
 
 ## S2b2: результат
 
@@ -408,7 +496,7 @@ S2a (plan.md) разбит на три задачи, 1 задача = 1 комм
   `tools/openapi_diff.py` против `API.md`.
 
 S2b (plan.md) разбит на три задачи. У всех `spec_refs: auth`, у S2b3 ещё
-`operations`. Задачи заведены 2026-09-19; S2b1 закрыт, S2b2 и S2b3 открыты.
+`operations`. Задачи заведены 2026-09-19, все три закрыты.
 
 - S2b1 — login (Argon2id, lockout с `FOR UPDATE`), выпуск session и CSRF,
   cookie, guard сессии с idle refresh, `GET /auth/me`, `GET /auth/csrf`,
@@ -419,6 +507,19 @@ S2b (plan.md) разбит на три задачи. У всех `spec_refs: aut
 - S2b3 — сброс пароля подписанным токеном; CLI `sqlplus admin create`,
   `sqlplus admin reset-link`, `sqlplus sessions revoke-all`; формат
   `SQLPLUS_SECRET_KEY`.
+
+S2c (plan.md) разбит на четыре задачи, заведены 2026-09-23. У всех
+`spec_refs: connections`, у S2c1 ещё `operations`.
+
+- S2c1 — keyring, AEAD-envelope секретов подключений и расширений, CLI
+  `sqlplus secrets rotate`.
+- S2c2 — runtime подключений: секрет, connect, test, grant audit, пул.
+- S2c3 — admin API подключений и курсор списков.
+- S2c4 — ACL подключений и проверка `can_use`.
+
+Там же заведена S3a — bind rewrite и AST-валидация SQL
+(`spec_refs: sql-validation`). S3b (L) в наброске разбит на пять задач:
+`.myflow/orchestrator/S3b-split-outline.md`.
 
 Решения оркестратора по пробелам контрактов записаны в detail задач:
 
@@ -433,7 +534,15 @@ S2b (plan.md) разбит на три задачи. У всех `spec_refs: aut
   `invalid_request`, а не 401;
 - D7 — `SQLPLUS_SECRET_KEY` — 32 байта в unpadded base64url; ключ токена
   сброса выводится из него через HKDF;
-- D8 — `SQLPLUS_PUBLIC_ORIGIN` задаёт origin ссылки сброса.
+- D8 — `SQLPLUS_PUBLIC_ORIGIN` задаёт origin ссылки сброса;
+- D9 (S2c1) — AEAD-библиотека `pycryptodomex==3.23.0`: у `cryptography`
+  ≥ 49 нет wheel для Intel macOS;
+- D10 (S2c1) — версия активного ключа — `SQLPLUS_SECRET_KEY_VERSION`,
+  ключ envelope — HKDF-SHA256 с info `sqlplus:v1:secret-envelope`;
+- D11 (S2c3) — курсор списков подписан HMAC-SHA256, ключ — HKDF с info
+  `sqlplus:v1:list-cursor`;
+- D12 (S2c2) — у test и grant audit подключения общий лимит 10 с;
+- D13 (S2b3) — MAC ссылки сброса покрывает SHA-256 от hash пароля.
 
 Проверено на uv 0.8.23: `uv sync --no-build` отказывается ставить editable
 сам проект. Проверка «только wheels» делается командой
@@ -457,9 +566,9 @@ S2b (plan.md) разбит на три задачи. У всех `spec_refs: aut
   DoD, которых ещё нет в capability-спеке, писать в самом слайсе до кода.
   Пример: в S2a1/S2a3 — `operations.md`, trace-id/log allowlist, OpenAPI
   = API.md, 404 на malformed id.
-- Пробел контракта: формат `SQLPLUS_SECRET_KEY` закрывает S2b3 (решение
-  D7). Откуда берётся текущий `key_version`, по-прежнему не определено ни в
-  API.md, ни в DATA_MODEL; это определяет S2c и обновляет контракты.
+- Пробел контракта: формат `SQLPLUS_SECRET_KEY` закрыт в S2b3 (решение
+  D7). Откуда берётся текущий `key_version`, пока не записано ни в API.md,
+  ни в DATA_MODEL; S2c1 закрывает это решением D10 и обновляет контракты.
 
 ## Проверенное состояние фазы 0
 
@@ -480,8 +589,9 @@ S2b (plan.md) разбит на три задачи. У всех `spec_refs: aut
   (проверено 2026-09-18).
 - Код продукта: `api/` в `main` — S2a1 (`/health/live`), S2a2 (Alembic
   `0001`, `/health/ready`), S2a3 (маршруты всех строк `API.md`), S2b1
-  (login, `/auth/me`, `/auth/csrf`) и S2b2 (logout, logout-all, смена
-  пароля). 43 строки пока заглушки 501. `web/` ещё не создан.
+  (login, `/auth/me`, `/auth/csrf`), S2b2 (logout, logout-all, смена
+  пароля) и S2b3 (сброс пароля, операторский CLI). 42 строки пока
+  заглушки 501. `web/` ещё не создан.
 
 ## Завершённые слайсы
 
@@ -490,7 +600,8 @@ S1a1 `79496ea`, S1a2 `a3471b5`, S1a3 `3709dfe`,
 S1a4 `cdfa37a`, S1a5 `315b898`, S1aR `cdf060f`, S1b1 `d29ff7c`,
 S1b2 `14af3b7`, S1b3 `5f677d3`, S1b4 `a65fdd0`, S1b5 `0112120`,
 S1c `32850bc`, S1d `5eb108f`, S2a1 `75e5d9a`, S2a2 `6e883bd`,
-S2a3 `3152115`, S2b1 `4a344aa`, S2b2 — коммит с этим файлом. Описание результатов —
+S2a3 `3152115`, S2b1 `4a344aa`, S2b2 `c22d47f`, S2b3 — коммит с этим
+файлом. Описание результатов —
 `README.md`.
 
 ## Машины и ограничения
@@ -552,7 +663,9 @@ S2a3 `3152115`, S2b1 `4a344aa`, S2b2 — коммит с этим файлом. 
   2026-09-19 glm-5.3 и grok недоступны (слова владельца; glm падает с
   `unrecognized_model`), владелец указал на Codex. В S2a2, S2a3 и S2b1 ревью
   шло через `review-run --use codex`, писатель — `writer --use opus-high`;
-  S2b2 — писатель GLM-5.3, ревью Codex.
+  S2b2 — писатель GLM-5.3, ревью Codex. В S2b3 GLM упал посреди слайса
+  (23.09): писатель — `writer --use opus-high` («используй то, что
+  есть»), ревью — Codex. Config ролей не менялся.
 - reviewer2 — fable medium.
 
 Дефекты контроллера: `D:/Runbook/issues/issues21.md` и журнал `defect`.

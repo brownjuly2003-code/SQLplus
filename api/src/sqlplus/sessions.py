@@ -197,8 +197,10 @@ _LOCK_USER = """
 SELECT id FROM app_user WHERE id = %(id)s FOR UPDATE
 """
 
+# Every revocation path writes greatest(now, created_at) so a clock behind
+# the one that created the row never violates session_time_order_ck.
 _REVOKE_USER_SESSIONS = """
-UPDATE session SET revoked_at = %(now)s
+UPDATE session SET revoked_at = greatest(%(now)s, created_at)
 WHERE user_id = %(user_id)s AND revoked_at IS NULL
 """
 

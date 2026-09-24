@@ -2,16 +2,41 @@
 
 from __future__ import annotations
 
+import ipaddress
 import math
 import os
+import re
 import sys
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, SecretStr
 
+from sqlplus.keys import decode_master_key
+
 DATABASE_URL_VAR = "SQLPLUS_DATABASE_URL"
 SECRET_KEY_VAR = "SQLPLUS_SECRET_KEY"
+PUBLIC_ORIGIN_VAR = "SQLPLUS_PUBLIC_ORIGIN"
 READY_TIMEOUT_VAR = "SQLPLUS_READY_TIMEOUT_S"
 DEFAULT_READY_TIMEOUT_S = 3.0
+# Decision D7: exactly 32 bytes as canonical unpadded base64url.
+KEY_FORM = (
+    "must be exactly 32 bytes as canonical unpadded base64url "
+    '(43 characters, no "=" padding; generate with '
+    'python -c "import secrets; print(secrets.token_urlsafe(32))")'
+)
+# Decision D8: the public origin of reset links.
+ORIGIN_FORM = (
+    "must be an origin like https://host or https://host:port "
+    "(host: an ASCII DNS name, IDN as punycode, an IPv4 address or a bracketed "
+    "IPv6 address; no userinfo, path, query or fragment)"
+)
+# The authority without userinfo: a bracketed IPv6 literal or a name, then an
+# optional decimal port.
+_NETLOC_RE = re.compile(
+    r"(?:\[(?P<v6>[^\[\]]*)\]|(?P<name>[^\[\]:]*))(?::(?P<port>[0-9]{1,5}))?"
+)
+_DNS_LABEL_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+_DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
 class SettingsError(Exception):
@@ -29,6 +54,8 @@ class Settings(BaseModel):
 
     database_url: SecretStr
     secret_key: SecretStr
+    # Decision D8: only commands that issue a reset link require it.
+    public_origin: str | None = None
     ready_timeout_s: float = DEFAULT_READY_TIMEOUT_S
 
     def __repr__(self) -> str:
@@ -65,12 +92,103 @@ def _ready_timeout_s() -> float:
     return value
 
 
+def _secret_key() -> str:
+    value = _require(SECRET_KEY_VAR)
+    # Decision D7: the format is checked here in load_settings, not in the
+    # Settings model, so placeholder settings built directly (openapi_diff)
+    # keep working.
+    if decode_master_key(value) is None:
+        message = f"{SECRET_KEY_VAR} {KEY_FORM}"
+        print(message, file=sys.stderr)
+        raise SettingsError(SECRET_KEY_VAR, message)
+    return value
+
+
+def normalize_public_origin(value: str) -> str:
+    """The canonical origin of a valid `SQLPLUS_PUBLIC_ORIGIN` value.
+
+    Scheme http/https, a host, an optional port 1..65535 and nothing else: no
+    userinfo, no path except empty or `/`, no query, no fragment. The host is
+    an LDH DNS name (IDN only as punycode), a dotted-quad IPv4 address or a
+    bracketed IPv6 address without a zone id. The result is lower-case, IPv6
+    is compressed in brackets and the scheme's default port is dropped. A
+    violation raises SettingsError naming the variable, never the value.
+    """
+    # urlsplit silently drops tabs and newlines; refuse them and anything
+    # non-ASCII up front. It also reports an empty query or fragment like an
+    # absent one, so the separators themselves are refused.
+    if (
+        not value.isascii()
+        or not value.isprintable()
+        or any(char in value for char in " ?#")
+    ):
+        raise _origin_error()
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        raise _origin_error() from None
+    match = _NETLOC_RE.fullmatch(parts.netloc)
+    if (
+        parts.scheme not in _DEFAULT_PORTS
+        or match is None
+        or parts.path not in ("", "/")
+        or parts.query
+        or parts.fragment
+    ):
+        raise _origin_error()
+    host = _origin_host(match["v6"], match["name"])
+    port = None if match["port"] is None else int(match["port"])
+    if host is None or port is not None and not 1 <= port <= 65535:
+        raise _origin_error()
+    if port is None or port == _DEFAULT_PORTS[parts.scheme]:
+        return f"{parts.scheme}://{host}"
+    return f"{parts.scheme}://{host}:{port}"
+
+
+def _origin_host(v6: str | None, name: str | None) -> str | None:
+    """The normalized host, or None when it is not an allowed form."""
+    if v6 is not None:
+        if "%" in v6:  # a zone id is local to one machine
+            return None
+        try:
+            return f"[{ipaddress.IPv6Address(v6).compressed}]"
+        except ValueError:
+            return None
+    name = (name or "").lower()
+    try:
+        return str(ipaddress.IPv4Address(name))
+    except ValueError:
+        pass
+    labels = name.split(".")
+    if (
+        len(name) > 253
+        or not all(_DNS_LABEL_RE.fullmatch(label) for label in labels)
+        or labels[-1].isdigit()
+    ):
+        return None
+    return name
+
+
+def _origin_error() -> SettingsError:
+    message = f"{PUBLIC_ORIGIN_VAR} {ORIGIN_FORM}"
+    print(message, file=sys.stderr)
+    return SettingsError(PUBLIC_ORIGIN_VAR, message)
+
+
+def _public_origin() -> str | None:
+    raw = os.environ.get(PUBLIC_ORIGIN_VAR)
+    if raw is None or raw == "":
+        # Required only where a reset link is issued, not at every startup.
+        return None
+    return normalize_public_origin(raw)
+
+
 def load_settings() -> Settings:
     """Read required env vars. Missing or empty names the variable on stderr."""
     database_url = _require(DATABASE_URL_VAR)
-    secret_key = _require(SECRET_KEY_VAR)
     return Settings(
         database_url=SecretStr(database_url),
-        secret_key=SecretStr(secret_key),
+        secret_key=SecretStr(_secret_key()),
+        public_origin=_public_origin(),
         ready_timeout_s=_ready_timeout_s(),
     )

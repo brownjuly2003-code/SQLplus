@@ -8,9 +8,11 @@ from typing import Annotated
 from fastapi import Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
+from sqlplus import reset_tokens
 from sqlplus.app import ApiError, UTF8JSONResponse, api_error
 from sqlplus.clock import rfc3339
 from sqlplus.db import assist_connection
+from sqlplus.keys import decode_master_key
 from sqlplus.passwords import MAX_PASSWORD_CHARS, run_argon2, violates_password_policy
 from sqlplus.routes.base import Op, stub_router
 from sqlplus.sessions import (
@@ -46,6 +48,14 @@ CURRENT_PASSWORD_INVALID = (
     "Некорректный запрос",
     "auth.current_password_invalid",
 )
+# One answer for malformed, expired, forged, replayed and inactive-user
+# tokens: no distinguishing detail (docs/API.md Auth).
+RESET_TOKEN_INVALID = (
+    400,
+    "invalid_request",
+    "Некорректный запрос",
+    "auth.reset_token_invalid",
+)
 
 
 class LoginRequest(BaseModel):
@@ -64,6 +74,17 @@ class PasswordChangeRequest(BaseModel):
     current_password: StrictStr
     # The new password follows the shared policy (D5), checked after the
     # strict body with its own message key.
+    new_password: StrictStr
+
+
+class PasswordResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    # Plain StrictStr without Field bounds (F-S2b2-2/F-S2b2-8): an empty or
+    # over-long new_password is a policy violation, and an empty, over-long
+    # or malformed token gets the same reset-invalid key as every other
+    # token failure — both classified by the handler.
+    token: StrictStr
     new_password: StrictStr
 
 
@@ -124,7 +145,7 @@ WHERE id = %(id)s
 """
 
 _REVOKE_SESSION = """
-UPDATE session SET revoked_at = %(now)s
+UPDATE session SET revoked_at = greatest(%(now)s, created_at)
 WHERE id = %(id)s AND revoked_at IS NULL
 """
 
@@ -338,6 +359,66 @@ async def change_password(
     return _auth_session_response(principal.user_self(), issued)
 
 
+_RESET_LOCK_USER = """
+SELECT is_active, password_changed_at, password_hash FROM app_user
+WHERE id = %(id)s FOR UPDATE
+"""
+
+_RESET_APPLY = """
+UPDATE app_user
+SET password_hash = %(hash)s, password_changed_at = %(now)s,
+    failed_attempts = 0, locked_until = NULL
+WHERE id = %(id)s
+"""
+
+
+async def reset_password(request: Request) -> Response:
+    """POST /api/v1/auth/password/reset: public token, no session, no CSRF.
+
+    One transaction with the user row locked: the token is checked first
+    (shape, MAC in constant time, expiry against the clock read after the
+    lock, active user, current `password_changed_at` and password hash) and
+    only an accepted token reaches the password policy. Success writes a
+    fresh-salted hash and a new `password_changed_at`, which consumes the
+    presented link and every earlier one (decision D13), revokes every
+    session of the user and creates no session.
+    """
+    body = await read_strict_body(request, PasswordResetRequest)
+    token = reset_tokens.parse(body.token)
+    if token is None:
+        raise ApiError(*RESET_TOKEN_INVALID)
+    state = request.app.state
+    master = decode_master_key(state.settings.secret_key.get_secret_value())
+    if master is None:
+        # Unreachable through load_settings (decision D7).
+        raise api_error(500)
+    async with assist_connection(state.assist_pool) as conn:
+        async with conn.transaction():
+            cursor = await conn.execute(_RESET_LOCK_USER, {"id": token.user_id})
+            row = await cursor.fetchone()
+            # Lock-then-clock: expiry is compared with this reading, in the
+            # same transaction that holds the row lock.
+            now: datetime = state.clock()
+            if (
+                row is None
+                or not row[0]
+                or not reset_tokens.verify(master, token, now, row[1], row[2])
+            ):
+                raise ApiError(*RESET_TOKEN_INVALID)
+            # A policy violation changes nothing and leaves the link usable.
+            if violates_password_policy(body.new_password):
+                raise ApiError(*PASSWORD_POLICY)
+            encoded = await run_argon2(
+                state.argon2_limiter, state.passwords.hash, body.new_password
+            )
+            await conn.execute(
+                _RESET_APPLY,
+                {"id": token.user_id, "hash": encoded, "now": now},
+            )
+            await revoke_user_sessions(conn, token.user_id, now)
+    return Response(status_code=204, headers=NO_STORE)
+
+
 router = stub_router(
     "auth",
     [
@@ -356,5 +437,6 @@ router = stub_router(
         ("GET", "/api/v1/auth/me"): me,
         ("GET", "/api/v1/auth/csrf"): csrf,
         ("PUT", "/api/v1/auth/password"): change_password,
+        ("POST", "/api/v1/auth/password/reset"): reset_password,
     },
 )

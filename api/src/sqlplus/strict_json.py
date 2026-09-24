@@ -45,15 +45,25 @@ def _reject_constant(_name: str) -> NoReturn:
     raise _Invalid
 
 
-def _check_text(value: str) -> None:
-    # Lone surrogates survive json.loads but break UTF-8 encoding downstream
-    # (argon2, psycopg); PostgreSQL text rejects U+0000.
+def is_contract_text(value: str) -> bool:
+    """The one text rule for HTTP bodies and the operator CLI.
+
+    Lone surrogates survive json.loads (and POSIX argv with undecodable
+    bytes) but break UTF-8 encoding downstream (argon2, psycopg);
+    PostgreSQL text rejects U+0000.
+    """
     if "\x00" in value:
-        raise _Invalid
+        return False
     try:
         value.encode("utf-8")
     except UnicodeEncodeError:
-        raise _Invalid from None
+        return False
+    return True
+
+
+def _check_text(value: str) -> None:
+    if not is_contract_text(value):
+        raise _Invalid
 
 
 def _check_strings(value: object) -> None:

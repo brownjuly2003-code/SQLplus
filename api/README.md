@@ -7,7 +7,11 @@ Required environment (missing or empty aborts startup on stderr; values are
 never printed):
 
 - `SQLPLUS_DATABASE_URL` — PostgreSQL URL of the `assist` database
-- `SQLPLUS_SECRET_KEY` — non-empty secret (encoding is defined in S2c)
+- `SQLPLUS_SECRET_KEY` — master key, exactly 32 bytes as canonical
+  unpadded base64url (43 characters, no `=`; decision D7). Generate one with
+  `python -c "import secrets; print(secrets.token_urlsafe(32))"`. A missing
+  or malformed key aborts startup with one stderr line that names the
+  variable and the expected form, never the value.
 
 Optional:
 
@@ -17,6 +21,15 @@ Optional:
   value that is not a positive finite number aborts startup with
   `SQLPLUS_READY_TIMEOUT_S must be a positive finite number of seconds` on
   stderr (the value itself is never printed).
+- `SQLPLUS_PUBLIC_ORIGIN` — public origin of reset links (decision D8):
+  `http` or `https`, a host and an optional port 1..65535, nothing else (no
+  userinfo, path other than `/`, query or fragment). The host is an ASCII
+  DNS name (IDN as punycode), a dotted-quad IPv4 address or a bracketed
+  IPv6 address without a zone id. It is normalized to lower case, IPv6 to
+  its compressed form, and the scheme's default port is dropped
+  (`https://Example.COM:443/` → `https://example.com`). Required only by
+  `sqlplus admin reset-link`; a malformed value names the variable, never
+  the value.
 
 Passwords are not placed in URLs. libpq reads them from pgpass
 (`%APPDATA%\postgresql\pgpass.conf` on Windows, `~/.pgpass` on macOS).
@@ -155,13 +168,13 @@ API.md rules: a malformed value does not match the route and gets the same
 an index path only by a trailing `/` or a trailing newline is an unknown
 route too (404, no redirect).
 
-## Auth (S2b1–S2b2)
+## Auth (S2b1–S2b3)
 
 Implemented rows: `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`,
 `POST /api/v1/auth/logout-all`, `GET /api/v1/auth/me`,
-`GET /api/v1/auth/csrf`, `PUT /api/v1/auth/password`
-(`sqlplus.routes.auth`); `POST /api/v1/auth/password/reset` is still 501
-(S2b3). Contract: `docs/specs/auth.md`.
+`GET /api/v1/auth/csrf`, `PUT /api/v1/auth/password`,
+`POST /api/v1/auth/password/reset` (`sqlplus.routes.auth`). Contract:
+`docs/specs/auth.md`.
 
 - Request bodies are parsed strictly by `sqlplus.strict_json` (media type
   `application/json`, strict UTF-8, no duplicate keys, unknown fields,
@@ -203,7 +216,50 @@ Implemented rows: `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`,
   logout-all, password change and `change_user`), and the decision is
   taken in that same transaction. Lock order is the user row first, then
   session rows.
+- Password reset (`sqlplus.reset_tokens`): token `<user_id>.<exp>.<mac>`,
+  canonical decimals, HMAC-SHA256 under a key derived with
+  `sqlplus.keys.hkdf_sha256` (RFC 5869). The MAC binds the current
+  `password_changed_at` and the SHA-256 of the current password hash, so a
+  reset or password change kills every earlier link. The endpoint is
+  public, answers one 400 `auth.reset_token_invalid` for every token
+  failure, applies the password policy only to an accepted token, revokes
+  every session of the user and answers 204 without a session.
+- Every revocation writes `revoked_at = greatest(now, created_at)`.
 - Assist pool timeout or connection failure is 503 `service_unavailable`.
+
+## Operator CLI
+
+Sync psycopg with `SQLPLUS_DATABASE_URL`; `SQLPLUS_SECRET_KEY` must be valid.
+Exit 0 on success; every failure is exit 1 with one `sqlplus: ...` line on
+stderr (a failed connect to the assist database is `... the assist database
+is unavailable`; any later driver error is `sqlplus: <command> failed`). An
+argument error is exit 2 with one line that never repeats an argv value;
+`--help` is unchanged. The password, `--login` and `--display-name` follow
+the HTTP text rule (`sqlplus.strict_json.is_contract_text`: no U+0000,
+encodable as UTF-8). No password, hash, token, key or DSN is ever printed.
+
+- `sqlplus admin create --login L --display-name N [--password-stdin]` —
+  creates an active `admin`. Without `--password-stdin` the password is
+  entered twice at a prompt; with it, stdin is read as strict UTF-8 (at most
+  4 × 1024 + 2 bytes, exactly one trailing `\n` or `\r\n` dropped). Login
+  1..128 and display name 1..256 characters, without surrounding
+  whitespace; the password policy is 15..1024 characters. An existing login
+  (case-insensitive) is exit 1 and creates nothing. Prints nothing on
+  success.
+- `sqlplus admin reset-link --login L [--expires-in-seconds N]` — needs
+  `SQLPLUS_PUBLIC_ORIGIN`; `N` is 60..86400 (default 900). Prints exactly
+  two lines: `reset_url` (`<origin>/login#reset_token=<token>`) and
+  `expires_at` (RFC 3339). The link is the intended output; keep it out of
+  logs.
+- `sqlplus sessions revoke-all` — locks every user row, revokes every
+  session with `revoked_at IS NULL` (expired ones included) and prints only
+  the number of rows revoked.
+
+```
+printf '%s\n' "$PASSWORD" | uv run --directory api --frozen sqlplus admin create --login admin --display-name "Admin" --password-stdin
+uv run --directory api --frozen sqlplus admin reset-link --login admin --expires-in-seconds 900
+uv run --directory api --frozen sqlplus sessions revoke-all
+```
 
 The app does not serve `/openapi.json`, `/docs` or `/redoc`. Compare the
 document `app.openapi()` builds with the API.md index (no environment, no
