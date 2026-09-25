@@ -1,37 +1,41 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-09-24. S2c2 закрыт коммитом `009b8e1`: runtime подключений
-к target, D12 test и grant audit, ленивые пулы. Push в `origin/main`
-сделан. С 24.09 по указанию владельца доступен только Codex: писатель
-`terra-xhigh`, ревьюер `codex`. MyFlow в фазе READY: 24 задачи закрыты,
-3 открыты (S2c3, S2c4, S3a). В detail S2c3, S2c4 и S3a дописаны
-дополнения после S2c2. Следующая задача — S2c3. Набросок разбиения S3b
-на пять задач — `.myflow/orchestrator/S3b-split-outline.md` (вне Git).
+Обновлено 2026-09-24. S2c3 закрыт коммитом `08182aa`: admin API
+подключений (create, list, get, patch, test, grant-audit) и общий курсор
+списков D11 (`sqlplus.cursors`). Push в `origin/main` сделан. С 24.09 по
+указанию владельца доступен только Codex: писатель `terra-xhigh`,
+ревьюер `codex`. MyFlow в фазе READY: закрыто 25 задач, открыто 2 (S2c4,
+S3a). В detail S2c4 и S3a дописаны дополнения после S2c3. Следующая
+задача — S2c4. Набросок разбиения S3b на пять задач лежит в
+`.myflow/orchestrator/S3b-split-outline.md` (вне Git).
 
 ## Как продолжить
 
 Команды — из `D:\SQLplus`, `MF = python C:/Users/uedom/.claude/skills/myflow_new/scripts/myflow_new.py`.
 
 1. `$MF continue` — сверить фазу (ожидается READY, открытого слайса нет).
-2. S2c3: `$MF next --new-turn --task S2c3`. Detail дополнен дважды:
-   - после S2c1 (`.myflow/orchestrator/S2c3-append-after-s2c1.md`):
-     запись секрета только на READ COMMITTED, `SecretsUnavailable` → 503
-     `secrets.unavailable`, maintenance lock до `FOR UPDATE` строки
-     (порядок как у rotate, иначе возможен deadlock);
-   - после S2c2 (`.myflow/orchestrator/s2c3-addendum-s2c2.md`): имена
-     и сигнатуры `connection_test`/`grant_audit`, маппинг ошибок в HTTP,
-     D12 seam читать из модуля в момент вызова, счётчик
-     `app.state.target_pools.connect_counter`, порядок POST внутри одной
-     транзакции, `invalidate` после commit каждого успешного PATCH.
-3. S2c4 и S3a: detail перечитаны после S2c2. К S2c4 добавлено, где
-   лежит счётчик connect и что `can_use` не вызывает `sqlplus.targets`.
-   К S3a — что зависимости от `sqlplus.targets` нет.
+2. S2c4: `$MF next --new-turn --task S2c4`. Detail дополнен дважды.
+   - После S2c2:
+     - где лежит счётчик connect;
+     - `can_use` не вызывает `sqlplus.targets`.
+   - После S2c3 (`.myflow/orchestrator/s2c4-addendum-s2c3.md`):
+     - хелперы `routes/admin.py`;
+     - порядок блокировок: ACL PUT берёт только строку, без maintenance lock;
+     - строки подключений для проверок зависимости вставлять SQL-ом;
+     - почему проверка счётчика под заглушками ничего не доказывает
+       (F-S2c3-3);
+     - в `test_endpoint_stubs.py` менять только две строки ACL.
+3. S3a: зависимостей от S2c2 и S2c3 нет, так и записано в detail.
+   Прежде чем сдавать слайс в `done`, сверить тесты писателя со списком
+   тестов в detail. На S2c3 terra вернул exit 0, реализовав 3 теста из
+   примерно 25. Недостающее отправлять через `writer --note-file`.
 4. Писатель — `terra-xhigh` (gpt-5.6-terra через Codex companion). С
    24.09 владелец: «сейчас доступен только кодекс». Запуск:
    `$MF writer --task <T> --prompt .myflow/writer/<T>.md --use terra-xhigh
    --reason-file .myflow/orchestrator/reason-writer-terra.txt
    [--note-file <файл>] --detach`.
-   Ремонт на S2c2 занимал около 9 мин.
+   Ремонт на S2c2 занимал около 9 мин. На S2c3 основной заход длился
+   48 мин, доработка по заметке — 39 мин, ремонт — 23 мин.
    - В песочнице Codex у писателя не стартует `uv run` (запрет на
      глобальный кэш uv). Тесты он гоняет через `api\.venv\Scripts\python.exe
      -m pytest`, а решает гейт в `done`.
@@ -45,7 +49,8 @@
 5. Ревьюер — Codex (gpt-6-astra): `$MF review-run --use codex
    --reason-file .myflow/orchestrator/reason-review-codex-terra.txt
    --detach`. Причину передавать файлом: слово codex после `;` или `|`
-   guard считает вызовом CLI. Проход на S2c2 шёл 6–13 мин. Codex сам
+   guard считает вызовом CLI. Проход на S2c2 шёл 6–13 мин, на S2c3 —
+   2,5–4,5 мин. Codex сам
    воспроизводит находки на PostgreSQL. Прежде чем чинить, повторить его
    сценарий своей пробой.
 6. Ожидание job — Monitor с фильтром по колонке статуса:
@@ -62,7 +67,7 @@
    `/c/Users/uedom/AppData/Local/Programs/Python/Python313` и его
    `Scripts`, `/c/Program Files/nodejs`, `/c/Users/uedom/.local/bin`,
    `/c/Windows/System32`, `/c/Windows`.
-8. Порядок: S2c3 → S2c4 → S3a. Затем завести S3b1–S3b5 по
+8. Порядок: S2c4 → S3a. Затем завести S3b1–S3b5 по
    наброску: полный detail каждой задачи — до `task-add`, открытые
    вопросы наброска закрыть в detail. Дальше по графу `plan.md`: S4a,
    S5a, S5b, S4b, S6a, S6b, S7a, S7b, S8, S9, S10, S12, S13, S14a, S14b,
@@ -77,6 +82,54 @@
     `CLAUDE_PLUGIN_DATA` = корень `%TEMP%\myflow-companion\…` и
     `{"cwd":"D:\\SQLplus"}` на stdin. Гасить только брокер с
     `--cwd D:\SQLplus`, чужие деревья app-server не трогать.
+    - Брокер держит MCP-серверы всех прошлых заходов (grok-build, пары
+      `colab_mcp_guard`). К вечеру 24.09 его дерево занимало 1,6 ГБ,
+      свободно было 527 МБ из 16 ГБ, и быстрый гейт шёл 508 с вместо 40.
+    - Поэтому гасить его и между слайсами, когда ни один job SQLplus не
+      идёт: `powershell -NoProfile -File
+      .myflow/orchestrator/broker_teardown.ps1`.
+    - Скрипт сверяет pid из `broker.json` с `--cwd`. Если идёт задача
+      companion для SQLplus, он отказывается. Он печатает, сколько памяти
+      освободилось. Следующий job Codex поднимет брокер заново.
+
+## S2c3: результат
+
+- Эндпоинты:
+  - шесть строк admin заменили заглушки: `GET` и `POST
+    /api/v1/admin/connections`, `GET` и `PATCH …/{connection_id}`,
+    `POST …/test`, `POST …/grant-audit`;
+  - guard: session → CSRF → `require_role("admin")`;
+  - `openapi_diff` даёт `0 differences (51 operations)`.
+- POST:
+  - порядок шагов:
+    1. проверка имени без учёта регистра;
+    2. maintenance lock и резерв id;
+    3. envelope для `local_aead`;
+    4. D12 test и audit на присланной строке;
+    5. `INSERT … OVERRIDING SYSTEM VALUE`;
+  - при сбое ничего не сохраняется: 503 `connection`, 504 `timeout`,
+    503 `secrets.unavailable` (в том числе при устаревшем keyring) или 409
+    до обращения к target.
+- PATCH:
+  - если пишет секрет, берёт maintenance lock до `FOR UPDATE`;
+  - смена подключения или секрета очищает `grant_audit`;
+  - после commit вызывает `invalidate` пула.
+- test и grant-audit:
+  - работают и на неактивных подключениях;
+  - тело игнорируют: в контракте они «Без body»;
+  - grant-audit держит строку `FOR UPDATE`, поэтому параллельный PATCH
+    ждёт и затем очищает старый audit.
+- Список:
+  - keyset по `lower(name), id`;
+  - курсор D11 в `sqlplus.cursors`: подпись HMAC-SHA256, привязка к
+    endpoint и к хешу фильтров;
+  - поиск через `strpos`: `%` и `_` ищутся буквально.
+- Спеки: 91 требование, 147 сценариев (было 87 и 143).
+- Тесты: `api/tests/test_admin_connections_s2c3.py` — 16 тестов, во всём
+  `api/` — 623. Полный гейт зелёный на дереве `f9e6a3aca3`.
+- Ревью: 2 прохода Codex, находок 3 → 0 (F-S2c3-1..3: границы строк по
+  DDL, 500 на длинном `limit`, пустая проверка «без обращения к target»).
+- Подробности — `.myflow/summary-S2c3.md`.
 
 ## S2c2: результат
 
@@ -647,7 +700,7 @@ S2b (plan.md) разбит на три задачи. У всех `spec_refs: aut
 
 S2c (plan.md) разбит на четыре задачи, заведены 2026-09-23. У всех
 `spec_refs: connections`, у S2c1 ещё `operations`. Закрыты S2c1
-(`58191ea`) и S2c2 (`009b8e1`), S2c3 и S2c4 открыты.
+(`58191ea`), S2c2 (`009b8e1`) и S2c3 (`08182aa`), S2c4 открыта.
 
 - S2c1 — keyring, AEAD-envelope секретов подключений и расширений, CLI
   `sqlplus secrets rotate`.
@@ -755,7 +808,8 @@ S1a4 `cdfa37a`, S1a5 `315b898`, S1aR `cdf060f`, S1b1 `d29ff7c`,
 S1b2 `14af3b7`, S1b3 `5f677d3`, S1b4 `a65fdd0`, S1b5 `0112120`,
 S1c `32850bc`, S1d `5eb108f`, S2a1 `75e5d9a`, S2a2 `6e883bd`,
 S2a3 `3152115`, S2b1 `4a344aa`, S2b2 `c22d47f`, S2b3 `f7d6ab2`,
-S2c1 `58191ea`. Описание результатов — `README.md`.
+S2c1 `58191ea`, S2c2 `009b8e1`, S2c3 `08182aa`. Описание результатов —
+`README.md`.
 
 ## Машины и ограничения
 
