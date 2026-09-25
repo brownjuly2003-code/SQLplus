@@ -1,32 +1,35 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-09-25. S3a закрыт коммитом `0964fa1`, push в
-`origin/main` сделан. В нём библиотека `sqlplus.sqlcheck`:
+Обновлено 2026-09-25. S3b0 закрыт коммитом `e0ce1fa`: в dev-группу `api/`
+добавлен `psutil==7.2.2` для RSS-счётчика ACCEPTANCE §7.2. Перед ним
+S3a закрыт коммитом `0964fa1`, push в `origin/main` сделан. В S3a —
+библиотека `sqlplus.sqlcheck`:
 - токенизатор и typed bind renderer (`bind_sql`/`parse_sql`, карты позиций);
 - AST guard на pglast 8.4 с deny-list;
 - единый `SQLRejected` с безопасными details.
 
 С 24.09 по указанию владельца доступен только Codex: писатель
-`terra-xhigh`, ревьюер `codex`. MyFlow в фазе READY: закрыто 27 задач,
-открыто шесть: S3b0 (psutil) и S3b1–S3b5. Их detail-файлы лежат в
-`.myflow/orchestrator/S3b0-detail.md` … `S3b5-detail.md`, вне Git.
-Следующая задача — S3b0.
+`terra-xhigh`, ревьюер `codex`. MyFlow в фазе READY: закрыто 28 задач,
+открыто пять: S3b1–S3b5. Их detail-файлы лежат в
+`.myflow/orchestrator/S3b1-detail.md` … `S3b5-detail.md`, вне Git.
+Следующая задача — S3b1.
 
 ## Как продолжить
 
 Команды — из `D:\SQLplus`, `MF = python C:/Users/uedom/.claude/skills/myflow_new/scripts/myflow_new.py`.
 
 1. `$MF continue` — сверить фазу (ожидается READY, открытого слайса нет).
-2. S3b0: `$MF next --new-turn --task S3b0`. Писатель только добавляет
-   `"psutil==7.2.2"` в dev-группу `api/pyproject.toml` и один тест
-   `api/tests/test_rss_protocol.py`. У песочницы писателя нет сети и
-   кэша uv, поэтому после него оркестратор сам запускает
-   `uv lock --directory api`. Затем он проверяет
-   `uv run --directory api --frozen python -c "import psutil"`, и только
-   после этого `done`. `psutil` требует ACCEPTANCE §7.2: это единственный
-   счётчик RSS для `M-MEM-VIEW` в S3b3.
-   Затем S3b1–S3b5 по порядку, заметки писателю не нужны: detail полный,
-   имена публичного API S3a в нём уже есть.
+2. S3b1: `$MF next --new-turn --task S3b1`. Писателя запускать сразу с
+   `--note-file .myflow/orchestrator/note-s3b1.md`. В заметке:
+   - полный список тестов за один заход и чек-лист «пункт → тест»;
+   - решения оркестратора: модуль `sqlplus/jcs.py`, NFC один раз для
+     хэша и bind, bounding до хэша, грамматика bigint/numeric без
+     exponent, сравнение `allowed_values`, ошибки бюджета, `page_size`
+     обрезается до `row_cap - offset`.
+   Те же решения дописаны в detail S3b1 (`task-edit --detail-append`),
+   поэтому ревьюер их видит. Числовые векторы JCS сверять через Node
+   (`String(<число>)`).
+   Затем S3b2–S3b5 по порядку.
 3. Прежде чем сдавать слайс в `done`, сверить тесты писателя со списком
    тестов в detail. Terra с первого захода делает часть списка: на S2c3
    3 теста из примерно 25, на S2c4 без сценариев в спеке. Недостающее
@@ -39,6 +42,8 @@
    Ремонт на S2c2 занимал около 9 мин. На S2c3 основной заход длился
    48 мин, доработка по заметке — 39 мин, ремонт — 23 мин. На S2c4 —
    16, 11 и 30 мин. На S3a заходы писателя шли 17; 5,5; 11 и 13 мин.
+   При свободной памяти меньше 1 ГБ полный гейт медленнее: на S3b0
+   api-pytest шёл 1129 с вместо 571.
    Ремонт на 30 мин почти упирается в таймаут Monitor, поэтому Monitor
    перевооружать.
    - В песочнице Codex `test_auth_session.py` может выдавать F и E без
@@ -78,7 +83,7 @@
    `/c/Users/uedom/AppData/Local/Programs/Python/Python313` и его
    `Scripts`, `/c/Program Files/nodejs`, `/c/Users/uedom/.local/bin`,
    `/c/Windows/System32`, `/c/Windows`.
-8. Порядок: S3b0, S3b1, S3b2, S3b3, S3b4, S3b5 (все заведены). В S3b2
+8. Порядок: S3b1, S3b2, S3b3, S3b4, S3b5 (все заведены). В S3b2
    оркестратор сам запускает `tools/`-скрипт дескриптора на iMac
    (PostgreSQL на 5433) и сверяет fingerprint, писатель по ssh не ходит.
    Дальше по графу `plan.md`: S4a, S5a, S5b, S4b, S6a, S6b, S7a, S7b, S8,
@@ -919,7 +924,7 @@ S1b2 `14af3b7`, S1b3 `5f677d3`, S1b4 `a65fdd0`, S1b5 `0112120`,
 S1c `32850bc`, S1d `5eb108f`, S2a1 `75e5d9a`, S2a2 `6e883bd`,
 S2a3 `3152115`, S2b1 `4a344aa`, S2b2 `c22d47f`, S2b3 `f7d6ab2`,
 S2c1 `58191ea`, S2c2 `009b8e1`, S2c3 `08182aa`, S2c4 `66e1232`,
-S3a `0964fa1`.
+S3a `0964fa1`, S3b0 `e0ce1fa`.
 Описание результатов —
 `README.md`.
 
