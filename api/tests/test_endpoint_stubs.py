@@ -87,8 +87,11 @@ def test_well_formed_identifier_reaches_stub(
 ) -> None:
     # FALSE-REJECT control: boundary values accepted by API.md must match.
     method, url = _url(name, value)
-    body = _assert_envelope(client.request(method, url), 501, "not_implemented")
-    assert body["details"] == {"message_key": "http.not_implemented"}
+    if name == "connection_id":
+        _assert_envelope(client.request(method, url), 401, "unauthenticated")
+    else:
+        body = _assert_envelope(client.request(method, url), 501, "not_implemented")
+        assert body["details"] == {"message_key": "http.not_implemented"}
 
 
 @pytest.mark.parametrize(("name", "value"), _cases(MALFORMED))
@@ -167,6 +170,24 @@ def test_every_non_health_contract_row_answers_501(client: TestClient) -> None:
         ("GET", "/api/v1/auth/csrf"): (401, "unauthenticated"),
         ("PUT", "/api/v1/auth/password"): (401, "unauthenticated"),
         ("POST", "/api/v1/auth/password/reset"): (400, "invalid_request"),
+        ("GET", "/api/v1/admin/connections"): (401, "unauthenticated"),
+        ("POST", "/api/v1/admin/connections"): (401, "unauthenticated"),
+        ("GET", "/api/v1/admin/connections/{connection_id}"): (
+            401,
+            "unauthenticated",
+        ),
+        ("PATCH", "/api/v1/admin/connections/{connection_id}"): (
+            401,
+            "unauthenticated",
+        ),
+        ("POST", "/api/v1/admin/connections/{connection_id}/test"): (
+            401,
+            "unauthenticated",
+        ),
+        ("POST", "/api/v1/admin/connections/{connection_id}/grant-audit"): (
+            401,
+            "unauthenticated",
+        ),
     }
     checked = 0
     seen_implemented = set()
@@ -184,7 +205,7 @@ def test_every_non_health_contract_row_answers_501(client: TestClient) -> None:
         assert body["details"] == {"message_key": "http.not_implemented"}, url
         checked += 1
     assert seen_implemented == set(implemented)
-    assert checked == 42
+    assert checked == 36
 
 
 def test_malformed_json_body_never_422(client: TestClient) -> None:

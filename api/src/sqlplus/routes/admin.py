@@ -2,12 +2,668 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping
+from typing import Annotated, Any, Literal, NoReturn
+
+from fastapi import Depends, Request, Response
+from psycopg.errors import UniqueViolation
+from psycopg.types.json import Jsonb
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+    field_validator,
+    model_validator,
+)
+
+from sqlplus import cursors, targets
+from sqlplus.app import ApiError, UTF8JSONResponse, api_error
+from sqlplus.cursors import CursorInvalid
+from sqlplus.db import assist_connection
+from sqlplus.keys import decode_master_key
 from sqlplus.routes.base import Op, stub_router
+from sqlplus.secrets import (
+    Keyring,
+    SecretsUnavailable,
+    envelope_for_new_row,
+    envelope_for_row,
+    lock_for_write,
+)
+from sqlplus.sessions import Principal, require_role
+from sqlplus.strict_json import is_contract_text, read_strict_body
 
 ADMIN = "/api/v1/admin"
 USER = f"{ADMIN}/users/{{user_id}}"
 CONNECTION = f"{ADMIN}/connections/{{connection_id}}"
 EXTENSION = f"{ADMIN}/extensions/{{extension_id}}"
+
+_CONNECTION_ENDPOINT = "admin.connections"
+_ENV_VAR_RE = re.compile(r"[A-Z_][A-Z0-9_]{0,127}")
+_SSLMODES = Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"]
+_BUDGET = dict[str, StrictInt]
+
+# EXEC_PIPELINE.md §6.1–§6.2: connection budget limits apply to every
+# profile. A single table prevents divergent validation in the handlers.
+CONNECTION_BUDGET_CEILINGS = {
+    "row_cap": 200_000,
+    "byte_cap": 67_108_864,
+    "cell_cap": 65_536,
+    "timeout_ms": 60_000,
+    "overall_timeout_ms": 120_000,
+    "lock_timeout": 1_000,
+    "idle_in_transaction_session_timeout": 65_000,
+    "queue_timeout_ms": 10_000,
+}
+
+_CONNECTION_COLUMNS = (
+    "id",
+    "name",
+    "host",
+    "port",
+    "dbname",
+    "username",
+    "sslmode",
+    "secret_provider",
+    "secret_payload",
+    "default_budget",
+    "max_concurrency",
+    "is_active",
+    "grant_audit",
+)
+_CONNECTION_SELECT = ", ".join(_CONNECTION_COLUMNS)
+_CONFLICT = (409, "conflict", "Конфликт", "resource.conflict")
+_SECRETS_UNAVAILABLE = (
+    503,
+    "service_unavailable",
+    "Сервис временно недоступен",
+    "secrets.unavailable",
+)
+_TARGET_CONNECTION = (503, "connection", "Подключение недоступно", "connection.failed")
+_TARGET_TIMEOUT = (504, "timeout", "Время ожидания истекло", "connection.timeout")
+
+
+class _ConnectionFields(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    name: StrictStr
+    host: StrictStr
+    port: Annotated[StrictInt, Field(ge=1, le=65_535)] = 5432
+    dbname: Annotated[StrictStr, Field(min_length=1, max_length=128)]
+    username: Annotated[StrictStr, Field(min_length=1, max_length=128)]
+    sslmode: _SSLMODES = "prefer"
+    default_budget: _BUDGET = Field(default_factory=dict)
+    max_concurrency: Annotated[StrictInt, Field(ge=1, le=32)] = 4
+    is_active: StrictBool = True
+
+    @field_validator("name")
+    @classmethod
+    def _name_matches_ddl(cls, value: str) -> str:
+        if not 1 <= len(value.strip(" ")) <= 256:
+            raise ValueError("invalid connection name")
+        return value
+
+    @field_validator("host")
+    @classmethod
+    def _host_matches_ddl(cls, value: str) -> str:
+        if not 1 <= len(value.strip(" ")) <= 255:
+            raise ValueError("invalid connection host")
+        return value
+
+    @field_validator("default_budget")
+    @classmethod
+    def _budget_within_profile_ceiling(cls, value: _BUDGET) -> _BUDGET:
+        for key, item in value.items():
+            if (
+                key not in CONNECTION_BUDGET_CEILINGS
+                or type(item) is not int
+                or item < 1
+                or item > CONNECTION_BUDGET_CEILINGS[key]
+            ):
+                raise ValueError("invalid connection budget")
+        return value
+
+
+def _valid_secret(provider: str, secret: dict[str, str]) -> None:
+    if provider == "local_aead":
+        if set(secret) != {"password"} or secret.get("password") == "":
+            raise ValueError("invalid local secret")
+        return
+    if provider == "env":
+        env_var = secret.get("env_var")
+        if set(secret) != {"env_var"} or _ENV_VAR_RE.fullmatch(env_var or "") is None:
+            raise ValueError("invalid env secret")
+        return
+    raise ValueError("invalid secret provider")
+
+
+class ConnectionWrite(_ConnectionFields):
+    secret_provider: Literal["local_aead", "env"]
+    secret: dict[str, StrictStr]
+
+    @model_validator(mode="after")
+    def _secret_matches_provider(self) -> ConnectionWrite:
+        _valid_secret(self.secret_provider, self.secret)
+        return self
+
+
+class PatchConnectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    name: StrictStr | None = None
+    host: StrictStr | None = None
+    port: Annotated[StrictInt, Field(ge=1, le=65_535)] | None = None
+    dbname: Annotated[StrictStr, Field(min_length=1, max_length=128)] | None = None
+    username: Annotated[StrictStr, Field(min_length=1, max_length=128)] | None = None
+    sslmode: _SSLMODES | None = None
+    default_budget: _BUDGET | None = None
+    max_concurrency: Annotated[StrictInt, Field(ge=1, le=32)] | None = None
+    is_active: StrictBool | None = None
+    secret_provider: Literal["local_aead", "env"] | None = None
+    secret: dict[str, StrictStr] | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _name_matches_ddl(cls, value: str | None) -> str | None:
+        if value is not None and not 1 <= len(value.strip(" ")) <= 256:
+            raise ValueError("invalid connection name")
+        return value
+
+    @field_validator("host")
+    @classmethod
+    def _host_matches_ddl(cls, value: str | None) -> str | None:
+        if value is not None and not 1 <= len(value.strip(" ")) <= 255:
+            raise ValueError("invalid connection host")
+        return value
+
+    @field_validator("default_budget")
+    @classmethod
+    def _budget_within_profile_ceiling(cls, value: _BUDGET | None) -> _BUDGET | None:
+        if value is not None:
+            return _ConnectionFields._budget_within_profile_ceiling(value)
+        return value
+
+    @model_validator(mode="after")
+    def _patch_shape_is_complete(self) -> PatchConnectionRequest:
+        fields = self.model_fields_set
+        if not fields or any(getattr(self, field) is None for field in fields):
+            raise ValueError("empty or null patch field")
+        has_provider = "secret_provider" in fields
+        has_secret = "secret" in fields
+        if has_provider != has_secret:
+            raise ValueError("incomplete secret update")
+        if has_secret:
+            assert self.secret_provider is not None and self.secret is not None
+            _valid_secret(self.secret_provider, self.secret)
+        return self
+
+
+def _connection_mapping(
+    row: Any, columns: tuple[str, ...] = _CONNECTION_COLUMNS
+) -> dict[str, object]:
+    if isinstance(row, Mapping):
+        return dict(row)
+    return dict(zip(columns, row, strict=True))
+
+
+def _json_object(value: object) -> dict[str, object]:
+    # The DDL enforces object values. Copy before serializing a DTO.
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _connection_dto(row: Mapping[str, object]) -> dict[str, object]:
+    """The explicit ConnectionAdmin allowlist; never expose secret storage."""
+    return {
+        "connection_id": str(row["id"]),
+        "name": str(row["name"]),
+        "host": str(row["host"]),
+        "port": int(row["port"]),
+        "dbname": str(row["dbname"]),
+        "username": str(row["username"]),
+        "sslmode": str(row["sslmode"]),
+        "secret_provider": str(row["secret_provider"]),
+        "secret_configured": True,
+        "default_budget": _json_object(row["default_budget"]),
+        "max_concurrency": int(row["max_concurrency"]),
+        "is_active": bool(row["is_active"]),
+        "grant_audit": _json_object(row["grant_audit"]),
+    }
+
+
+def _conflict() -> ApiError:
+    return ApiError(*_CONFLICT)
+
+
+def _secrets_unavailable() -> ApiError:
+    return ApiError(*_SECRETS_UNAVAILABLE)
+
+
+def _keyring(request: Request) -> Keyring:
+    try:
+        return Keyring.from_settings(request.app.state.settings)
+    except SecretsUnavailable:
+        raise _secrets_unavailable() from None
+
+
+def _cursor_master(request: Request) -> bytes:
+    master = decode_master_key(request.app.state.settings.secret_key.get_secret_value())
+    if master is None:
+        raise _secrets_unavailable()
+    return master
+
+
+def _raise_target_error(error: Exception) -> NoReturn:
+    if isinstance(error, SecretsUnavailable):
+        raise _secrets_unavailable() from None
+    if isinstance(error, targets.TargetTimeout):
+        raise ApiError(*_TARGET_TIMEOUT) from None
+    if isinstance(error, targets.TargetConnectionFailed):
+        raise ApiError(*_TARGET_CONNECTION) from None
+    raise error
+
+
+async def _fetch_connection(
+    conn: Any, connection_id: int, *, lock: bool = False
+) -> dict[str, object] | None:
+    suffix = " FOR UPDATE" if lock else ""
+    cursor = await conn.execute(
+        f"SELECT {_CONNECTION_SELECT} FROM connection WHERE id = %(id)s{suffix}",
+        {"id": connection_id},
+    )
+    row = await cursor.fetchone()
+    return None if row is None else _connection_mapping(row)
+
+
+async def _reserve_connection_id(conn: Any) -> int:
+    cursor = await conn.execute(
+        "SELECT nextval(pg_get_serial_sequence(%(table)s, 'id'))",
+        {"table": "connection"},
+    )
+    row = await cursor.fetchone()
+    if row is None or row[0] is None:
+        raise SecretsUnavailable
+    return int(row[0])
+
+
+async def _payload_for_create(
+    conn: Any, keyring: Keyring, body: ConnectionWrite
+) -> tuple[int, dict[str, object]]:
+    if body.secret_provider == "local_aead":
+        row_id, envelope = await envelope_for_new_row(
+            conn, keyring, "connection", "secret_payload", body.secret
+        )
+        return row_id, envelope
+    # Env references are credential writes too: keep the shared maintenance
+    # lock across both target contacts.
+    await lock_for_write(conn, keyring)
+    return await _reserve_connection_id(conn), {"env_var": body.secret["env_var"]}
+
+
+def _target_row(
+    row_id: int, body: ConnectionWrite, payload: dict[str, object]
+) -> dict[str, object]:
+    return {
+        "id": row_id,
+        "host": body.host,
+        "port": body.port,
+        "dbname": body.dbname,
+        "username": body.username,
+        "sslmode": body.sslmode,
+        "secret_provider": body.secret_provider,
+        "secret_payload": payload,
+        "max_concurrency": body.max_concurrency,
+        "is_active": body.is_active,
+    }
+
+
+def _single_query(request: Request, name: str) -> str | None:
+    values = request.query_params.getlist(name)
+    if len(values) > 1:
+        raise api_error(400)
+    return values[0] if values else None
+
+
+def _list_query(request: Request) -> tuple[int, bool | None, str | None, str | None]:
+    allowed = {"limit", "is_active", "search", "cursor"}
+    if any(key not in allowed for key in request.query_params):
+        raise api_error(400)
+    limit_raw = _single_query(request, "limit")
+    if limit_raw is None:
+        limit = 50
+    elif not limit_raw.isascii() or not limit_raw.isdecimal():
+        raise api_error(400)
+    else:
+        significant = limit_raw.lstrip("0") or "0"
+        if len(significant) > 3:
+            raise api_error(400)
+        limit = int(significant)
+    if not 1 <= limit <= 100:
+        raise api_error(400)
+
+    active_raw = _single_query(request, "is_active")
+    if active_raw is None:
+        is_active = None
+    elif active_raw == "true":
+        is_active = True
+    elif active_raw == "false":
+        is_active = False
+    else:
+        raise api_error(400)
+
+    search = _single_query(request, "search")
+    if search is not None and (
+        not 1 <= len(search) <= 256 or not is_contract_text(search)
+    ):
+        raise api_error(400)
+    cursor = _single_query(request, "cursor")
+    if cursor is not None and not cursor:
+        raise api_error(400)
+    return limit, is_active, search, cursor
+
+
+async def list_connections(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_role("admin"))],
+) -> Response:
+    del principal
+    limit, is_active, search, cursor_value = _list_query(request)
+    filters: dict[str, object] = {"is_active": is_active, "search": search}
+    cursor_key: tuple[str, int] | None = None
+    if cursor_value is not None:
+        try:
+            cursor_key = cursors.decode(
+                _cursor_master(request), _CONNECTION_ENDPOINT, filters, cursor_value
+            )
+        except CursorInvalid:
+            raise api_error(400) from None
+
+    clauses: list[str] = []
+    params: dict[str, object] = {"limit": limit + 1}
+    if is_active is not None:
+        clauses.append("is_active = %(is_active)s")
+        params["is_active"] = is_active
+    if search is not None:
+        # strpos, not LIKE: '%' and '_' are literal search characters.
+        clauses.append("strpos(lower(name), lower(%(search)s)) > 0")
+        params["search"] = search
+    if cursor_key is not None:
+        clauses.append("(lower(name), id) > (%(cursor_name)s, %(cursor_id)s)")
+        params["cursor_name"], params["cursor_id"] = cursor_key
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    async with assist_connection(request.app.state.assist_pool) as conn:
+        cursor = await conn.execute(
+            f"SELECT {_CONNECTION_SELECT}, lower(name) AS sort_name FROM connection"
+            f"{where} ORDER BY lower(name), id LIMIT %(limit)s",
+            params,
+        )
+        rows = [
+            _connection_mapping(row, _CONNECTION_COLUMNS + ("sort_name",))
+            for row in await cursor.fetchall()
+        ]
+    page = rows[:limit]
+    next_cursor: str | None = None
+    if len(rows) > limit:
+        last = page[-1]
+        try:
+            next_cursor = cursors.encode(
+                _cursor_master(request),
+                _CONNECTION_ENDPOINT,
+                filters,
+                (str(last["sort_name"]), int(last["id"])),
+            )
+        except CursorInvalid:
+            raise _secrets_unavailable() from None
+    return UTF8JSONResponse(
+        {"items": [_connection_dto(row) for row in page], "next_cursor": next_cursor}
+    )
+
+
+async def create_connection(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_role("admin"))],
+) -> Response:
+    del principal
+    body = await read_strict_body(request, ConnectionWrite)
+    state = request.app.state
+    created: dict[str, object] | None = None
+    try:
+        async with assist_connection(state.assist_pool) as conn, conn.transaction():
+            duplicate = await conn.execute(
+                "SELECT 1 FROM connection WHERE lower(name) = lower(%(name)s)",
+                {"name": body.name},
+            )
+            if await duplicate.fetchone() is not None:
+                raise _conflict()
+            keyring = _keyring(request)
+            row_id, payload = await _payload_for_create(conn, keyring, body)
+            target_row = _target_row(row_id, body, payload)
+            try:
+                await targets.connection_test(
+                    target_row,
+                    keyring,
+                    timeout_s=targets.TARGET_TEST_AUDIT_TIMEOUT_S,
+                    counter=state.target_pools.connect_counter,
+                )
+                audit = await targets.grant_audit(
+                    target_row,
+                    keyring,
+                    timeout_s=targets.TARGET_TEST_AUDIT_TIMEOUT_S,
+                    counter=state.target_pools.connect_counter,
+                )
+            except (
+                SecretsUnavailable,
+                targets.TargetConnectionFailed,
+                targets.TargetTimeout,
+            ) as error:
+                _raise_target_error(error)
+            cursor = await conn.execute(
+                f"INSERT INTO connection (id, name, host, port, dbname, username,"
+                f" sslmode, secret_provider, secret_payload, default_budget,"
+                f" max_concurrency, is_active, grant_audit) OVERRIDING SYSTEM VALUE"
+                f" VALUES (%(id)s, %(name)s, %(host)s, %(port)s, %(dbname)s,"
+                f" %(username)s, %(sslmode)s, %(secret_provider)s, %(secret_payload)s,"
+                f" %(default_budget)s, %(max_concurrency)s, %(is_active)s,"
+                f" %(grant_audit)s) RETURNING {_CONNECTION_SELECT}",
+                {
+                    "id": row_id,
+                    "name": body.name,
+                    "host": body.host,
+                    "port": body.port,
+                    "dbname": body.dbname,
+                    "username": body.username,
+                    "sslmode": body.sslmode,
+                    "secret_provider": body.secret_provider,
+                    "secret_payload": Jsonb(payload),
+                    "default_budget": Jsonb(body.default_budget),
+                    "max_concurrency": body.max_concurrency,
+                    "is_active": body.is_active,
+                    "grant_audit": Jsonb(audit),
+                },
+            )
+            row = await cursor.fetchone()
+            if row is None:
+                raise api_error(500)
+            created = _connection_mapping(row)
+    except SecretsUnavailable:
+        raise _secrets_unavailable() from None
+    except UniqueViolation:
+        raise _conflict() from None
+    assert created is not None
+    return UTF8JSONResponse(_connection_dto(created), status_code=201)
+
+
+async def get_connection(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_role("admin"))],
+) -> Response:
+    del principal
+    connection_id = int(request.path_params["connection_id"])
+    async with assist_connection(request.app.state.assist_pool) as conn:
+        row = await _fetch_connection(conn, connection_id)
+    if row is None:
+        raise api_error(404)
+    return UTF8JSONResponse(_connection_dto(row))
+
+
+async def patch_connection(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_role("admin"))],
+) -> Response:
+    del principal
+    body = await read_strict_body(request, PatchConnectionRequest)
+    connection_id = int(request.path_params["connection_id"])
+    incoming = body.model_dump(exclude_unset=True)
+    secret = incoming.pop("secret", None)
+    has_secret = "secret_provider" in incoming
+    keyring = _keyring(request) if has_secret else None
+    state = request.app.state
+    patched: dict[str, object] | None = None
+    try:
+        async with assist_connection(state.assist_pool) as conn, conn.transaction():
+            # secrets rotate locks maintenance then rows; keep that order.
+            if has_secret:
+                assert keyring is not None and isinstance(secret, dict)
+                await lock_for_write(conn, keyring)
+            row = await _fetch_connection(conn, connection_id, lock=True)
+            if row is None:
+                raise api_error(404)
+            if "name" in incoming:
+                duplicate = await conn.execute(
+                    "SELECT 1 FROM connection WHERE lower(name) = lower(%(name)s)"
+                    " AND id <> %(id)s",
+                    {"name": incoming["name"], "id": connection_id},
+                )
+                if await duplicate.fetchone() is not None:
+                    raise _conflict()
+
+            changes_target = any(
+                field in incoming and incoming[field] != row[field]
+                for field in ("host", "port", "dbname", "username", "sslmode")
+            )
+            assignments: list[str] = []
+            params: dict[str, object] = {"id": connection_id}
+            for field in (
+                "name",
+                "host",
+                "port",
+                "dbname",
+                "username",
+                "sslmode",
+                "max_concurrency",
+                "is_active",
+            ):
+                if field in incoming:
+                    assignments.append(f"{field} = %({field})s")
+                    params[field] = incoming[field]
+            if "default_budget" in incoming:
+                assignments.append("default_budget = %(default_budget)s")
+                params["default_budget"] = Jsonb(incoming["default_budget"])
+            if has_secret:
+                assert keyring is not None and isinstance(secret, dict)
+                provider = str(incoming["secret_provider"])
+                if provider == "local_aead":
+                    payload = await envelope_for_row(
+                        conn,
+                        keyring,
+                        "connection",
+                        connection_id,
+                        "secret_payload",
+                        secret,
+                    )
+                else:
+                    payload = {"env_var": secret["env_var"]}
+                assignments.extend(
+                    (
+                        "secret_provider = %(secret_provider)s",
+                        "secret_payload = %(secret_payload)s",
+                    )
+                )
+                params["secret_provider"] = provider
+                params["secret_payload"] = Jsonb(payload)
+                changes_target = True
+            if changes_target:
+                assignments.append("grant_audit = '{}'::jsonb")
+            cursor = await conn.execute(
+                f"UPDATE connection SET {', '.join(assignments)} WHERE id = %(id)s"
+                f" RETURNING {_CONNECTION_SELECT}",
+                params,
+            )
+            updated = await cursor.fetchone()
+            if updated is None:
+                raise api_error(404)
+            patched = _connection_mapping(updated)
+    except SecretsUnavailable:
+        raise _secrets_unavailable() from None
+    except UniqueViolation:
+        raise _conflict() from None
+    assert patched is not None
+    # Commit precedes invalidation. This is required even for metadata-only PATCH.
+    await state.target_pools.invalidate(connection_id)
+    return UTF8JSONResponse(_connection_dto(patched))
+
+
+async def test_connection(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_role("admin"))],
+) -> Response:
+    del principal
+    connection_id = int(request.path_params["connection_id"])
+    state = request.app.state
+    async with assist_connection(state.assist_pool) as conn:
+        row = await _fetch_connection(conn, connection_id)
+    if row is None:
+        raise api_error(404)
+    try:
+        result = await targets.connection_test(
+            row,
+            _keyring(request),
+            timeout_s=targets.TARGET_TEST_AUDIT_TIMEOUT_S,
+            counter=state.target_pools.connect_counter,
+        )
+    except (
+        SecretsUnavailable,
+        targets.TargetConnectionFailed,
+        targets.TargetTimeout,
+    ) as error:
+        _raise_target_error(error)
+    return UTF8JSONResponse(result)
+
+
+async def audit_connection(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_role("admin"))],
+) -> Response:
+    del principal
+    connection_id = int(request.path_params["connection_id"])
+    state = request.app.state
+    audit: dict[str, object] | None = None
+    async with assist_connection(state.assist_pool) as conn, conn.transaction():
+        row = await _fetch_connection(conn, connection_id, lock=True)
+        if row is None:
+            raise api_error(404)
+        try:
+            audit = await targets.grant_audit(
+                row,
+                _keyring(request),
+                timeout_s=targets.TARGET_TEST_AUDIT_TIMEOUT_S,
+                counter=state.target_pools.connect_counter,
+            )
+        except (
+            SecretsUnavailable,
+            targets.TargetConnectionFailed,
+            targets.TargetTimeout,
+        ) as error:
+            _raise_target_error(error)
+        await conn.execute(
+            "UPDATE connection SET grant_audit = %(grant_audit)s WHERE id = %(id)s",
+            {"grant_audit": Jsonb(audit), "id": connection_id},
+        )
+    assert audit is not None
+    return UTF8JSONResponse(audit)
+
 
 router = stub_router(
     "admin",
@@ -32,4 +688,12 @@ router = stub_router(
         Op("DELETE", EXTENSION, 204, (401, 403, 404, 409, 503)),
         Op("POST", f"{ADMIN}/retention/purge", 200, (400, 401, 403, 503)),
     ],
+    handlers={
+        ("GET", f"{ADMIN}/connections"): list_connections,
+        ("POST", f"{ADMIN}/connections"): create_connection,
+        ("GET", CONNECTION): get_connection,
+        ("PATCH", CONNECTION): patch_connection,
+        ("POST", f"{CONNECTION}/test"): test_connection,
+        ("POST", f"{CONNECTION}/grant-audit"): audit_connection,
+    },
 )

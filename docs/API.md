@@ -140,6 +140,17 @@ filters даёт `400 invalid_request`. Каталог сортируется п
 normalized title и `report_id`; остальные lists — по своему timestamp/id,
 указанному в endpoint.
 
+**D11 — shared list cursor.** Первый producer — admin connections; S4a и S10
+используют тот же helper. Wire form — canonical unpadded
+`base64url(payload) + "." + base64url(mac)`. `payload` — compact UTF-8 JSON
+with exact keys `v`, `e`, `f`, `k`: format version `1`, endpoint identifier,
+base64url SHA-256 of the canonical normalized filters JSON, and the last sort
+key. `mac` is HMAC-SHA256 of the payload bytes with
+`K_cursor = HKDF-SHA256(master, info "sqlplus:v1:list-cursor")`. The decoder
+requires the canonical form, exact payload shape, matching endpoint/filter
+hash and a valid MAC; malformed, forged, foreign-endpoint or other-filter
+cursors are `400 invalid_request`.
+
 Execution использует OFFSET pagination: `offset` default 0 и `page_size`
 default 100. `row_cap` — абсолютная граница всего результата:
 `remaining_row_cap=row_cap-offset`, effective page size не превышает остаток.

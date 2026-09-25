@@ -1,5 +1,110 @@
 # Capability: connections
 
+## Requirement: D11 cursor админского списка защищает endpoint, filters и keyset
+
+`GET /api/v1/admin/connections` is the first paginated metadata endpoint and
+uses the shared D11 cursor helper. Its normalized filter object is exactly
+`{"is_active": boolean|null, "search": string|null}`, serialized as compact
+UTF-8 JSON with sorted keys. A cursor payload is canonical compact JSON with
+exactly `{"e":"admin.connections","f":base64url(sha256(filters)),"k":[lower_name,connection_id],"v":1}`;
+the payload and HMAC-SHA256 MAC are both canonical unpadded base64url, joined
+by one dot. The HMAC key is `HKDF-SHA256(master,
+"sqlplus:v1:list-cursor")`. Parser, MAC, endpoint, filter hash, payload shape
+and positive final `connection_id` are all checked before the list query;
+failure is `400 invalid_request` without echoing the cursor.
+
+The list allows only one value for each of `is_active`, `search`, `cursor` and
+`limit`; duplicate or unknown list query keys are `invalid_request`.
+`limit` defaults to 50 and is an ASCII decimal in 1..100. `is_active` is
+exactly `true` or `false`. `search` is contract text of 1..256 characters and
+is a case-insensitive literal substring of `name`: it uses `lower`/`strpos`,
+never SQL `LIKE`, so `%` and `_` have no wildcard meaning. Order and keyset
+predicate are PostgreSQL `lower(name), connection_id`, with no `OFFSET`.
+
+### Scenario: D11 — страницы принимают только свой signed cursor и literal search
+- **GIVEN** admin создал ASCII connections для трёх страниц, а также mixed-case,
+  Unicode, `%` и `_` names
+- **WHEN** он проходит pages с предыдущим `next_cursor`, затем посылает cursor с
+  изменённым payload/MAC, с другим filter или endpoint, либо duplicate/unknown
+  query key
+- **THEN** предыдущий cursor даёт следующую ordered page; каждый чужой/forged
+  cursor и некорректный query даёт `400 invalid_request`; `%` и `_` находят
+  только literal names
+
+## Requirement: create connection тестирует sealed submitted values до записи
+
+Connection create and patch use strict JSON bodies and validate every string
+against the connection DDL limits (including non-blank `btrim` values), port
+1..65535, the six DDL `sslmode` values, max concurrency 1..32 and the exact
+provider-secret pairing. `local_aead.secret` is exactly a non-empty
+`{"password": string}`; `env.secret` is exactly `{"env_var": string}` with
+`^[A-Z_][A-Z0-9_]{0,127}$`. `default_budget` only contains positive JSON
+integers (never bool) and no value exceeds the largest profile default from
+the one implementation table: `row_cap=200000`, `byte_cap=67108864`,
+`cell_cap=65536`, `timeout_ms=60000`, `overall_timeout_ms=120000`,
+`lock_timeout=1000`, `idle_in_transaction_session_timeout=65000`,
+`queue_timeout_ms=10000`. The ceiling and value 1 are valid controls.
+
+Create first checks the case-insensitive name conflict, then obtains the
+shared maintenance lock and reserves an identity id (also for `env`), seals a
+local secret with the S2c1 helper when applicable, tests and audits the
+submitted row, and only then inserts with `OVERRIDING SYSTEM VALUE`. A typed
+test/audit failure rolls back everything; a unique race is `409 conflict`.
+
+`SecretsUnavailable` from `lock_for_write`, `envelope_for_new_row` or target
+secret resolution maps to `503 service_unavailable` with
+`details.message_key=secrets.unavailable`; it rolls back the assist transaction
+and starts no later target contact.
+
+### Scenario: create failure не оставляет connection
+- **GIVEN** valid request forms and a stale keyring, missing env secret, bad
+  credential, silent target and case-insensitive duplicate name controls
+- **WHEN** admin creates a connection
+- **THEN** valid profiles including every budget key at 1 and its ceiling are
+  accepted; helper/secret error is `503 service_unavailable`, bad credential is
+  `503 connection`, silent target is `504 timeout`, duplicate is `409 conflict`
+  before target contact, and every failure leaves the row count unchanged
+
+## Requirement: PATCH соблюдает lock order и retire pool после commit
+
+PATCH with a new secret takes the maintenance lock before its row `FOR UPDATE`
+and reseals local credentials through `envelope_for_row`; patch never contacts
+the target. Connection/credential changes clear `grant_audit`; every
+successful patch commits before exactly one pool invalidation. DTOs use the
+explicit `ConnectionAdmin` allowlist and never expose a secret payload,
+envelope component, plaintext or `env_var`. Test and audit work for inactive
+connections without a pool lease; audit stores precisely its returned object.
+
+### Scenario: PATCH меняет committed row без stale audit или stale pool
+- **GIVEN** existing connection, live target pool and a name conflict control
+- **WHEN** admin PATCHes a target/credential field, disables the connection, or
+  sends empty/incomplete secret pair
+- **THEN** empty/incomplete request is `400`, unknown row is `404`, conflict is
+  `409`; a credential write holds maintenance lock before `FOR UPDATE`, target
+  change clears audit, commit precedes one invalidation, and next inactive lease
+  is refused without target contact
+
+## Requirement: admin diagnostics используют locked row и не раскрывают secret
+
+`GET` one/list returns the explicit `ConnectionAdmin` allowlist only;
+`secret_configured` is true and `grant_audit` is the stored object or `{}`.
+`POST test` and `POST grant-audit` ignore their body and work on inactive
+connections using direct target contacts, never a pool lease. Grant audit holds
+the row `FOR UPDATE` while it contacts the target, then stores exactly the
+returned object. A concurrent PATCH waits and subsequently clears an audit of
+old connectivity, so a stale audit is never stored. Unknown id is `404`; an
+unopenable secret is `503 service_unavailable` with
+`details.message_key=secrets.unavailable`.
+
+### Scenario: diagnostics сохраняют current audit без secret storage in DTO
+- **GIVEN** active and inactive connections, включая one with an unopenable
+  local envelope
+- **WHEN** admin GETs, tests or repeats grant audit and a concurrent PATCH is
+  attempted during audit
+- **THEN** diagnostics use the current locked row, persist the returned audit,
+  ignore a body, return `404` for an unknown id, map unopenable
+  secret to `503 service_unavailable`, and expose only `secret_configured`
+
 ## Requirement: can_use независим от report ACL и не обходится ролью
 `connection` SHALL быть зоной данных: `report_acl` и `connection_acl.can_use` независимы. Authoring save/preview SHALL требовать `can_use`; published `kind=view` SHALL требовать `can_view` и SHALL NOT требовать `can_use`. Role admin SHALL NOT обходить applicable ACL (`docs/SECURITY.md` SI-01, SI-02; `docs/API.md` guard order).
 
