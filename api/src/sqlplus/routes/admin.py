@@ -25,7 +25,7 @@ from sqlplus.app import ApiError, UTF8JSONResponse, api_error
 from sqlplus.cursors import CursorInvalid
 from sqlplus.db import assist_connection
 from sqlplus.keys import decode_master_key
-from sqlplus.routes.base import Op, stub_router
+from sqlplus.routes.base import BIGINT_REGEX, Op, stub_router
 from sqlplus.secrets import (
     Keyring,
     SecretsUnavailable,
@@ -201,6 +201,53 @@ class PatchConnectionRequest(BaseModel):
         return self
 
 
+_ACL_ROLE = Literal["admin", "author", "viewer"]
+
+
+class ConnectionAclEntry(BaseModel):
+    """Strict wire form shared by the admin connection ACL endpoints."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    role: _ACL_ROLE | None
+    user_id: StrictStr | None
+    can_use: StrictBool
+
+    @field_validator("user_id")
+    @classmethod
+    def _user_id_is_wire_bigint(cls, value: str | None) -> str | None:
+        if value is not None and re.fullmatch(f"(?:{BIGINT_REGEX})", value) is None:
+            raise ValueError("invalid ACL user id")
+        return value
+
+    @model_validator(mode="after")
+    def _one_principal(self) -> ConnectionAclEntry:
+        if (self.role is None) == (self.user_id is None):
+            raise ValueError("ACL entry needs exactly one principal")
+        return self
+
+
+class PutConnectionAclRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    entries: list[ConnectionAclEntry]
+
+    @model_validator(mode="after")
+    def _principals_are_unique(self) -> PutConnectionAclRequest:
+        principals: set[tuple[str, str]] = set()
+        for entry in self.entries:
+            principal = (
+                ("role", entry.role)
+                if entry.role is not None
+                else ("user_id", entry.user_id)
+            )
+            assert principal[1] is not None
+            if principal in principals:
+                raise ValueError("duplicate ACL principal")
+            principals.add(principal)
+        return self
+
+
 def _connection_mapping(
     row: Any, columns: tuple[str, ...] = _CONNECTION_COLUMNS
 ) -> dict[str, object]:
@@ -275,6 +322,46 @@ async def _fetch_connection(
     )
     row = await cursor.fetchone()
     return None if row is None else _connection_mapping(row)
+
+
+async def _connection_acl_entries(
+    conn: Any, connection_id: int
+) -> list[dict[str, object]]:
+    cursor = await conn.execute(
+        "SELECT role, user_id, can_use FROM connection_acl "
+        "WHERE connection_id = %(connection_id)s "
+        "ORDER BY (role IS NULL), "
+        "CASE role WHEN 'admin' THEN 0 WHEN 'author' THEN 1 WHEN 'viewer' THEN 2 "
+        "ELSE 3 END, user_id",
+        {"connection_id": connection_id},
+    )
+    return [
+        {
+            "role": row[0],
+            "user_id": None if row[1] is None else str(row[1]),
+            "can_use": bool(row[2]),
+        }
+        for row in await cursor.fetchall()
+    ]
+
+
+async def _validate_acl_users(conn: Any, entries: list[ConnectionAclEntry]) -> None:
+    user_ids = {int(entry.user_id) for entry in entries if entry.user_id is not None}
+    if not user_ids:
+        return
+    cursor = await conn.execute(
+        "SELECT id FROM app_user WHERE id = ANY(%(user_ids)s)",
+        {"user_ids": list(user_ids)},
+    )
+    found = {int(row[0]) for row in await cursor.fetchall()}
+    if found != user_ids:
+        raise api_error(400)
+
+
+def _connection_acl_response(
+    connection_id: int, entries: list[dict[str, object]]
+) -> dict[str, object]:
+    return {"connection_id": str(connection_id), "entries": entries}
 
 
 async def _reserve_connection_id(conn: Any) -> int:
@@ -605,6 +692,56 @@ async def patch_connection(
     return UTF8JSONResponse(_connection_dto(patched))
 
 
+async def get_connection_acl(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_role("admin"))],
+) -> Response:
+    del principal
+    connection_id = int(request.path_params["connection_id"])
+    async with assist_connection(request.app.state.assist_pool) as conn:
+        row = await _fetch_connection(conn, connection_id)
+        if row is None:
+            raise api_error(404)
+        entries = await _connection_acl_entries(conn, connection_id)
+    return UTF8JSONResponse(_connection_acl_response(connection_id, entries))
+
+
+async def put_connection_acl(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_role("admin"))],
+) -> Response:
+    del principal
+    body = await read_strict_body(request, PutConnectionAclRequest)
+    connection_id = int(request.path_params["connection_id"])
+    entries: list[dict[str, object]] | None = None
+    async with (
+        assist_connection(request.app.state.assist_pool) as conn,
+        conn.transaction(),
+    ):
+        row = await _fetch_connection(conn, connection_id, lock=True)
+        if row is None:
+            raise api_error(404)
+        await _validate_acl_users(conn, body.entries)
+        await conn.execute(
+            "DELETE FROM connection_acl WHERE connection_id = %(connection_id)s",
+            {"connection_id": connection_id},
+        )
+        for entry in body.entries:
+            await conn.execute(
+                "INSERT INTO connection_acl (connection_id, role, user_id, can_use) "
+                "VALUES (%(connection_id)s, %(role)s, %(user_id)s, %(can_use)s)",
+                {
+                    "connection_id": connection_id,
+                    "role": entry.role,
+                    "user_id": None if entry.user_id is None else int(entry.user_id),
+                    "can_use": entry.can_use,
+                },
+            )
+        entries = await _connection_acl_entries(conn, connection_id)
+    assert entries is not None
+    return UTF8JSONResponse(_connection_acl_response(connection_id, entries))
+
+
 async def test_connection(
     request: Request,
     principal: Annotated[Principal, Depends(require_role("admin"))],
@@ -695,5 +832,7 @@ router = stub_router(
         ("PATCH", CONNECTION): patch_connection,
         ("POST", f"{CONNECTION}/test"): test_connection,
         ("POST", f"{CONNECTION}/grant-audit"): audit_connection,
+        ("GET", f"{CONNECTION}/acl"): get_connection_acl,
+        ("PUT", f"{CONNECTION}/acl"): put_connection_acl,
     },
 )

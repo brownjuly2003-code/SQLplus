@@ -12,7 +12,7 @@ import hashlib
 import hmac
 import re
 import secrets
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -233,14 +233,31 @@ class SessionGuard:
 require_session = SessionGuard()
 
 
-def require_role(*roles: str) -> Callable[[Request], Awaitable[Principal]]:
-    """Role gate: 403 denied without target data; runs after session + CSRF."""
+GuardStage = Callable[[Request, Principal], Awaitable[None]]
 
-    async def _role_gate(request: Request) -> Principal:
+
+def require_guard(
+    *roles: str, stages: Sequence[GuardStage] = ()
+) -> Callable[[Request], Awaitable[Principal]]:
+    """Build one accepted guard: session, CSRF, role, stages, then refresh."""
+    if not roles:
+        raise ValueError("require_guard needs at least one role")
+
+    async def _guard(request: Request) -> Principal:
+        if getattr(request.state, "guard_accepted", False):
+            raise RuntimeError("a request may accept only one composed guard")
         principal = await require_session_stages(request)
         if principal.role not in roles:
             raise access_denied()
+        for stage in stages:
+            await stage(request, principal)
         await _refresh_idle(request, principal)
+        request.state.guard_accepted = True
         return principal
 
-    return _role_gate
+    return _guard
+
+
+def require_role(*roles: str) -> Callable[[Request], Awaitable[Principal]]:
+    """Role-only composed guard that refreshes only on acceptance."""
+    return require_guard(*roles)

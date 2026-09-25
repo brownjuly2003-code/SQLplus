@@ -118,6 +118,109 @@ unopenable secret is `503 service_unavailable` with
 - **WHEN** вызывают `PUT /api/v1/reports/{slug}/draft`
 - **THEN** author получает HTTP 200; viewer получает HTTP 403 и `error_class=denied`; порядок role → resource → connection сохранён, connection lookup на viewer не вызван
 
+## Requirement: admin connection ACL строго заменяется и возвращается канонически
+`GET` и `PUT /api/v1/admin/connections/{connection_id}/acl` доступны только
+после `session → [CSRF для PUT] → role admin`. `PUT` принимает строго
+`{"entries": ConnectionAclEntry[]}` и целиком заменяет ACL в одной assist
+transaction: connection row блокируется `FOR UPDATE`, старые entries удаляются
+и новые вставляются. `ConnectionAclEntry` содержит ровно `role` (`admin`,
+`author` или `viewer`) **либо** `user_id` (канонический положительный bigint
+string существующего user), и обязательный boolean `can_use`; оба, ни одного,
+лишние поля, duplicate principal в request или неизвестный user дают
+`400 invalid_request` без изменения ACL. Empty list допустим. `GET` и успешный
+`PUT` возвращают `{connection_id,entries}`; entries всегда упорядочены role
+(`admin`, `author`, `viewer`), затем user principal по числовому `user_id`.
+ACL management не зависит от `is_active`. Unknown connection на этих admin
+endpoints даёт `404`.
+
+### Scenario: admin ACL — round trip, fixed order, replacement и empty list
+- **GIVEN** admin и active либо inactive connection с role и user principals
+- **WHEN** admin PUTs unordered entries, GETs их, заменяет подмножество и PUTs
+  empty list
+- **THEN** оба success response имеют canonical order; principal, отсутствующий
+  в replacement, исчезает; empty list сохраняется и GET/PUT inactive connection
+  также дают `200`
+
+### Scenario: admin ACL — invalid body не меняет ACL
+- **GIVEN** connection с исходным ACL
+- **WHEN** admin PUTs duplicate principal, unknown user, both/neither principal,
+  role вне enum, JSON number/non-canonical/zero/out-of-range `user_id` либо
+  extra/malformed field
+- **THEN** response `400 invalid_request`, а последующий GET возвращает
+  неизменённый ACL
+
+### Scenario: admin ACL — session, CSRF и role предшествуют row lookup
+- **GIVEN** admin, author и viewer sessions и известная либо unknown connection
+- **WHEN** они GET/PUT ACL, включая PUT author/viewer без `X-CSRF-Token`
+- **THEN** GET/PUT author/viewer с valid CSRF дают `403 denied`; PUT без CSRF
+  даёт `403 csrf` до role; valid admin request к unknown id даёт `404`
+
+## Requirement: connection can_use является четвёртой fail-closed стадией guard
+Reusable `connection_acl.can_use` читает connection `is_active` и matching ACL
+в одном statement/snapshot и разрешает только active connection, у которого
+есть `can_use=true` entry с `user_id=actor` **или** `role=actor.role`.
+`can_use=false` не является deny entry: он ничего не grant/revoke; совпадение
+по второму principal остаётся effective. Admin bypass отсутствует. Factory
+dependency принимает request-to-connection-id extractor (sync или async), не
+открывает target. Она строит одну composed dependency с порядком `session →
+CSRF → role → resource stages` в заданном порядке `→ connection can_use`.
+Extractor может читать cached request body. Роль обязательна при создании
+factory.
+
+Idle window обновляется ровно один раз, только после принятия всех стадий.
+Отказ на session, CSRF, role, resource или connection стадии не меняет
+`last_seen_at` и `idle_expires_at` (SECURITY §5.2). Второй composed guard в
+одном request является programming error и fail-closed отвечает `500 internal`.
+Вне `/admin/*` unknown id, inactive
+connection, active connection без matching entry и active connection только с
+matching `can_use=false` неотличимы: все дают одинаковый `403 denied` envelope
+без target data и без target/pool attempt.
+
+### Scenario: can_use — любой effective principal разрешает доступ
+- **GIVEN** author с matching user entry, matching role entry или обоими
+- **WHEN** test-only guarded route получает connection id
+- **THEN** каждый вариант даёт `200`; revoke одного из двух matching entries
+  сохраняет доступ через другой и target не открывается
+
+### Scenario: can_use — четыре отказа не создают oracle
+- **GIVEN** unknown id, inactive connection с matching true entry, active
+  connection без entry и active connection только с matching false entry
+- **WHEN** author вызывает guarded route для каждого id
+- **THEN** каждый ответ `403 denied` имеет одинаковый envelope, а target pool
+  counter и registry остаются без изменений
+
+### Scenario: can_use — ACL зоны и admin bypass отсутствуют
+- **GIVEN** author имеет `can_use` только connection A, а admin не имеет entry
+- **WHEN** author вызывает route для A и B, а admin — для B
+- **THEN** author получает `200` для A и `403 denied` для B; admin также
+  получает `403 denied`, и B не открывается
+
+### Scenario: can_use — role и resource stage short-circuit до ACL
+- **GIVEN** viewer с matching `can_use`, author и recording resource stage с
+  spy на ACL function
+- **WHEN** viewer вызывает route, role которой допускает только author/admin,
+  либо resource stage author route отказывает/принимает
+- **THEN** viewer получает `403 denied`, ACL spy не вызван и target не открыт;
+  при resource отказе порядок log равен только `[resource]`, а при принятии —
+  `[resource, can_use]` и response `200`
+
+### Scenario: can_use — отказ не продлевает idle window
+- **GIVEN** author session с управляемыми часами, unknown, inactive с true
+  entry, no entry, false-only entry и refusing resource stage; также viewer с
+  matching `can_use`
+- **WHEN** после advance author проходит каждый отказ, POST без CSRF, а viewer
+  получает role refusal; затем author проходит allowed control
+- **THEN** каждый отказ сохраняет обе session timestamps без изменений;
+  allowed control единожды задаёт `last_seen_at=now` и
+  `idle_expires_at=min(expires_at, now + 30 minutes)`
+
+### Scenario: can_use — double guard fails closed
+- **GIVEN** author с matching `can_use` и test-only route с composed
+  connection guard и отдельным `require_role`
+- **WHEN** author вызывает route
+- **THEN** response `500 internal`, route никогда не отвечает `200`, а target
+  counter и registry не меняются
+
 ## Requirement: target role минимальна, grant audit не объявляет unsafe safe
 Target role SHALL иметь минимальные `CONNECT`, `USAGE`, `SELECT`; `TEMP` и default `EXECUTE` на user functions SHALL быть отозваны. Grant audit SHALL перечислять effective grants и flags; write capability SHALL давать `write_capability_warning=true` и SHALL NOT быть ложным reject (`docs/SECURITY.md` SI-03; `docs/DATA_MODEL.md` Grant audit).
 
