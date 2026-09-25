@@ -23,8 +23,90 @@
 
 ## Requirement: bind rewrite не исполняет `:name` внутри литералов
 `:name` внутри quote, comment и dollar-quote SHALL оставаться литералом. Только настоящий bind SHALL подменяться. Подмена значения bind строкой SQL SHALL NOT менять AST (`docs/EXEC_PIPELINE.md` §2).
+`parse_sql` и `bind_sql` сохраняют один и тот же author text, различаясь только
+своими placeholder-формами и экранированием `%` для psycopg. Продолжение
+строкового литерала с `--` comment SHALL отклоняться с
+`string_continuation_comment_not_supported` на первом `--`: PostgreSQL 16 его
+допускает, но pglast 8.4 не парсит его, поэтому библиотека fail-closed и не
+переписывает comment перед AST-проверкой. Quote continuation применяется только
+к строковым литералам, а не к quoted identifiers.
 
 ### Scenario: SEC-S3A-04 — bind в quote/comment не становится statement
 - **GIVEN** SQL содержит `:name` в quote/comment/dollar quote и настоящий bind рядом
 - **WHEN** подменяют значение настоящего bind строкой SQL и выполняют preview
 - **THEN** HTTP 200 с bind semantics; literal/comment unchanged; injected text не меняет AST и не выполняется; `run.status=succeeded` либо preview trailer без `sql_rejected`
+
+### Scenario: library part — comment в string continuation fail-closed
+- **GIVEN** continuation строкового литерала содержит `--` comment перед
+  следующей quoted частью
+- **WHEN** библиотека готовит SQL для AST
+- **THEN** она даёт `SQLRejected` с
+  `message_key=string_continuation_comment_not_supported` и position первого
+  `--`, сохраняя оба rendered forms без пред-AST rewrite
+
+### Scenario: library part — comment между quoted identifiers не continuation
+- **GIVEN** quoted identifiers разделены comment и newline
+- **WHEN** библиотека готовит SELECT
+- **THEN** SQL принимается как identifiers, без continuation-диагностики
+
+## Requirement: публичный результат библиотеки токенизации и валидации
+
+Чистая библиотека `sqlplus.sqlcheck` SHALL принимать `sql_text` и
+case-sensitive mapping имён параметров на canonical `pg_type` v1. Успешный
+`validate_sql` SHALL возвращать `TokenizedSQL` с `bind_sql`, `parse_sql`,
+`ordered_names`, `occurrences`, `bind_position_map` и `parse_position_map`.
+`ordered_names` содержит уникальные имена в порядке первого появления;
+каждая occurrence содержит `name`, 1-based ordinal и UTF-8 byte
+полуинтервал исходного `:name`. `bind_sql` использует
+`CAST(%(name)s AS <pg_type>)`, `parse_sql` — тот же `CAST($ordinal AS
+<pg_type>)`, а canonical type разрешён только из v1 allowlist.
+
+Каждая position map SHALL переводить byte offset rendered SQL обратно в byte
+offset авторского SQL. Все байты generated CAST указывают на source `:`,
+второй байт escaped `%%` — на author `%`; terminal `;` и trailing trivia
+отсутствуют в обеих rendered формах и отражены в `removed_source_ranges`.
+
+### Scenario: library part — renderer сохраняет bind contract
+- **GIVEN** валидный SELECT с repeated bind, `%`, Unicode и terminal trivia
+- **WHEN** библиотека строит обе rendered формы
+- **THEN** unique order, typed CAST, occurrence ordinals и byte maps совпадают
+  с авторским SQL; terminal trivia не входит в rendered SQL
+
+## Requirement: единая безопасная ошибка library SQL rejection
+
+Любой lexical, metadata, parse или AST reject SHALL поднимать единственный
+`SQLRejected`. Его `details` содержит wire-поля `message_key` и `position`,
+где `position` — `{byte, line, column}` исходного author SQL или `null` ровно
+в случаях без location у pglast 8.4. Только
+`parameter_metadata_missing` и `parameter_metadata_unused` дополнительно
+содержат `parameter_name`: первый — имя первой отсутствующей occurrence и её
+position, второй — наименьшее по code point неиспользованное имя и
+`position=null`. `byte` является 0-based UTF-8 offset, а `line` и `column` —
+1-based Unicode coordinates, как в `docs/API.md`. `str()` и `repr()` ошибки,
+а также библиотечные логи SHALL NOT содержать author SQL или parameter values.
+
+### Scenario: library part — reject имеет API-safe details
+- **GIVEN** SQL с deny-listed функцией после Unicode текста, и отдельный EOF
+  parse error
+- **WHEN** библиотека отклоняет оба ввода
+- **THEN** первый reject содержит mapped author position, второй — `null`, а
+  ни marker SQL, ни значение parameter не попадают в exception text или logs
+
+### Scenario: library part — missing metadata возвращает parameter_name
+- **GIVEN** `SELECT :missing` и пустой mapping metadata
+- **WHEN** библиотека отклоняет SQL
+- **THEN** `details` содержит `message_key=parameter_metadata_missing`,
+  position первой occurrence и `parameter_name="missing"`
+
+### Scenario: library part — unused metadata возвращает parameter_name
+- **GIVEN** SQL без bind и mapping с несколькими неиспользованными именами
+- **WHEN** библиотека отклоняет SQL
+- **THEN** `details` содержит `message_key=parameter_metadata_unused`,
+  `position=null` и наименьшее по code point `parameter_name`
+
+### Scenario: library part — ParseError после multibyte текста сохраняет author position
+- **GIVEN** синтаксическая ошибка находится после Cyrillic, supplementary-plane
+  либо другого multibyte текста, и отдельный parse error находится в EOF
+- **WHEN** библиотека преобразует `ParseError` pglast 8.4 в `SQLRejected`
+- **THEN** position указывает на author token с 0-based UTF-8 byte offset и
+  1-based Unicode line/column, а EOF error имеет `position=null`
