@@ -1,41 +1,46 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-09-24. S2c3 закрыт коммитом `08182aa`: admin API
-подключений (create, list, get, patch, test, grant-audit) и общий курсор
-списков D11 (`sqlplus.cursors`). Push в `origin/main` сделан. С 24.09 по
-указанию владельца доступен только Codex: писатель `terra-xhigh`,
-ревьюер `codex`. MyFlow в фазе READY: закрыто 25 задач, открыто 2 (S2c4,
-S3a). В detail S2c4 и S3a дописаны дополнения после S2c3. Следующая
-задача — S2c4. Набросок разбиения S3b на пять задач лежит в
-`.myflow/orchestrator/S3b-split-outline.md` (вне Git).
+Обновлено 2026-09-25. S2c4 закрыт коммитом `66e1232`, push в
+`origin/main` сделан. В нём:
+- ACL подключений в admin API;
+- составной guard `sessions.require_guard`;
+- стадия `connection_acl.require_connection_use` для следующих слайсов.
+
+С 24.09 по указанию владельца доступен только Codex: писатель
+`terra-xhigh`, ревьюер `codex`. MyFlow в фазе READY: закрыто 26 задач,
+открыта одна (S3a). Следующая задача — S3a, заметка писателю готова:
+`.myflow/orchestrator/note-s3a.md`. Набросок разбиения S3b на пять задач
+лежит в `.myflow/orchestrator/S3b-split-outline.md` (вне Git).
 
 ## Как продолжить
 
 Команды — из `D:\SQLplus`, `MF = python C:/Users/uedom/.claude/skills/myflow_new/scripts/myflow_new.py`.
 
 1. `$MF continue` — сверить фазу (ожидается READY, открытого слайса нет).
-2. S2c4: `$MF next --new-turn --task S2c4`. Detail дополнен дважды.
-   - После S2c2:
-     - где лежит счётчик connect;
-     - `can_use` не вызывает `sqlplus.targets`.
-   - После S2c3 (`.myflow/orchestrator/s2c4-addendum-s2c3.md`):
-     - хелперы `routes/admin.py`;
-     - порядок блокировок: ACL PUT берёт только строку, без maintenance lock;
-     - строки подключений для проверок зависимости вставлять SQL-ом;
-     - почему проверка счётчика под заглушками ничего не доказывает
-       (F-S2c3-3);
-     - в `test_endpoint_stubs.py` менять только две строки ACL.
-3. S3a: зависимостей от S2c2 и S2c3 нет, так и записано в detail.
-   Прежде чем сдавать слайс в `done`, сверить тесты писателя со списком
-   тестов в detail. На S2c3 terra вернул exit 0, реализовав 3 теста из
-   примерно 25. Недостающее отправлять через `writer --note-file`.
+2. S3a: `$MF next --new-turn --task S3a`. Писателя запускать сразу с
+   `--note-file .myflow/orchestrator/note-s3a.md`. В заметке:
+   - полный список тестов за один заход и чек-лист «тест → функция»;
+   - новые правила — отдельными `## Requirement:` со сценариями, без прозы
+     внутри существующих требований;
+   - фикстура `reporting.pg_notify`: снимок, восстановление, сверка со
+     снимком, без PUBLIC и `ALTER DEFAULT PRIVILEGES`;
+   - позиции в символах, проверка на кириллице и символе вне BMP.
+   Detail сверен после S2c2, S2c3 и S2c4: зависимостей от них нет.
+3. Прежде чем сдавать слайс в `done`, сверить тесты писателя со списком
+   тестов в detail. Terra с первого захода делает часть списка: на S2c3
+   3 теста из примерно 25, на S2c4 без сценариев в спеке. Недостающее
+   отправлять через `writer --note-file`.
 4. Писатель — `terra-xhigh` (gpt-5.6-terra через Codex companion). С
    24.09 владелец: «сейчас доступен только кодекс». Запуск:
    `$MF writer --task <T> --prompt .myflow/writer/<T>.md --use terra-xhigh
    --reason-file .myflow/orchestrator/reason-writer-terra.txt
    [--note-file <файл>] --detach`.
    Ремонт на S2c2 занимал около 9 мин. На S2c3 основной заход длился
-   48 мин, доработка по заметке — 39 мин, ремонт — 23 мин.
+   48 мин, доработка по заметке — 39 мин, ремонт — 23 мин. На S2c4 —
+   16, 11 и 30 мин. Ремонт на 30 мин почти упирается в таймаут Monitor,
+   поэтому Monitor перевооружать.
+   - В песочнице Codex `test_auth_session.py` может выдавать F и E без
+     traceback. Перед `done` прогнать такие файлы локально.
    - В песочнице Codex у писателя не стартует `uv run` (запрет на
      глобальный кэш uv). Тесты он гоняет через `api\.venv\Scripts\python.exe
      -m pytest`, а решает гейт в `done`.
@@ -50,7 +55,7 @@ S3a). В detail S2c4 и S3a дописаны дополнения после S2c
    --reason-file .myflow/orchestrator/reason-review-codex-terra.txt
    --detach`. Причину передавать файлом: слово codex после `;` или `|`
    guard считает вызовом CLI. Проход на S2c2 шёл 6–13 мин, на S2c3 —
-   2,5–4,5 мин. Codex сам
+   2,5–4,5 мин, на S2c4 — 7,5 и 2 мин. Codex сам
    воспроизводит находки на PostgreSQL. Прежде чем чинить, повторить его
    сценарий своей пробой.
 6. Ожидание job — Monitor с фильтром по колонке статуса:
@@ -67,7 +72,7 @@ S3a). В detail S2c4 и S3a дописаны дополнения после S2c
    `/c/Users/uedom/AppData/Local/Programs/Python/Python313` и его
    `Scripts`, `/c/Program Files/nodejs`, `/c/Users/uedom/.local/bin`,
    `/c/Windows/System32`, `/c/Windows`.
-8. Порядок: S2c4 → S3a. Затем завести S3b1–S3b5 по
+8. Порядок: S3a. Затем завести S3b1–S3b5 по
    наброску: полный detail каждой задачи — до `task-add`, открытые
    вопросы наброска закрыть в detail. Дальше по графу `plan.md`: S4a,
    S5a, S5b, S4b, S6a, S6b, S7a, S7b, S8, S9, S10, S12, S13, S14a, S14b,
@@ -91,6 +96,53 @@ S3a). В detail S2c4 и S3a дописаны дополнения после S2c
     - Скрипт сверяет pid из `broker.json` с `--cwd`. Если идёт задача
       companion для SQLplus, он отказывается. Он печатает, сколько памяти
       освободилось. Следующий job Codex поднимет брокер заново.
+    - Ночью 25.09 после гашения нашего брокера остались 25 пар
+      `colab_mcp_guard` (~1,9 ГБ). У каждой мёртвый прямой родитель, а
+      живые `codex.exe` принадлежат брокерам Auto_BI_new, RAG_new и
+      NL_SQL_new. Надёжно отнести пару к нашей сессии нельзя, поэтому их
+      не трогали.
+
+## S2c4: результат
+
+- Эндпоинты:
+  - `GET` и `PUT /api/v1/admin/connections/{connection_id}/acl`;
+  - guard: session → CSRF на PUT → `require_role("admin")`;
+  - неизвестное подключение даёт 404;
+  - неактивное подключение ACL править не мешает.
+- PUT:
+  - строгая полная замена в одной транзакции (строка `FOR UPDATE`,
+    DELETE, INSERT);
+  - в записи ровно один principal: роль или каноничная строка `user_id`
+    существующего пользователя;
+  - порядок ответа фиксирован: роли admin, author, viewer, затем
+    пользователи по id.
+- `can_use`:
+  - один запрос к assist;
+  - запись `can_use=false` ничего не даёт и не отнимает;
+  - обхода для admin нет;
+  - target не открывается.
+- Нет oracle. Вне `/admin` одинаковый 403 `denied` получают:
+  - неизвестный id;
+  - неактивное подключение;
+  - подключение без записи;
+  - подключение только с записью false.
+- Составной guard `sessions.require_guard(*roles, stages)`:
+  - порядок: session → CSRF → роль → стадии по порядку;
+  - idle-окно продлевается один раз, после всех стадий (SECURITY §5.2,
+    F-S2c4-1);
+  - `require_role` — тот же guard без стадий;
+  - второй guard в одном запросе даёт 500.
+- Для S4a, S4b и S3b: `connection_acl.require_connection_use(extract,
+  *roles, resource_stages=(...))`.
+  - Порядок: роль → ACL ресурса (`can_edit`, `can_publish`) →
+    `can_use`.
+  - Extractor бывает sync или async. Может читать закешированное тело
+    запроса.
+- Спеки: 93 требования, 156 сценариев (было 91 и 147).
+- Тесты: `api/tests/test_connection_acl_s2c4.py` — 11 тестов, во всём
+  `api/` — 634. Полный гейт зелёный на дереве `00012d633f`.
+- Ревью: 2 прохода Codex, находок 1 → 0.
+- Подробности — `.myflow/summary-S2c4.md`.
 
 ## S2c3: результат
 
@@ -700,7 +752,7 @@ S2b (plan.md) разбит на три задачи. У всех `spec_refs: aut
 
 S2c (plan.md) разбит на четыре задачи, заведены 2026-09-23. У всех
 `spec_refs: connections`, у S2c1 ещё `operations`. Закрыты S2c1
-(`58191ea`), S2c2 (`009b8e1`) и S2c3 (`08182aa`), S2c4 открыта.
+(`58191ea`), S2c2 (`009b8e1`), S2c3 (`08182aa`) и S2c4 (`66e1232`).
 
 - S2c1 — keyring, AEAD-envelope секретов подключений и расширений, CLI
   `sqlplus secrets rotate`.
@@ -808,7 +860,8 @@ S1a4 `cdfa37a`, S1a5 `315b898`, S1aR `cdf060f`, S1b1 `d29ff7c`,
 S1b2 `14af3b7`, S1b3 `5f677d3`, S1b4 `a65fdd0`, S1b5 `0112120`,
 S1c `32850bc`, S1d `5eb108f`, S2a1 `75e5d9a`, S2a2 `6e883bd`,
 S2a3 `3152115`, S2b1 `4a344aa`, S2b2 `c22d47f`, S2b3 `f7d6ab2`,
-S2c1 `58191ea`, S2c2 `009b8e1`, S2c3 `08182aa`. Описание результатов —
+S2c1 `58191ea`, S2c2 `009b8e1`, S2c3 `08182aa`, S2c4 `66e1232`.
+Описание результатов —
 `README.md`.
 
 ## Машины и ограничения
