@@ -1,35 +1,36 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-09-25. S3b0 закрыт коммитом `e0ce1fa`: в dev-группу `api/`
-добавлен `psutil==7.2.2` для RSS-счётчика ACCEPTANCE §7.2. Перед ним
-S3a закрыт коммитом `0964fa1`, push в `origin/main` сделан. В S3a —
-библиотека `sqlplus.sqlcheck`:
-- токенизатор и typed bind renderer (`bind_sql`/`parse_sql`, карты позиций);
-- AST guard на pglast 8.4 с deny-list;
-- единый `SQLRejected` с безопасными details.
+Обновлено 2026-09-25. S3b1 закрыт коммитом `88ade46`, push в
+`origin/main` сделан. В нём:
+- `sqlplus/jcs.py` — единственный RFC 8785 (JCS), сверен с Node;
+- `sqlplus.execution` — входы run: `prepare_parameter_hash` → `create_run` →
+  `adapt_prepared`, бюджет, сортировка, строка run (CAS и reaper).
 
 С 24.09 по указанию владельца доступен только Codex: писатель
-`terra-xhigh`, ревьюер `codex`. MyFlow в фазе READY: закрыто 28 задач,
-открыто пять: S3b1–S3b5. Их detail-файлы лежат в
-`.myflow/orchestrator/S3b1-detail.md` … `S3b5-detail.md`, вне Git.
-Следующая задача — S3b1.
+`terra-xhigh`, ревьюер `codex`. MyFlow в фазе READY: закрыто 29 задач,
+открыто четыре: S3b2–S3b5. Их detail-файлы лежат в
+`.myflow/orchestrator/S3b2-detail.md` … `S3b5-detail.md`, вне Git.
+Следующая задача — S3b2, заметка писателю готова:
+`.myflow/orchestrator/note-s3b2.md`.
 
 ## Как продолжить
 
 Команды — из `D:\SQLplus`, `MF = python C:/Users/uedom/.claude/skills/myflow_new/scripts/myflow_new.py`.
 
 1. `$MF continue` — сверить фазу (ожидается READY, открытого слайса нет).
-2. S3b1: `$MF next --new-turn --task S3b1`. Писателя запускать сразу с
-   `--note-file .myflow/orchestrator/note-s3b1.md`. В заметке:
+2. S3b2: `$MF next --new-turn --task S3b2`. Писателя запускать сразу с
+   `--note-file .myflow/orchestrator/note-s3b2.md`. В заметке:
    - полный список тестов за один заход и чек-лист «пункт → тест»;
-   - решения оркестратора: модуль `sqlplus/jcs.py`, NFC один раз для
-     хэша и bind, bounding до хэша, грамматика bigint/numeric без
-     exponent, сравнение `allowed_values`, ошибки бюджета, `page_size`
-     обрезается до `row_cap - offset`.
-   Те же решения дописаны в detail S3b1 (`task-edit --detail-append`),
-   поэтому ревьюер их видит. Числовые векторы JCS сверять через Node
-   (`String(<число>)`).
-   Затем S3b2–S3b5 по порядку.
+   - имена API S3b1, на которые опираться (`sqlplus.jcs`,
+     `EffectiveBudget`, `RunSortItem`, `adapt_prepared`);
+   - решения: таблица OID с проверкой по `pg_type` в тесте, скрипт
+     `tools/descriptor_fingerprint.py` для iMac, `set_config(…, true)` с
+     bind, имя курсора `sqlplus_<hex trace_id>`, fixture функции без
+     EXECUTE по образцу S3a.
+   Решения из заметки перед запуском дописать в detail S3b2
+   (`task-edit --detail-append`), чтобы их видел ревьюер. После ремонта
+   делать так же: каждое решение ремонта сразу дописывать в detail.
+   Затем S3b3–S3b5 по порядку.
 3. Прежде чем сдавать слайс в `done`, сверить тесты писателя со списком
    тестов в detail. Terra с первого захода делает часть списка: на S2c3
    3 теста из примерно 25, на S2c4 без сценариев в спеке. Недостающее
@@ -41,9 +42,16 @@ S3a закрыт коммитом `0964fa1`, push в `origin/main` сделан.
    [--note-file <файл>] --detach`.
    Ремонт на S2c2 занимал около 9 мин. На S2c3 основной заход длился
    48 мин, доработка по заметке — 39 мин, ремонт — 23 мин. На S2c4 —
-   16, 11 и 30 мин. На S3a заходы писателя шли 17; 5,5; 11 и 13 мин.
+   16, 11 и 30 мин. На S3a заходы писателя шли 17; 5,5; 11 и 13 мин,
+   на S3b1 — 36; 14; 3,7 и 4,3 мин.
    При свободной памяти меньше 1 ГБ полный гейт медленнее: на S3b0
-   api-pytest шёл 1129 с вместо 571.
+   api-pytest шёл 1129 с вместо 571. На S3b1 — 334 с.
+   - Память съедают осиротевшие пары `colab_mcp_guard`: по паре на
+     каждый запуск Codex, 35 пар и 2,7 ГиБ на 25.09. Скрипт teardown их
+     только считает. Не убивать: назначение не выяснено, часть чужая.
+   - Писатель считает файлы тестов, созданные в этом же слайсе,
+     «существующими» и не правит их. В заметке к ремонту прямо писать,
+     что они принадлежат слайсу.
    Ремонт на 30 мин почти упирается в таймаут Monitor, поэтому Monitor
    перевооружать.
    - В песочнице Codex `test_auth_session.py` может выдавать F и E без
@@ -83,7 +91,7 @@ S3a закрыт коммитом `0964fa1`, push в `origin/main` сделан.
    `/c/Users/uedom/AppData/Local/Programs/Python/Python313` и его
    `Scripts`, `/c/Program Files/nodejs`, `/c/Users/uedom/.local/bin`,
    `/c/Windows/System32`, `/c/Windows`.
-8. Порядок: S3b1, S3b2, S3b3, S3b4, S3b5 (все заведены). В S3b2
+8. Порядок: S3b2, S3b3, S3b4, S3b5 (все заведены). В S3b2
    оркестратор сам запускает `tools/`-скрипт дескриптора на iMac
    (PostgreSQL на 5433) и сверяет fingerprint, писатель по ssh не ходит.
    Дальше по графу `plan.md`: S4a, S5a, S5b, S4b, S6a, S6b, S7a, S7b, S8,
@@ -114,6 +122,34 @@ S3a закрыт коммитом `0964fa1`, push в `origin/main` сделан.
       живые `codex.exe` принадлежат брокерам Auto_BI_new, RAG_new и
       NL_SQL_new. Надёжно отнести пару к нашей сессии нельзя, поэтому их
       не трогали.
+
+## S3b1: результат
+
+Коммит `88ade46`, push сделан. Полный gate зелёный, в `api/` 959 тестов.
+
+- `api/src/sqlplus/jcs.py`: `canonicalize(value) -> str`,
+  `sha256_hex(value) -> str`, `JCSRejected`. Только его использовать для
+  fingerprint и seal-хэшей.
+- `api/src/sqlplus/execution/`, модули:
+  - `parameters`: `prepare_parameter_hash`, `adapt_prepared`,
+    `adapt_parameters`, `InvalidParameter`, `ParameterSpec`;
+  - `budget`: `resolve_budget`, `EffectiveBudget`, `InvalidRequest`;
+  - `sorting`: `normalize_sort`, `RunSortItem`, `RevisionColumn`,
+    `SortContractItem`;
+  - `runs`: `create_run`, `finish_run`, `reap_runs`, `AssistUnavailable`.
+- Тесты: `test_execution_s3b1.py`, `test_execution_s3b1_repair1.py` (105).
+
+Решения слайса — в `.myflow/summary-S3b1.md` и в `docs/specs/execution.md`.
+Главные:
+- NFC один раз для хэша и bind;
+- bounding до хэша;
+- грамматики bigint и numeric без exponent;
+- timestamptz по RFC 3339, не больше 6 знаков дроби;
+- `page_size` обрезается до остатка;
+- закрытое или broken соединение assist — `AssistUnavailable`, открытая
+  транзакция вызывающего — programming error.
+
+Ревью Codex: находок по проходам 7 → 1 → 0, максимальная severity 8 → 6 → 0.
 
 ## S3a: результат
 
@@ -924,7 +960,7 @@ S1b2 `14af3b7`, S1b3 `5f677d3`, S1b4 `a65fdd0`, S1b5 `0112120`,
 S1c `32850bc`, S1d `5eb108f`, S2a1 `75e5d9a`, S2a2 `6e883bd`,
 S2a3 `3152115`, S2b1 `4a344aa`, S2b2 `c22d47f`, S2b3 `f7d6ab2`,
 S2c1 `58191ea`, S2c2 `009b8e1`, S2c3 `08182aa`, S2c4 `66e1232`,
-S3a `0964fa1`, S3b0 `e0ce1fa`.
+S3a `0964fa1`, S3b0 `e0ce1fa`, S3b1 `88ade46`.
 Описание результатов —
 `README.md`.
 
