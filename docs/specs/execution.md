@@ -50,6 +50,11 @@ Structured logs и `run` SHALL NOT содержать parameter values, result c
 - **WHEN** выполняют run и собирают DB row, error envelope и structured logs
 - **THEN** HTTP 200; sentinel отсутствует; `run.params_hash` заполнен; allowlist логов не содержит parameter values, SQL и cells
 
+### Scenario: SEC-S3B-07 / SI-17 — library part: hash inputs не раскрывает значение
+- **GIVEN** два bounded плоских parameter objects отличаются только distinctive sentinel value
+- **WHEN** library нормализует NFC, вычисляет `params_hash` и создаёт `run`
+- **THEN** hashes различаются; в returned value, exception и allowlisted log record sentinel отсутствует, а `run` содержит только lowercase SHA-256 hash
+
 ## Requirement: обрыв клиента отменяет statement и возвращает пул
 Production watcher SHALL вызывать `await connection.cancel_safe()`. Обрыв сокета SHALL переводить `run.status=cancelled` и `run.error_class=cancelled` за порог `M-CANCEL` (≤ 5 с): statement не active, транзакция закрыта, тот же `connection_id` пул обслуживает control (`docs/EXEC_PIPELINE.md` §9; `docs/ACCEPTANCE.md` §7.3; `docs/EVIDENCE.md` S1b3-3).
 
@@ -62,6 +67,207 @@ Production watcher SHALL вызывать `await connection.cancel_safe()`. Об
 - **GIVEN** normal completion и reaper состязаются за один running row
 - **WHEN** управляемо переставляют порядок compare-and-set
 - **THEN** `GET /runs/{trace_id}` HTTP 200; ровно один terminal outcome (`succeeded`/`failed`/`cancelled`/`aborted`); второй UPDATE не меняет `finished_at`/`error_class`
+
+### Scenario: SEC-S3B-09 — library part: terminal CAS имеет одного победителя
+- **GIVEN** один `running` row и two ordered database transactions для normal completion и reaper
+- **WHEN** сначала выполняют reaper CAS, затем completion CAS, и отдельно в обратном порядке
+- **THEN** ровно один UPDATE возвращает row; проигравший возвращает zero rows и не меняет `finished_at`, counters или `error_class`
+
+## Requirement: parameter adapter принимает только sealed wire forms
+`sqlplus.execution` SHALL принимать плоский object максимум из 100 names и возвращать
+typed mapping для `sqlplus.sqlcheck.validate_sql(...).bind_sql`. Sealed name имеет
+grammar `[A-Za-z_][A-Za-z0-9_]{0,127}` и не имеет prefix `__sqlplus_`; sealed
+`allowed_values` — NFC-normalized scalar list максимум из 1000 entries и 256 KiB
+JCS UTF-8. До hash object
+нормализуется Unicode NFC один раз в keys и string values. Object больше 256 KiB
+UTF-8, non-object получает `invalid_parameter` с `details.name=null`; nested
+object/array, non-finite number и int, не представимый IEEE-754 double exactly,
+lone surrogate string получают тот же class с минимальным name в code-point
+order. Все остальные
+refusals имеют `details.name` parameter name и не содержат value.
+
+### Scenario: parameter adaptation — strict forms, defaults и allowed values
+- **GIVEN** sealed specs для nine `CANONICAL_PARAMETER_TYPES`, optional null,
+  required default и `allowed_values`
+- **WHEN** adapter получает valid edge values и отдельно malformed, out-of-range
+  или wrong JSON forms
+- **THEN** smallint/integer принимают only JSON int in int16/int32 range;
+  bigint принимает `0|-?[1-9][0-9]*` in int64 and numeric принимает
+  `-?(0|[1-9][0-9]*)(\.[0-9]+)?` max 256 chars; both reject JSON number,
+  exponent, plus, whitespace and underscores; boolean is only bool; date is
+  ISO `YYYY-MM-DD`; timestamptz has RFC 3339 offset and is UTC; uuid is lowercase
+  canonical; text/default is at most 64 KiB UTF-8. Missing non-null default fills,
+  explicit null is accepted only for optional, and `numeric` allowed values compare
+  by Decimal value (`"1.0" == "1.00"`), timestamptz by instant, UUID by value and
+  NFC text by code points.
+
+### Scenario: parameter adaptation — deterministic refusal order
+- **GIVEN** raw names include unknown, a missing required spec and a null required spec
+- **WHEN** adapter prepares the request
+- **THEN** it rejects unknown names first, then fills defaults, then rejects missing
+  required names and finally required null; prefix `__sqlplus_` and more than 100
+  contract/request parameters are rejected as `invalid_parameter`
+
+## Requirement: parameter hash preparation is separable from adaptation
+`prepare_parameter_hash(parameters, specs)` SHALL return an immutable NFC effective
+object (with non-null defaults) and its `params_hash` after only whole-object
+bounding. `adapt_prepared(prepared, specs)` SHALL subsequently perform the ordered
+unknown/default/missing-required/required-null/type/allowed-value passes. The
+one-call adapter MAY compose these two public stages.
+
+### Scenario: prepared invalid value retains its audit hash
+- **GIVEN** a bounded parameter object whose value has the wrong sealed type
+- **WHEN** the caller prepares its hash, creates a running run, then adapts it
+- **THEN** preparation succeeds without exposing the value; adaptation returns
+  `invalid_parameter` only after the run has its `params_hash`, and the caller can
+  finish that row as failed with `invalid_parameter`
+
+### Scenario: required passes precede every type pass
+- **GIVEN** required integer parameters `a` and `b`, with `a` null or malformed and
+  `b` absent
+- **WHEN** the prepared object is adapted
+- **THEN** the refusal names `b`; all missing required names are considered before
+  required null, all required null before type adaptation, and each failed pass
+  chooses the smallest name in code-point order
+
+## Requirement: timestamptz wire form is bounded RFC 3339
+The timestamptz adapter SHALL accept only `YYYY-MM-DD` plus `T|t`, `HH:MM:SS`, an
+optional one-to-six-digit fractional part, and `Z|z` or a `+|-HH:MM` offset. It
+checks calendar/time/offset ranges before constructing a datetime and normalizes a
+representable value to UTC. It refuses a space separator, a leap second, offset
+components outside their ranges, a year outside 0001--9999, and fractions longer
+than six digits as `invalid_parameter`.
+
+### Scenario: timestamptz preserves strict accepted and refused boundaries
+- **GIVEN** lower-case `t`/`z`, one and six fraction digits, offsets `+23:59` and
+  `-23:59`, invalid offset minutes, leap second and UTC-overflowing edge values
+- **WHEN** each value is adapted
+- **THEN** each valid representable value is UTC; malformed, over-precise and
+  UTC-overflowing values return `invalid_parameter` with the parameter name
+
+## Requirement: params_hash uses bounded RFC 8785 JCS inputs
+`params_hash` SHALL be lowercase SHA-256 of RFC 8785 JCS UTF-8 from the NFC
+bounded raw parameter object after non-null defaults are inserted and before type
+adaptation. Thus wrong type and unknown scalar values are hashed before their later
+adapter refusal. Bigint/numeric remain their lexical decimal strings in JCS. The
+shared `sqlplus.jcs` covers JSON null/bool/string/number/array/object, sorts object
+keys by UTF-16 code units, emits ES `JSON.stringify` escaping and ES2015 IEEE-754
+number form, and rejects lone surrogates, NaN, infinities and inexact Python ints.
+
+### Scenario: params_hash — canonical JCS is stable and sensitive
+- **GIVEN** RFC 8785 number vectors, keys U+E000 and U+1F600, NFC/NFD equivalent
+  input and the schema object `{"columns":[{"name":"café","pg_type":"text"}]}`
+- **WHEN** the library serializes and hashes them
+- **THEN** number strings follow ES2015, UTF-16 key sorting is used, NFC/NFD and key
+  order produce equal hashes, a changed value produces a different hash, defaults
+  are present, and the schema hash is
+  `54918b6cace34c26268c7fdc784c5a9e17a99ad341d62c68a40910b1dcdbee98`
+
+## Requirement: budget resolution is monotonic and auditable
+The execution library SHALL start with profile defaults, then accept only positive
+connection defaults and sealed revision `budget`/`export_budget` that do not raise
+an already resolved value.
+It stores effective caps/timeouts plus `connection_max_concurrency` and
+`max_concurrent_runs` in the audit object. Runtime accepts only `page_size` for
+view/drill and `timeout_ms` for view. A raised/non-positive/unknown runtime or
+stored budget key is `invalid_request`; offset is an exact int in
+`0..2147483647` and strictly below effective `row_cap`. `page_size` is positive
+and is clamped, rather than rejected, to `row_cap-offset`. Preview and export have
+no client offset: their library offset is fixed at zero. Connection concurrency is
+bounded to `1..32` and user concurrency to `1..16`.
+
+### Scenario: budget resolution — profile, restrictive layers and page derivation
+- **GIVEN** each profile and successively stricter connection, revision and runtime values
+- **WHEN** the library resolves a view, preview, drill and export budget
+- **THEN** it preserves the strictest value; view/drill derive
+  `remaining_row_cap=row_cap-offset`, `result_cap=min(page_size, remaining_row_cap)`
+  and `query_limit=result_cap+1`; export has no page and uses
+  `result_cap=row_cap`, `query_limit=row_cap+1`; preview uses profile page size
+
+### Scenario: budget resolution — raises and invalid pagination are refused
+- **GIVEN** any layer attempts a raise, zero/negative value, invalid offset or
+  runtime key outside the profile allowance
+- **WHEN** the budget is resolved
+- **THEN** it raises `invalid_request` before target contact
+
+## Requirement: every paged profile caps audit page size at row_cap
+After connection and revision restrictions, each non-export profile SHALL store a
+`page_size` no greater than its effective `row_cap`. Preview has no runtime page
+override and uses `min(200, row_cap)`; view and drill also apply the remaining cap
+after offset.
+
+### Scenario: preview page size follows a lowered row cap
+- **GIVEN** preview row_cap is lowered below 200 first by the connection and then by
+  the sealed revision budget
+- **WHEN** the library resolves preview
+- **THEN** `page_size`, `result_cap` and `remaining_row_cap` equal the lowered cap
+
+## Requirement: sort normalization preserves sealed stable suffix
+The execution library SHALL return normalized sort items, not SQL. It accepts at
+most 16 unique client columns only when each exists in immutable
+`revision_column` and is sortable, and only `asc|desc` plus `first|last` enums.
+It removes client occurrences of sealed tie-breaker columns, then appends every
+tie-breaker exactly once in contract order with sealed direction/null placement.
+
+### Scenario: sort normalization — default and stable keys
+- **GIVEN** immutable sortable columns and a default contract with ordinary and
+  tie-breaker columns
+- **WHEN** client sends empty sort, only keys, a key with opposite direction, or
+  ordinary prefix plus a key
+- **THEN** empty sort is the complete default, key-only is the suffix, client key
+  direction/nulls is ignored, ordinary prefix order is preserved and suffix occurs once
+
+### Scenario: sort normalization — invalid shapes fail closed
+- **GIVEN** more than 16 items, duplicate columns, unknown/non-sortable column or invalid enum
+- **WHEN** normalization runs
+- **THEN** every case returns `invalid_parameter` with `details.name="sort"`
+
+## Requirement: run rows are created and terminated by database-owned time
+The execution library SHALL create one committed `running` run row with new UUID
+trace, valid revision/draft target combination, effective budget, `params_hash`
+and lowercase SHA-256 `sql_hash`; view/drill/export receive sealed revision text
+and preview receives saved draft text. One INSERT reads database `clock_timestamp()`
+once and returns `started_at` plus `deadline_at=started_at+overall_timeout_ms`;
+the application auth clock is never used. Unconfirmed insert/commit raises the
+service-unavailable library error after at most one read by the generated trace,
+never a second INSERT. Terminal outcomes use conditional `status='running'` CAS
+only: succeeded with complete/complete_empty/truncated and null class, failed with
+an allowed error class, cancelled/cancelled, or aborted/deadline_reaper.
+
+### Scenario: run lifecycle — create, constraints and every terminal outcome
+- **GIVEN** a migrated fresh assist database and valid run inputs
+- **WHEN** library creates each kind, writes every allowed terminal outcome and
+  separately attempts an invalid target combination
+- **THEN** created row is committed running with `deadline_at > started_at`; each
+  valid outcome writes once; PostgreSQL CHECK constraints reject the invalid row
+
+## Requirement: run creation requires an idle connection and independent recovery
+Before INSERT, `create_run` SHALL require the assist connection transaction status
+to be IDLE. A closed or broken connection, or one whose status is `UNKNOWN`, SHALL
+raise `AssistUnavailable` without inserting; a live connection in another status
+shall raise a programming error without inserting. If commit is not confirmed, it
+SHALL never read the writer connection. It MAY confirm the trace only through the
+separately supplied `recovery_connection()`; without that factory it raises
+`AssistUnavailable`.
+
+### Scenario: failed commit acknowledgement cannot expose an uncommitted run
+- **GIVEN** a caller transaction, an INSERT whose commit acknowledgement fails, and
+  an independent observer connection, and closed or backend-terminated writer
+  connections
+- **WHEN** creation is attempted inside the caller transaction, without recovery,
+  with a separate recovery factory after a lost acknowledgement, and through each
+  unavailable writer connection
+- **THEN** the caller transaction gets a programming error and the observer sees no
+  row; unavailable writers and no-recovery raise `AssistUnavailable`; only the
+  separate recovery factory may return the committed trace
+
+### Scenario: reaper — stable cutoff only advances expired running rows
+- **GIVEN** running rows before, at and after an injected cutoff plus a terminal row
+- **WHEN** reaper reads database operation time once or receives the injected cutoff
+  and performs its parameterized CAS
+- **THEN** only deadline strictly before cutoff becomes `aborted/deadline_reaper`;
+  rows at/after cutoff and terminal rows remain unchanged, and the predicate contains
+  no `clock_timestamp()`
 
 ## Requirement: серия таймаутов восстанавливает тот же пул
 После десяти `error_class=timeout` на одном `connection_id` контрольный короткий run SHALL завершаться `succeeded` через тот же пул за ≤ 10 с без рестарта api (`docs/ACCEPTANCE.md` §7.4).
