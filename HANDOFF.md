@@ -1,31 +1,32 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-09-25. S2c4 закрыт коммитом `66e1232`, push в
-`origin/main` сделан. В нём:
-- ACL подключений в admin API;
-- составной guard `sessions.require_guard`;
-- стадия `connection_acl.require_connection_use` для следующих слайсов.
+Обновлено 2026-09-25. S3a закрыт коммитом `0964fa1`, push в
+`origin/main` сделан. В нём библиотека `sqlplus.sqlcheck`:
+- токенизатор и typed bind renderer (`bind_sql`/`parse_sql`, карты позиций);
+- AST guard на pglast 8.4 с deny-list;
+- единый `SQLRejected` с безопасными details.
 
 С 24.09 по указанию владельца доступен только Codex: писатель
-`terra-xhigh`, ревьюер `codex`. MyFlow в фазе READY: закрыто 26 задач,
-открыта одна (S3a). Следующая задача — S3a, заметка писателю готова:
-`.myflow/orchestrator/note-s3a.md`. Набросок разбиения S3b на пять задач
-лежит в `.myflow/orchestrator/S3b-split-outline.md` (вне Git).
+`terra-xhigh`, ревьюер `codex`. MyFlow в фазе READY: закрыто 27 задач,
+открыто шесть: S3b0 (psutil) и S3b1–S3b5. Их detail-файлы лежат в
+`.myflow/orchestrator/S3b0-detail.md` … `S3b5-detail.md`, вне Git.
+Следующая задача — S3b0.
 
 ## Как продолжить
 
 Команды — из `D:\SQLplus`, `MF = python C:/Users/uedom/.claude/skills/myflow_new/scripts/myflow_new.py`.
 
 1. `$MF continue` — сверить фазу (ожидается READY, открытого слайса нет).
-2. S3a: `$MF next --new-turn --task S3a`. Писателя запускать сразу с
-   `--note-file .myflow/orchestrator/note-s3a.md`. В заметке:
-   - полный список тестов за один заход и чек-лист «тест → функция»;
-   - новые правила — отдельными `## Requirement:` со сценариями, без прозы
-     внутри существующих требований;
-   - фикстура `reporting.pg_notify`: снимок, восстановление, сверка со
-     снимком, без PUBLIC и `ALTER DEFAULT PRIVILEGES`;
-   - позиции в символах, проверка на кириллице и символе вне BMP.
-   Detail сверен после S2c2, S2c3 и S2c4: зависимостей от них нет.
+2. S3b0: `$MF next --new-turn --task S3b0`. Писатель только добавляет
+   `"psutil==7.2.2"` в dev-группу `api/pyproject.toml` и один тест
+   `api/tests/test_rss_protocol.py`. У песочницы писателя нет сети и
+   кэша uv, поэтому после него оркестратор сам запускает
+   `uv lock --directory api`. Затем он проверяет
+   `uv run --directory api --frozen python -c "import psutil"`, и только
+   после этого `done`. `psutil` требует ACCEPTANCE §7.2: это единственный
+   счётчик RSS для `M-MEM-VIEW` в S3b3.
+   Затем S3b1–S3b5 по порядку, заметки писателю не нужны: detail полный,
+   имена публичного API S3a в нём уже есть.
 3. Прежде чем сдавать слайс в `done`, сверить тесты писателя со списком
    тестов в detail. Terra с первого захода делает часть списка: на S2c3
    3 теста из примерно 25, на S2c4 без сценариев в спеке. Недостающее
@@ -37,8 +38,9 @@
    [--note-file <файл>] --detach`.
    Ремонт на S2c2 занимал около 9 мин. На S2c3 основной заход длился
    48 мин, доработка по заметке — 39 мин, ремонт — 23 мин. На S2c4 —
-   16, 11 и 30 мин. Ремонт на 30 мин почти упирается в таймаут Monitor,
-   поэтому Monitor перевооружать.
+   16, 11 и 30 мин. На S3a заходы писателя шли 17; 5,5; 11 и 13 мин.
+   Ремонт на 30 мин почти упирается в таймаут Monitor, поэтому Monitor
+   перевооружать.
    - В песочнице Codex `test_auth_session.py` может выдавать F и E без
      traceback. Перед `done` прогнать такие файлы локально.
    - В песочнице Codex у писателя не стартует `uv run` (запрет на
@@ -55,9 +57,13 @@
    --reason-file .myflow/orchestrator/reason-review-codex-terra.txt
    --detach`. Причину передавать файлом: слово codex после `;` или `|`
    guard считает вызовом CLI. Проход на S2c2 шёл 6–13 мин, на S2c3 —
-   2,5–4,5 мин, на S2c4 — 7,5 и 2 мин. Codex сам
+   2,5–4,5 мин, на S2c4 — 7,5 и 2 мин, на S3a — 4,3 и 3,2 мин. Codex сам
    воспроизводит находки на PostgreSQL. Прежде чем чинить, повторить его
    сценарий своей пробой.
+   - Пробу со слешами писать через Write и собирать слеши через `chr(92)`.
+     Heredoc в Bash теряет один уровень `\\`. На S3a из-за этого проба
+     «опровергла» верную находку F-S3a-3.
+   - Удивительный результат сначала сверить с контрольным случаем.
 6. Ожидание job — Monitor с фильтром по колонке статуса:
    `until $MF job status <id> 2>&1 | grep -Eq 'pid=[0-9]+
    +(done|failed|canceled|interrupted\??)( |$)'; do sleep 30; done`,
@@ -72,11 +78,11 @@
    `/c/Users/uedom/AppData/Local/Programs/Python/Python313` и его
    `Scripts`, `/c/Program Files/nodejs`, `/c/Users/uedom/.local/bin`,
    `/c/Windows/System32`, `/c/Windows`.
-8. Порядок: S3a. Затем завести S3b1–S3b5 по
-   наброску: полный detail каждой задачи — до `task-add`, открытые
-   вопросы наброска закрыть в detail. Дальше по графу `plan.md`: S4a,
-   S5a, S5b, S4b, S6a, S6b, S7a, S7b, S8, S9, S10, S12, S13, S14a, S14b,
-   S15.
+8. Порядок: S3b0, S3b1, S3b2, S3b3, S3b4, S3b5 (все заведены). В S3b2
+   оркестратор сам запускает `tools/`-скрипт дескриптора на iMac
+   (PostgreSQL на 5433) и сверяет fingerprint, писатель по ssh не ходит.
+   Дальше по графу `plan.md`: S4a, S5a, S5b, S4b, S6a, S6b, S7a, S7b, S8,
+   S9, S10, S12, S13, S14a, S14b, S15.
 9. Перед коммитом: свежий `git status`, staging только явных путей
    слайса, `git diff --cached --check`; затем `$MF attach-commit <T>` и
    `git push origin main` (push разрешён владельцем).
@@ -92,7 +98,9 @@
       свободно было 527 МБ из 16 ГБ, и быстрый гейт шёл 508 с вместо 40.
     - Поэтому гасить его и между слайсами, когда ни один job SQLplus не
       идёт: `powershell -NoProfile -File
-      .myflow/orchestrator/broker_teardown.ps1`.
+      .myflow/orchestrator/broker_teardown.ps1`. В Bash `powershell` не
+      в PATH, нужен полный путь
+      `/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe`.
     - Скрипт сверяет pid из `broker.json` с `--cwd`. Если идёт задача
       companion для SQLplus, он отказывается. Он печатает, сколько памяти
       освободилось. Следующий job Codex поднимет брокер заново.
@@ -101,6 +109,56 @@
       живые `codex.exe` принадлежат брокерам Auto_BI_new, RAG_new и
       NL_SQL_new. Надёжно отнести пару к нашей сессии нельзя, поэтому их
       не трогали.
+
+## S3a: результат
+
+Коммит `0964fa1`, push сделан. Полный gate зелёный на дереве `cca73373ef`:
+api-pytest шёл 571 с, в `api/` 853 теста (было 634).
+
+- `api/src/sqlplus/sqlcheck.py` — чистая библиотека. Публичный API:
+  - `validate_sql(sql_text, parameter_types) -> TokenizedSQL`. Поля:
+    `bind_sql`, `parse_sql`, `ordered_names`, `occurrences` и две карты
+    позиций;
+  - `tokenize_sql`, `validate_tokenized`;
+  - `SQLRejected` с `error_class` и `details.as_dict()`;
+  - `CANONICAL_PARAMETER_TYPES`.
+- `api/tests/test_sqlcheck_s3a.py` — 22 функции. Рядом копия корпуса S1b2
+  `api/tests/sql_validation_corpus_s3a.json`: 121 случай, 60 принятых.
+- `docs/specs/sql-validation.md`: +2 требования и +7 сценариев. Всего в
+  спеках 95 требований и 163 сценария.
+
+Решения слайса:
+1. pglast 8.4 переводит `cursorpos` синтаксической ошибки в символы второй
+   раз. Библиотека обращает перевод:
+   - диапазон байтов символа;
+   - токен из сообщения;
+   - начала токенов `scan`;
+   - самый поздний жизнеспособный префикс.
+   Ошибка в конце ввода даёт `position=null`. Pin-тест упадёт, если новая
+   версия pglast это исправит.
+2. Пробельные символы — класс PostgreSQL 16 `[ \t\n\r\f]`. Non-ASCII —
+   символы идентификатора. `\v` вне литералов отклоняется: pglast его
+   принимает, а сервер PG 16 нет.
+3. `--` комментарий внутри продолжения строки отклоняется с ключом
+   `string_continuation_comment_not_supported`. PG 16 его принимает,
+   pglast 8.4 нет, а переписывание текста для pglast могло бы спрятать код
+   от AST-проверки.
+   - Продолжение действует только для строк, E-режим в нём сохраняется.
+   - `--` заканчивается и на `\r`.
+4. `db.pg_catalog.f` тоже попадает в catalog scope deny-list.
+5. `parameter_name` в details:
+   - у `parameter_metadata_missing` — с позицией первого вхождения;
+   - у `parameter_metadata_unused` — с `position=null`, при нескольких
+     именах берётся наименьшее.
+6. Fixture `reporting.pg_notify` отказывается работать, если функция уже
+   существует, и выдаёт права только на функцию, которую создала сама.
+
+Ревью Codex. Проход 1 дал 5 находок sev 7–8, ремонт 1 закрыл все.
+Проход 2 новых не нашёл. Второй голос по F-S3a-4 пропущен осознанно:
+ветку проверили по коду. Итог — в `.myflow/summary-S3a.md`.
+
+В detail S3b2 добавлено `SET LOCAL standard_conforming_strings = on`:
+токенизатор рассчитывает на эту настройку.
 
 ## S2c4: результат
 
@@ -860,7 +918,8 @@ S1a4 `cdfa37a`, S1a5 `315b898`, S1aR `cdf060f`, S1b1 `d29ff7c`,
 S1b2 `14af3b7`, S1b3 `5f677d3`, S1b4 `a65fdd0`, S1b5 `0112120`,
 S1c `32850bc`, S1d `5eb108f`, S2a1 `75e5d9a`, S2a2 `6e883bd`,
 S2a3 `3152115`, S2b1 `4a344aa`, S2b2 `c22d47f`, S2b3 `f7d6ab2`,
-S2c1 `58191ea`, S2c2 `009b8e1`, S2c3 `08182aa`, S2c4 `66e1232`.
+S2c1 `58191ea`, S2c2 `009b8e1`, S2c3 `08182aa`, S2c4 `66e1232`,
+S3a `0964fa1`.
 Описание результатов —
 `README.md`.
 
