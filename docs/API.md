@@ -605,9 +605,11 @@ source этого block уже исчерпан; вместе с другим re
 ```
 
 EOF без trailer — transport `connection` failure. Unsupported output
-descriptor (domain, enum, composite, range, extension/user type) всегда даёт
+descriptor (domain над неподдержанным типом, array над domain, enum,
+composite, range, extension/user type) всегда даёт
 JSON `502 driver` с `details.message_key=run.unsupported_output_type` после
-descriptor, но до NDJSON header. Ни одной NDJSON record при этом нет.
+descriptor, но до NDJSON header. Ни одной NDJSON record при этом нет. Domain
+над поддержанным типом получает canonical `pg_type` базового типа.
 
 ### RunStatus
 

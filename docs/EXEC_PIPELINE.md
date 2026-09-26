@@ -478,8 +478,11 @@ JSON string и не передаёт driver `dict`, `list` или вложенн
 `"…[truncated]"` при `cell_cap`; его позицию сообщает обязательный
 `row.truncated_cells` из §§7.3 и 8.
 
-Любой descriptor type вне таблицы — в том числе domain, enum, composite,
-range/multirange, extension или иной user-defined type — отклоняется после
+Domain над поддержанным типом получает canonical `pg_type` базового типа:
+PostgreSQL отдаёт базовый OID в RowDescription. Domain над неподдержанным
+типом и массив над domain остаются неподдержанными. Любой descriptor type
+вне таблицы — в том числе enum, composite, range/multirange, extension или
+иной user-defined type — отклоняется после
 получения descriptor, но до NDJSON/CSV header: run=`failed`,
 `error_class=driver`, HTTP 502, `message_key=run.unsupported_output_type`.
 Runtime type/adaptation failure поддержанного типа, out-of-range temporal или
@@ -733,6 +736,7 @@ SET LOCAL statement_timeout = '<effective milliseconds>ms';
 SET LOCAL lock_timeout = '<effective milliseconds>ms';
 SET LOCAL idle_in_transaction_session_timeout = '<effective milliseconds>ms';
 SET LOCAL timezone = 'UTC';
+SET LOCAL standard_conforming_strings = on;
 ```
 
 Значения генерирует backend из проверенных integers; author SQL их не задаёт.
@@ -951,10 +955,38 @@ preview, drill и export получают 503 и target connection не берё
 ### 10.1 Canonical descriptor
 
 До NDJSON header/CSV header descriptor cursor возвращает ordered
-`(name, type_oid, type_modifier)`. Для каждого OID backend получает canonical
-type name в том же target database тем же алгоритмом, что preview. Ordered
-массив `{name, pg_type}` проходит NFC + RFC 8785/JCS и SHA-256 алгоритм из
-`DATA_MODEL.md`; результат сравнивается с
+`(name, type_oid, type_modifier)`. Canonical type берётся только из literal
+table pg_catalog built-ins ниже; `type_modifier` в name не входит. Их OID fixed
+между PostgreSQL versions, но OID никогда не входит в fingerprint:
+
+| scalar OID | `pg_type` | array OID | array `pg_type` |
+|---:|---|---:|---|
+| 16 | `boolean` | 1000 | `boolean[]` |
+| 17 | `bytea` | 1001 | `bytea[]` |
+| 20 | `bigint` | 1016 | `bigint[]` |
+| 21 | `smallint` | 1005 | `smallint[]` |
+| 23 | `integer` | 1007 | `integer[]` |
+| 25 | `text` | 1009 | `text[]` |
+| 114 | `json` | 199 | `json[]` |
+| 700 | `real` | 1021 | `real[]` |
+| 701 | `double precision` | 1022 | `double precision[]` |
+| 1043 | `varchar` | 1015 | `varchar[]` |
+| 1082 | `date` | 1182 | `date[]` |
+| 1114 | `timestamp` | 1115 | `timestamp[]` |
+| 1184 | `timestamptz` | 1185 | `timestamptz[]` |
+| 1700 | `numeric` | 1231 | `numeric[]` |
+| 2950 | `uuid` | 2951 | `uuid[]` |
+| 3802 | `jsonb` | 3807 | `jsonb[]` |
+
+Domain над поддержанным базовым типом приходит в RowDescription с его OID и
+получает его canonical `pg_type`. Domain над неподдержанным типом и массив над
+domain остаются неподдержанными. Любой другой OID, включая enum,
+composite/record, range/multirange, `name`, `bpchar`, `oid`,
+interval/time/timetz/money, extension type либо array unsupported element
+type, завершает run `failed/driver` с
+`message_key=run.unsupported_output_type` до header. Ordered массив
+`{name, pg_type}` NFC-normalizes names and type strings and проходит RFC
+8785/JCS и SHA-256 алгоритм из `DATA_MODEL.md`; результат сравнивается с
 `report_revision.schema_fingerprint`.
 
 Имена, число, порядок или canonical types должны совпасть точно. Duplicate

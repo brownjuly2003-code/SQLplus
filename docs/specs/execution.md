@@ -16,6 +16,27 @@ Executor SHALL commit `run.status=running` до обращения к target. Н
 - **WHEN** выполняют разрешённый SELECT; после `BEGIN READ ONLY` напрямую посылают `CREATE TABLE`; отдельно вызывают функцию обычным product path
 - **THEN** control даёт HTTP 200 и видит read-only transaction; DDL получает SQLSTATE `25006`, объект не создан; function attempt до header даёт HTTP 502 и `error_class=driver`; side effect отсутствует
 
+### Scenario: SEC-S3B-02 — library part: read-only transaction и safe driver failure
+- **GIVEN** target library начинает transaction для validated SELECT, а fixture function не имеет `EXECUTE` у `northwind_ro`
+- **WHEN** harness после `BEGIN READ ONLY` посылает DDL; отдельно wrapper исполняет SELECT control и вызов function
+- **THEN** DDL получает SQLSTATE `25006` и объект отсутствует; control видит `transaction_read_only=on`; function даёт typed `driver` до header без raw server text
+
+## Requirement: target wrapper строится из sealed descriptor и normalized sort
+Descriptor SHALL исполнять `SELECT q.* FROM (<bind_sql>) AS q LIMIT %(__sqlplus_descriptor_limit)s` с typed author binds и integer `0`. Data wrapper SHALL использовать только `psycopg.sql`: `Identifier` для каждого visible column, enum-derived normalized `ORDER BY`, `query_limit`, `offset` и `cell_cap+1` service binds. До psycopg он SHALL mask secret и unauthorized PII type-preserving `CASE`, а затем bounds text/varchar/json/jsonb, base64 bytea без newline и arrays; fixed-width types остаются typed (`docs/EXEC_PIPELINE.md` §5; `docs/SECURITY.md` SEC-S3B-06, SI-06, SI-07).
+
+### Scenario: wrapper shape — descriptor, projection и stable order
+- **GIVEN** validated SQL с typed author bind, visible/hidden `none`/`pii`/`secret` columns, normalized sort и effective budget
+- **WHEN** library строит descriptor и data wrapper для каждого kind и обоих `can_view_pii`
+- **THEN** descriptor limit bound равен 0; data projection не содержит hidden column, preserves `Identifier` names and normalized `ORDER BY`, masks before bounds, and binds `query_limit`, `offset` and `cell_cap+1` without concatenating names
+
+## Requirement: canonical descriptor использует fixed built-in OID table
+Library SHALL map only the fixed PostgreSQL built-in OIDs and their arrays to canonical `pg_type`, ignoring typmod. A domain over a supported base type SHALL use that base type because RowDescription returns its OID; a domain over an unsupported type and an array over a domain remain unsupported. It SHALL NFC-normalize ordered `{name, pg_type}` columns and calculate the DATA_MODEL schema object hash through the shared `sqlplus.jcs.sha256_hex`; OIDs never enter the hash. Any other OID SHALL stop before header as typed `driver` with `message_key=run.unsupported_output_type`; a differing stored fingerprint SHALL return typed `schema_drift` with the seen hash (`docs/EXEC_PIPELINE.md` §10.1; `docs/DATA_MODEL.md`).
+
+### Scenario: canonical descriptor — supported matrix, refusal и drift
+- **GIVEN** PostgreSQL descriptors for every supported scalar and array, plus domains over supported and unsupported base types, arrays over domains, enums, composites, ranges, multiranges and extension/unsupported types
+- **WHEN** library canonicalizes descriptors and compares their fingerprint with a stored revision fingerprint
+- **THEN** each supported scalar/array and domain over a supported base type has its fixed canonical type regardless of typmod or OID order in another database; unsupported domain and array over domain return `driver/run.unsupported_output_type` before header; changing column name/order/type changes the hash and a stored mismatch returns `schema_drift` with the seen hash
+
 ## Requirement: бюджеты, очередь и deadline ограничивают каждый run
 Каждый run SHALL быть ограничен overall deadline, statement/lock/idle timeout, row/byte/cell caps, per-user и per-connection concurrency и bounded FIFO queue. Client override SHALL только уменьшать budget; повышение SHALL давать HTTP 400 и `error_class=invalid_request` (`docs/EXEC_PIPELINE.md` §§4.3, 6; `docs/SECURITY.md` SI-05).
 
@@ -41,6 +62,19 @@ Masking и type-specific bound SHALL выполняться в SELECT wrapper д
 - **GIVEN** result содержит `none`, `pii`, `secret` sentinels; table-driven `can_view_pii=false|true`
 - **WHEN** прогоняют общий wrapper для view, preview, drill и export в обоих permission cases
 - **THEN** HTTP 200; `secret` всегда `***` и `masked=true`; `pii` raw только при `can_view_pii=true`; raw sentinel отсутствует в output, errors и links
+
+### Scenario: SEC-S3B-06 / SI-06 — library part: wrapper never yields masked raw cells
+- **GIVEN** table-driven visible `none`, `pii` and `secret` sentinel columns for view, preview, drill and export with both PII permissions
+- **WHEN** library builds and executes the common data wrapper
+- **THEN** `secret` and unauthorized PII raw sentinels never leave the wrapper; descriptor `pg_type` is retained and the server-side mask bitmap marks those headers as `masked=true`
+
+## Requirement: target transaction fixes tokenizer assumptions locally
+Target library SHALL issue `BEGIN READ ONLY`, then transaction-local `statement_timeout`, `lock_timeout` and `idle_in_transaction_session_timeout` from validated effective integers through bound `set_config(..., true)`, plus timezone UTC and `standard_conforming_strings=on`. It SHALL name the server cursor `sqlplus_` plus the 32 lowercase hexadecimal trace-id characters; author SQL SHALL never set these values (`docs/EXEC_PIPELINE.md` §7.2; `docs/SECURITY.md` SEC-S3B-02).
+
+### Scenario: target transaction — local settings survive hostile session defaults
+- **GIVEN** a target session has session-level `standard_conforming_strings=off` before library transaction start and a valid budget/trace id
+- **WHEN** library opens its target transaction
+- **THEN** `transaction_read_only=on`, all three local timeout values, UTC and `standard_conforming_strings=on` are observed; a backslash in a standard string is literal and the generated cursor name contains only the fixed prefix plus trace hex
 
 ## Requirement: run хранит params_hash, не значения параметров
 Structured logs и `run` SHALL NOT содержать parameter values, result cells или raw SQL. `run.params_hash` SHALL быть каноническим хэшем inputs (`docs/SECURITY.md` SI-17; `docs/EXEC_PIPELINE.md` §4; `docs/DATA_MODEL.md` канонизация).
