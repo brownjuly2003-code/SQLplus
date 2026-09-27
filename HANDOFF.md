@@ -1,81 +1,119 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-09-25. Владелец попросил поставить точку («поставь
-точку, где логично»), и сессия остановлена посреди S3b2. Место остановки —
-сразу после первого прохода ревью: решения по всем четырём находкам
-приняты и записаны, ремонт ещё не запускался.
+Обновлено 2026-09-27. Владелец попросил поставить точку («поставь точку,
+где логично, и обнови доку»), и сессия остановлена посреди S3b3. Место
+остановки — сразу после ремонта 3. Быстрый гейт после него упал от
+нагрузки машины; оркестратор проверила, что это не регрессия.
 
 Состояние:
-- S3b1 закрыт коммитом `88ade46`. Закрыто 29 задач, открыто четыре:
-  S3b2–S3b5.
-- S3b2 открыт: фаза EXECUTING_SLICE, repair pass 1, применено 0 из 4
-  находок. Работа писателя лежит в рабочем дереве без коммита:
-  - `api/src/sqlplus/execution/target.py` и `__init__.py`;
-  - `api/tests/test_execution_s3b2.py`;
-  - `tools/descriptor_fingerprint.py`;
-  - `docs/EXEC_PIPELINE.md` и `docs/specs/execution.md`.
+- S3b2 закрыт коммитом `5e32aed` 26.09, push сделан. Закрыто 30 задач,
+  открыты три: S3b3–S3b5.
+- S3b3 открыт:
+  - фаза EXECUTING_SLICE, repair pass 3 применён (1 из 1);
+  - попытка 2 из 4 (`limits.per_task_attempts`).
+
+  Работа писателя лежит в рабочем дереве без коммита:
+  - `api/src/sqlplus/asyncutil.py` (новый);
+  - `api/src/sqlplus/execution/admission.py` и `stream.py` (новые);
+  - `api/src/sqlplus/execution/__init__.py`, `runs.py`, `target.py`;
+  - `api/src/sqlplus/targets.py`;
+  - `api/tests/test_execution_s3b3.py` (новый);
+  - `docs/specs/execution.md`.
+
   Эти файлы не коммитить, не stash'ить и не откатывать: дерево слайса ведёт
   контроллер.
-- Решения ремонта 1 записаны в detail S3b2 и в
-  `.myflow/orchestrator/note-s3b2-r1.md`. Промпт ремонта
-  `.myflow/writer/S3b2-repair-1.md` контроллер уже пересобрал с ними.
+- Последний быстрый гейт (08:54) — RED.
+  - 7 тестов пула в `test_targets_s2c2.py` получили `TargetQueueTimeout`.
+  - На старте гейта CPU был занят на 61%: шли чужие прогоны MyFlow
+    (`done T-24`, `writer S-65`) и pytest другого проекта.
+  - Шаг focused шёл 380 с вместо 64.
 
-С 24.09 по указанию владельца доступен только Codex: писатель
-`terra-xhigh`, ревьюер `codex`. Detail-файлы S3b2–S3b5 лежат в
-`.myflow/orchestrator/`, вне Git.
+  Проверка оркестратора на том же дереве:
+  - 12 тестов этих функций отдельно — passed за 21 с;
+  - `test_execution_s3b3.py` и `test_targets_s2c2.py` одним процессом —
+    85 passed за 68 с, утёкших backend'ов нет.
+
+  Гейт после ремонта 2 был зелёным: 233 passed.
+- Бюджет прогона — 30 млн billable-токенов, его назначил владелец.
+  Потрачено 19,6 млн. `next` откажет на 80% (24 млн). Поднять бюджет может
+  только владелец.
+
+27.09 владелец:
+- GLM недоступен;
+- GitHub Actions недоступен до октября, доказательство — только локальный
+  `gate --full`;
+- WSL и Docker на Windows не разворачивать, для этого есть iMac;
+- решения, коммиты и push — на оркестраторе.
+
+Писатель — `sol-high`: gpt-6-sol через Codex companion, с v2.4.11 он
+заменил terra. Ревьюер — `codex`. Detail-файлы и решения S3b3–S3b5 лежат
+в `.myflow/orchestrator/`, вне Git.
 
 ## Как продолжить
 
 Команды — из `D:\SQLplus`, `MF = python C:/Users/uedom/.claude/skills/myflow_new/scripts/myflow_new.py`.
 
-1. `$MF continue` — ожидается EXECUTING_SLICE, S3b2, repair pass 1.
-   `next` в этой фазе запрещён.
-2. S3b2, ремонт 1, одной командой:
-   `$MF writer --task S3b2 --prompt .myflow/writer/S3b2-repair-1.md
-   --use terra-xhigh --reason-file .myflow/orchestrator/reason-writer-terra.txt
-   --note-file .myflow/orchestrator/note-s3b2-r1.md --detach`.
-   Дальше по порядку:
-   1. `done S3b2 --detach`, затем `review-run` (п. 5);
-   2. при exit 7 — следующий ремонт. Каждое решение ремонта сразу
-      дописывать в detail (`task-edit --detail-append`);
-   3. после зелёного ревью — `gate --full`, коммит, `attach-commit`, push;
-   4. снова сверить fingerprint на iMac (п. 8), обновить HANDOFF.
-   Затем S3b3–S3b5 по порядку.
-   - На первом `done` после паузы контроллер напечатает `WARNING: HEAD
-     moved during this slice (0fbbf31 -> …)`. HEAD сдвинул коммит этого
-     HANDOFF, а не писатель, так что продолжать как обычно.
-   - `tools/descriptor_fingerprint.py` и `docs/API.md` уже разрешены в
-     scope этого слайса (`scope allow`).
-3. Прежде чем сдавать слайс в `done`, сверить тесты писателя со списком
-   тестов в detail. Terra с первого захода делает часть списка: на S2c3
-   3 теста из примерно 25, на S2c4 без сценариев в спеке. Недостающее
-   отправлять через `writer --note-file`.
-4. Писатель — `terra-xhigh` (gpt-5.6-terra через Codex companion). С
-   24.09 владелец: «сейчас доступен только кодекс». Запуск:
-   `$MF writer --task <T> --prompt .myflow/writer/<T>.md --use terra-xhigh
-   --reason-file .myflow/orchestrator/reason-writer-terra.txt
-   [--note-file <файл>] --detach`.
-   Ремонт на S2c2 занимал около 9 мин. На S2c3 основной заход длился
-   48 мин, доработка по заметке — 39 мин, ремонт — 23 мин. На S2c4 —
-   16, 11 и 30 мин. На S3a заходы писателя шли 17; 5,5; 11 и 13 мин,
-   на S3b1 — 36; 14; 3,7 и 4,3 мин. Основной заход S3b2 — 20 мин.
-   При свободной памяти меньше 1 ГБ полный гейт медленнее: на S3b0
-   api-pytest шёл 1129 с вместо 571. На S3b1 — 334 с.
-   - Память съедают осиротевшие пары `colab_mcp_guard`: по паре на
-     каждый запуск Codex. Днём 25.09 их было 36 пар (72 процесса) на
-     2,7 ГиБ. Скрипт teardown их только считает. Не убивать: назначение
-     не выяснено, часть чужая. Предложение владельцу — выключить colab MCP
-     в профиле codex-work; без его решения профиль не менять.
+1. Окружение Bash — первым делом (п. 8). Затем `$MF continue`. Ожидается
+   EXECUTING_SLICE, S3b3, repair pass 3 применён. `next` в этой фазе
+   запрещён.
+2. S3b3 до коммита:
+   1. Убедиться, что машина свободна: нет чужих gate/writer-job'ов и pytest
+      других проектов, CPU в покое. RED от нагрузки засчитывается как
+      попытка. Сейчас 2 из 4, на четвёртой задача уйдёт в park.
+   2. `$MF done S3b3 --detach` — быстрый гейт. HEAD сдвинул коммит этого
+      HANDOFF, поэтому контроллер напечатает `WARNING: HEAD moved during
+      this slice`. Продолжать как обычно.
+   3. `$MF review-run --use codex --reason-file
+      .myflow/orchestrator/reason-review-codex-0927.txt --detach`. Это
+      проход 4: вердикт по F-S3b3-11 и дельта ремонта 3, только тест.
+   4. После зелёного ревью:
+      1. `$MF gate --full --detach`;
+      2. scoped `git add` путей слайса (список выше) и
+         `git diff --cached --check`;
+      3. коммит `feat(S3b3): …`;
+      4. `.myflow/summary-S3b3.md`, затем `$MF attach-commit S3b3
+         --summary-file .myflow/summary-S3b3.md`;
+      5. `git push origin main`.
+   5. После коммита дописать решения S3b3 в detail следующих задач, затем
+      `$MF plan-validate`:
+      - `$MF task-edit S3b4 --detail-append
+        .myflow/orchestrator/S3b4-addendum-s3b3.md --note "S3b3 decisions
+        for the route"`;
+      - `$MF task-edit S3b5 --detail-append
+        .myflow/orchestrator/S3b5-addendum-s3b3.md --note "S3b3 decisions
+        for the watcher"`.
+   6. Раздел S3b3 в HANDOFF переписать как результат, закоммитить, push.
+3. Затем S3b4 и S3b5 полными слайсами:
+   1. `$MF next`;
+   2. writer (п. 5);
+   3. `done`;
+   4. `review-run` (п. 6);
+   5. при exit 7 — ремонт. Каждое решение ремонта сразу дописывать в detail
+      (`task-edit --detail-append`);
+   6. `gate --full`, коммит, `attach-commit`, push.
+
+   Затем S4a по графу `plan.md`. S4a ещё не заведён: разбить на
+   подзадачи, как S3b разбит на S3b0–S3b5, и начать со спек.
+4. Прежде чем сдавать слайс в `done`, сверить тесты писателя со списком
+   тестов в detail. Недостающее отправлять через `writer --note-file`: сессия
+   писателя продолжается, проход ремонта тот же.
    - Писатель считает файлы тестов, созданные в этом же слайсе,
      «существующими» и не правит их. В заметке к ремонту прямо писать,
      что они принадлежат слайсу.
-   Ремонт на 30 мин почти упирается в таймаут Monitor, поэтому Monitor
-   перевооружать.
-   - В песочнице Codex `test_auth_session.py` может выдавать F и E без
-     traceback. Перед `done` прогнать такие файлы локально.
-   - В песочнице Codex у писателя не стартует `uv run` (запрет на
-     глобальный кэш uv). Тесты он гоняет через `api\.venv\Scripts\python.exe
-     -m pytest`, а решает гейт в `done`.
+   - Фейки в тестах прячут интеграционные дефекты. На S3b3 фейковые
+     реестры давали autocommit-соединения, а реальный — нет, и каждый run
+     упал бы в `driver`. Поэтому в detail требовать хотя бы один сквозной
+     тест на реальных компонентах.
+5. Писатель — `sol-high`:
+   `$MF writer --task <T> --prompt .myflow/writer/<T>.md --use sol-high
+   --reason-file .myflow/orchestrator/reason-writer-sol-0927.txt
+   [--note-file <файл>] --detach`.
+   - Длительность заходов на S3b3: основной — 48,5 мин, ремонты — 20, 17 и
+     14 мин, доработка по заметке — 9 мин.
+   - Если заход длиннее 30 мин, Monitor истекает: взвести его заново на
+     тот же id, job не перезапускать.
+   - В песочнице Codex у писателя не стартует `uv run`. Тесты он гоняет
+     проектным venv, а решает гейт в `done`.
    - Когда вернутся остальные: `opus-high` (`claude -p`, причина
      `reason-writer-opus.txt`) и GLM через `opus-cli`, только с префиксом
      окружения `env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN
@@ -83,46 +121,41 @@
      -u ENABLE_TOOL_SEARCH CLAUDE_CONFIG_DIR=C:/Users/uedom/.claude-glm`.
    - `~/.claude-glm/settings.json` не трогать и `glm_setup.py` не
      запускать: он перезапишет токен.
-5. Ревьюер — Codex (gpt-6-astra): `$MF review-run --use codex
-   --reason-file .myflow/orchestrator/reason-review-codex-terra.txt
-   --detach`. Причину передавать файлом: слово codex после `;` или `|`
-   guard считает вызовом CLI. Проход на S2c2 шёл 6–13 мин, на S2c3 —
-   2,5–4,5 мин, на S2c4 — 7,5 и 2 мин, на S3a — 4,3 и 3,2 мин, на S3b2 —
-   4,3 мин. Codex сам
-   воспроизводит находки на PostgreSQL. Прежде чем чинить, повторить его
-   сценарий своей пробой.
+6. Ревьюер — Codex:
+   `$MF review-run --use codex --reason-file
+   .myflow/orchestrator/reason-review-codex-0927.txt --detach`.
+   - Причину передавать файлом: слово codex после `;` или `|` guard считает
+     вызовом CLI.
+   - Проходы на S3b3 шли 6,5; 4,5 и 12 мин.
+   - Codex сам воспроизводит находки на PostgreSQL. Прежде чем чинить,
+     повторить его сценарий своей пробой.
    - Пробу со слешами писать через Write и собирать слеши через `chr(92)`.
-     Heredoc в Bash теряет один уровень `\\`. На S3a из-за этого проба
-     «опровергла» верную находку F-S3a-3.
-   - Удивительный результат сначала сверить с контрольным случаем.
-6. Ожидание job — Monitor с фильтром по колонке статуса:
-   `until $MF job status <id> 2>&1 | grep -Eq 'pid=[0-9]+
-   +(done|failed|canceled|interrupted\??)( |$)'; do sleep 30; done`,
-   затем `$MF job wait <id>`. Простой `grep done` срабатывает сразу на job
-   вида `done`. Перед тем как вооружить Monitor, один раз выполнить его
-   проверку в Bash: без PATH (п. 7) цикл молча крутится до таймаута.
-7. Bash-инструмент Claude Code на этой машине стартует без POSIX-путей и
-   Python: `git`, `ls`, `cat`, `tail`, `python` — «command not found»
-   (код 127). В начале каждой команды, в том числе внутри Monitor,
-   экспортировать PATH: `/usr/bin:/bin:/mingw64/bin`,
-   `/c/Program Files/Git/cmd`,
-   `/c/Users/uedom/AppData/Local/Programs/Python/Python313` и его
-   `Scripts`, `/c/Program Files/nodejs`, `/c/Users/uedom/.local/bin`,
-   `/c/Windows/System32`, `/c/Windows`.
-8. Порядок: S3b2, S3b3, S3b4, S3b5 (все заведены). В S3b2
-   оркестратор сам запускает `tools/`-скрипт дескриптора на iMac
-   (PostgreSQL на 5433) и сверяет fingerprint, писатель по ssh не ходит.
-   Команда: `bash .myflow/orchestrator/imac_s3b2_fingerprint.sh`. До
-   ремонта Windows и iMac дали одинаковый fingerprint
-   `c41ca4b7a510d04ae9b96715dc0dd748481e32a5314c69d2121a81ed6dfe340c`.
-   Дальше по графу `plan.md`: S4a, S5a, S5b, S4b, S6a, S6b, S7a, S7b, S8,
-   S9, S10, S12, S13, S14a, S14b, S15.
-9. Перед коммитом: свежий `git status`, staging только явных путей
-   слайса, `git diff --cached --check`; затем `$MF attach-commit <T>` и
-   `git push origin main` (push разрешён владельцем).
-10. GitHub Actions не ждать: CI limit исчерпан до октября. WSL/Docker на
-    Windows не запускать; при необходимости использовать Mac.
-11. В конце сессии погасить брокер Codex companion, который поднял
+7. Ожидание job — Monitor:
+   `until $MF job status <id> --field status 2>&1 | grep -qE
+   '^(done|failed|canceled|interrupted)'; do sleep 30; done`,
+   затем `$MF job wait <id>`. С v2.4.12 `--field status` печатает одно
+   слово статуса. Строку job без `--field` grep'ом не ловить.
+8. Bash-инструмент Claude Code на этой машине стартует с урезанным PATH:
+   `cat`, `tail`, `python`, `codex` дают 127. Полная строка PATH лежит в
+   памяти `bash-path-missing-tools`. Её, а также `MF=…` и `cd D:/SQLplus`,
+   положить в `env.sh` в scratchpad новой сессии и подключать `source` в
+   каждой команде, включая Monitor.
+   - PATH не сокращать. Без `/c/Users/uedom/AppData/Roaming/npm` detached-job
+     писателя наследует PATH без `codex`. Companion тогда отвечает «Codex CLI
+     is not installed», и runner тратит 5 попыток. Так было 27.09.
+9. Порядок: S3b3, S3b4, S3b5, дальше по графу `plan.md`: S4a, S5a, S5b,
+   S4b, S6a, S6b, S7a, S7b, S8, S9, S10, S12, S13, S14a, S14b, S15.
+   - Сверка fingerprint дескриптора на iMac (PostgreSQL на 5433):
+     `bash .myflow/orchestrator/imac_s3b2_fingerprint.sh`. 27.09 Windows и
+     iMac дали одинаковый
+     `c41ca4b7a510d04ae9b96715dc0dd748481e32a5314c69d2121a81ed6dfe340c`
+     (32 колонки).
+10. Перед коммитом: свежий `git status`, staging только явных путей
+    слайса, `git diff --cached --check`. Затем `$MF attach-commit <T>` и
+    `git push origin main`: push разрешён владельцем.
+11. GitHub Actions не ждать: лимит CI исчерпан до октября. WSL и Docker на
+    Windows не запускать, при необходимости использовать Mac.
+12. В конце сессии погасить брокер Codex companion, который поднял
     `review-run`: хуком `session-lifecycle-hook.mjs SessionEnd` с
     `CLAUDE_PLUGIN_DATA` = корень `%TEMP%\myflow-companion\…` и
     `{"cwd":"D:\\SQLplus"}` на stdin. Гасить только брокер с
@@ -144,71 +177,102 @@
       NL_SQL_new. Надёжно отнести пару к нашей сессии нельзя, поэтому их
       не трогали.
 
-## S3b2: состояние на паузе
+## S3b3: состояние на паузе
 
-Писатель (terra-xhigh, один заход, 20 мин) сдал:
+Решения слайса лежат в `.myflow/orchestrator/`:
+- `S3b3-decisions.md` — A–F до первого захода;
+- `S3b3-r1-decisions.md`, `S3b3-r2-decisions.md`, `S3b3-r2-3-autocommit.md`
+  и `S3b3-r3-decisions.md` — решения ремонтов.
+
+Все они дописаны в detail S3b3.
+
+Что сделано (для S3b4 и S3b5):
+- `sqlplus.execution.open_run_stream(...) -> RunStream`. Работает в две
+  фазы.
+  - Открытие делает admission, lease, `BEGIN READ ONLY`, дескриптор со
+    сверкой fingerprint и именованный курсор.
+  - Ошибка открытия — `StreamError` с `error_class`, `message_key`,
+    `retryable` и `http_status` по §12. Terminal row ядро к этому моменту
+    уже записало.
+- `RunStream` отдаёт NDJSON-записи `bytes` с LF: header, строки, trailer.
+  - Контракт потребителя: `async with stream:`. Один `break` из
+    `async for` итератор не закрывает.
+  - Ранний выход записывает `cancelled` со счётчиками отправленного.
+  - Сырая `CancelledError` terminal не пишет: причиной владеет watcher
+    S3b5, до него — reaper.
+- `AdmissionQueue`:
+  - сначала слот пользователя (`max_concurrent_runs`), затем FIFO
+    подключения (`connection_max_concurrency`);
+  - `cancel_waiter(task)` — хук watcher'а, работает до выдачи lease.
+- `sqlplus.asyncutil`: `shield_cleanup` и `start_cleanup`. Освобождение
+  слотов, возврат соединения и cleanup потока идут в shielded-задачах и
+  доживают до конца даже при повторной отмене.
+- Async-двойники: `describe_query_async`, `target_transaction_async`,
+  `open_data_cursor_async`, `finish_run_async`, `read_terminal_async`.
+  `create_run_async` — задача S3b4.
+- `TargetPoolRegistry`:
+  - соединения пула в autocommit, как требует `target_transaction`;
+  - отмена между `getconn` и выдачей возвращает соединение;
+  - счётчик `leases` сходится на любом пути.
+
+Ревью Codex, находок по проходам 4 → 1 → 1, максимальная severity
+8 → 8 → 5:
+- Проход 1:
+  - утечка стека при отмене во время открытия (sev 8);
+  - хук watcher'а не прерывал получение соединения (7);
+  - `break` не закрывал поток (7);
+  - в таблице ошибок не хватало классов §12 (5).
+- Проход 2: всё это исправлено. Новая F-S3b3-9 (sev 8): отмена в
+  `registry.lease` после `getconn` теряла соединение пула.
+- Проход 3: F-S3b3-9 исправлена. Новая F-S3b3-11 (sev 5): тест повторной
+  отмены собирал `RunStream` вручную с фейковым курсором. Ремонт 3 добавил
+  тест на реальном пути: `open_run_stream`, реальный реестр с одним
+  соединением, курсор на 5000 строк, спорный lock admission. После
+  отмены проверяется `pg_cursors` на том же backend.
+
+Находки вне ревью:
+- Оркестратор: uvicorn 0.52.4 объявляет ASGI spec 2.3, поэтому Starlette
+  1.6 отменяет тело ответа через anyio cancel scope. Такая отмена
+  level-triggered: проба показала, что отменяется каждый `await` в
+  cleanup, в том числе ожидание спорного lock. Отсюда shielded cleanup.
+- Писатель: соединения реального реестра шли без autocommit, и каждый run
+  упал бы в `driver`. Фейковые реестры в тестах это прятали. Добавлен
+  сквозной тест на реальных реестре, admission и потоке.
+
+Дефект контура записан: REGISTRY DRIFT ложно помечает S3b4 из-за
+docs-коммитов фазы 0, сделанных до того, как задача появилась.
+
+## S3b2: результат
+
+Коммит `5e32aed` (26.09), push сделан.
+- Полный gate: 1163 passed. Первый прогон api-pytest упал: 5 failed и
+  2 errors, 503 в `test_auth_s2b2`. Повтор прошёл, gate пометил шаг как
+  flaky.
+- Ремонт 1 закрыл все четыре находки прохода 1 и исправил ключ
+  `run.connection_unavailable`. Второй проход Codex заменила
+  контроллерная перепроверка (`review --self-verified`, 26.09).
+
+Что сделано:
 - `api/src/sqlplus/execution/target.py`:
-  - литеральная таблица 16 встроенных OID и их массивов;
-  - `describe_query`: descriptor query с `LIMIT 0`, canonical
-    `[{name, pg_type}]` и fingerprint через `sqlplus.jcs`;
-  - `compare_schema_fingerprint` — typed `schema_drift`;
-  - `build_data_wrapper`: маска, bounded projection, ORDER BY, LIMIT и
-    OFFSET через bind;
-  - `target_transaction`: `BEGIN READ ONLY`, затем `set_config(…, true)`;
-  - `open_data_cursor` с именем курсора `sqlplus_<hex trace_id>`;
-  - `target_error` — классификация без текста сервера.
+  - таблица 16 встроенных OID и их массивов;
+  - `describe_query` (descriptor с `LIMIT 0`, canonical
+    `[{name, pg_type}]`, fingerprint через `sqlplus.jcs`);
+  - `compare_schema_fingerprint`;
+  - `build_data_wrapper`: маска, bounded projection, ORDER BY,
+    LIMIT/OFFSET через bind;
+  - `target_transaction`;
+  - `open_data_cursor` (`sqlplus_<hex trace_id>`);
+  - `target_error`.
+- Решения ремонта 1:
+  - классификация ошибок: сначала потеря соединения (08, 57P01–57P03, без
+    SQLSTATE, closed/broken), затем 57014 → `timeout`, остальное →
+    `driver`;
+  - domain над поддержанным типом отдаётся как базовый тип;
+  - `target_transaction` принимает только idle autocommit;
+  - в SQL идёт сырое имя колонки, в контракте — NFC-имя.
 - `tools/descriptor_fingerprint.py` печатает дескриптор фиксированной
-  матрицы типов через libpq env и pgpass.
-- `api/tests/test_execution_s3b2.py`. Вместе с тестами S3b1 — 133 passed.
-Fast-gate зелёный, дерево c0e7fada9c.
-
-Проверка на iMac скриптом `.myflow/orchestrator/imac_s3b2_fingerprint.sh`:
-32 колонки и fingerprint `c41ca4b7…340c` совпали с Windows, JSON
-отличается только переводом строки. Наш кластер PG16 на iMac был штатно
-остановлен 12.09 (smart shutdown). Скрипт поднимает его на время проверки
-и гасит обратно, PG14 на 55432 не трогает. После ремонта прогнать скрипт
-ещё раз.
-
-Ревью Codex, проход 1: 4 находки, все подтвердились.
-- F-S3b2-1 (sev 7): ошибки классифицировались по классу исключения,
-  поэтому statement_timeout (57014) и lock_timeout (55P03) попадали в
-  `connection`.
-- F-S3b2-2 (sev 7): domain не отклонялся, потому что RowDescription отдаёт
-  базовый OID.
-- F-S3b2-3 (sev 7): закрытое соединение выпускало сырой
-  `OperationalError`, а сбой rollback подменял исходную ошибку.
-- F-S3b2-4 (sev 6): NFC-имя колонки шло в `sql.Identifier`, и запрос с
-  NFD-алиасом падал с 42703.
-Оркестратор нашла ещё одно расхождение: в коде ключ ошибки соединения
-`run.connection_error`, а §12 и SCREENS.md требуют
-`run.connection_unavailable`.
-
-Решения ремонта 1 (полный текст — в detail S3b2 и в `note-s3b2-r1.md`):
-1. Классификация по порядку:
-   - сначала потеря соединения: 08, 57P01–57P03, ошибка без SQLSTATE,
-     соединение closed или broken;
-   - затем 57014 → `timeout`;
-   - всё прочее → `driver`.
-2. Domain над поддержанным типом отдаётся как базовый тип. Domain над
-   неподдержанным типом и массив над domain остаются unsupported. Контракт
-   правится в EXEC_PIPELINE §4 и §10.1, в API.md и в спеке. Это видимое
-   изменение API: раньше такой вывод давал 502.
-3. `target_transaction` принимает только idle-соединение в autocommit.
-   Закрытое или broken соединение даёт classified connection error.
-   Cleanup — best effort.
-4. В SQL идёт сырое имя колонки, в контракте — NFC-имя. Если в data
-   wrapper два столбца совпадают по NFC-имени — ValueError.
-
-Проба оркестратора: `BEGIN READ ONLY` внутри транзакции, которую psycopg
-уже открыл, даёт предупреждение 25001. PostgreSQL при этом всё равно
-ставит `transaction_read_only=on`, так что read-only держится и без
-autocommit. Autocommit требуется ради чистого порядка команд и лога.
-
-Дефекты контура записаны в журнал, их видно в `$MF issues`:
-- писатель не правит тесты, созданные в своём же слайсе;
-- ложные WARNING для задач с `files_hint` `api/`;
-- утечка `colab_mcp_guard`;
-- лог gate не содержит счёта pytest.
+  матрицы типов. 27.09, после ремонта, fingerprint на iMac совпал с
+  Windows (п. 9).
 
 ## S3b1: результат
 
