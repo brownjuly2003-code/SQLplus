@@ -87,7 +87,7 @@ def test_well_formed_identifier_reaches_stub(
 ) -> None:
     # FALSE-REJECT control: boundary values accepted by API.md must match.
     method, url = _url(name, value)
-    if name == "connection_id":
+    if name in {"connection_id", "trace_id"}:
         _assert_envelope(client.request(method, url), 401, "unauthenticated")
     else:
         body = _assert_envelope(client.request(method, url), 501, "not_implemented")
@@ -196,6 +196,8 @@ def test_every_non_health_contract_row_answers_501(client: TestClient) -> None:
             401,
             "unauthenticated",
         ),
+        ("POST", "/api/v1/reports/{slug}/run"): (401, "unauthenticated"),
+        ("GET", "/api/v1/runs/{trace_id}"): (401, "unauthenticated"),
     }
     checked = 0
     seen_implemented = set()
@@ -213,7 +215,7 @@ def test_every_non_health_contract_row_answers_501(client: TestClient) -> None:
         assert body["details"] == {"message_key": "http.not_implemented"}, url
         checked += 1
     assert seen_implemented == set(implemented)
-    assert checked == 34
+    assert checked == 32
 
 
 def test_malformed_json_body_never_422(client: TestClient) -> None:
@@ -222,7 +224,7 @@ def test_malformed_json_body_never_422(client: TestClient) -> None:
         content=b"{not json",
         headers={"Content-Type": "application/json"},
     )
-    _assert_envelope(response, 501, "not_implemented")
+    _assert_envelope(response, 401, "unauthenticated")
     response = client.post("/api/v1/auth/password/reset?x=1", json=[1, 2, 3])
     body = _assert_envelope(response, 400, "invalid_request")
     assert body["details"] == {"message_key": "request.invalid"}

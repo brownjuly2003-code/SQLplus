@@ -8,6 +8,37 @@ Executor SHALL commit `run.status=running` до обращения к target. Н
 - **WHEN** вызывают run, preview и export
 - **THEN** HTTP 503 и `error_class=service_unavailable`; probe target равен 0; `run` не создан либо lost commit разрешён только по `trace_id` без target side effect
 
+### Scenario: SEC-S3B-01 — HTTP view run creates before target access
+- **GIVEN** опубликованная ревизия, `can_view` и target probe; отдельно assist pool недоступен либо INSERT не подтверждён
+- **WHEN** вызывают `POST /api/v1/reports/{slug}/run`
+- **THEN** успешный путь создаёт ровно один committed `running` run до target lease; отказ даёт JSON 503 `service_unavailable`, probe остаётся нулевым и второй run не создаётся
+
+## Requirement: HTTP view guard resolves only an authorized publication
+`POST /api/v1/reports/{slug}/run` SHALL use one composed session → CSRF → role-any → `can_view` guard, refreshing idle only after acceptance. It SHALL use the current published revision and SHALL NOT require connection `can_use`; publication already checked that permission. Unknown slug, unpublished report and missing `can_view` SHALL all answer `403 denied` after authentication, without target access or a resource-existence oracle (`docs/API.md` guard and run row; `docs/SECURITY.md` SI-02).
+
+### Scenario: view guard order and false-reject control
+- **GIVEN** viewer with published `can_view` but no connection ACL, and three denied cases: unknown slug, unpublished report and no `can_view`
+- **WHEN** viewer runs with valid CSRF; separately CSRF is absent
+- **THEN** authorized viewer gets HTTP 200 full NDJSON; all three denied cases get the same 403 envelope and do not refresh idle; absent CSRF gets `403 csrf` before the resource stage
+
+## Requirement: HTTP view run frames committed execution and status
+`POST /api/v1/reports/{slug}/run` SHALL accept only strict `RunRequest`, load the published revision contracts, and call `open_run_stream` before response start. An omitted `timeout_ms` SHALL use the resolved budget; an explicit `null` SHALL return `400 invalid_request`, while a valid positive integer may lower the budget. Pre-header errors SHALL use a JSON §12 envelope; the body SHALL iterate inside `async with stream` as `application/x-ndjson; charset=utf-8`. `GET /api/v1/runs/{trace_id}` SHALL return the exact `RunStatus` DTO only to owner or admin; a foreign run and an absent run SHALL share `404 not_found`. A malformed path UUID SHALL get router-boundary `404 not_found` under `docs/API.md` identifier rules.
+
+### Scenario: status owner, admin, foreign and terminal read-back
+- **GIVEN** one owner run that has just emitted its trailer, an admin, a foreign user and an unknown trace
+- **WHEN** each requests `GET /api/v1/runs/{trace_id}`
+- **THEN** owner and admin receive the complete terminal DTO at HTTP 200; foreign and unknown traces receive indistinguishable 404 envelopes; malformed UUID receives router-boundary 404
+
+### Scenario: view timeout override distinguishes omission from null
+- **GIVEN** one authorized published report with an effective timeout budget
+- **WHEN** the viewer runs with no `timeout_ms`, a valid positive integer and explicit `timeout_ms:null`
+- **THEN** the first two execute normally, but explicit null returns `400 invalid_request` before run creation
+
+### Scenario: HTTP stream closes on disconnect
+- **GIVEN** the ASGI response has sent its header and holds an admission slot and target lease
+- **WHEN** `http.disconnect` cancels the body task repeatedly
+- **THEN** within a bounded wait both admission slots are free and the connection is back in the pool; terminal cancellation classification is owned by S3b5
+
 ## Requirement: BEGIN READ ONLY — defense in depth, не sandbox
 Каждая target transaction SHALL начинаться с `BEGIN READ ONLY` и `SET LOCAL` бюджетов. Это SHALL NOT считаться доказательством отсутствия side effects: DDL в test harness SHALL получать SQLSTATE 25006; user function без `EXECUTE` SHALL не выполняться (`docs/EXEC_PIPELINE.md` §7; `docs/SECURITY.md` SI-04; `docs/EVIDENCE.md` S1b3-4).
 
@@ -44,6 +75,11 @@ Library SHALL map only the fixed PostgreSQL built-in OIDs and their arrays to ca
 - **GIVEN** heavy SELECT и controllable budgets
 - **WHEN** исчерпывают statement или overall timeout
 - **THEN** до header HTTP 504 и `error_class=timeout`; после header HTTP 200 с trailer `timeout`; terminal `run.status=failed` и `run.error_class=timeout`
+
+### Scenario: SEC-S3B-03 / UX-7 — HTTP answers distinguish outcomes
+- **GIVEN** a heavy published SELECT, an empty result, an invalid parameter and a denied report
+- **WHEN** calls use `timeout_ms=100` for the heavy query and ordinary budgets for the controls
+- **THEN** timeout is JSON 504 before header or an HTTP 200 error trailer after it with terminal `failed/timeout`; empty result succeeds with `complete_empty`, parameter error is 400 `invalid_parameter`, and denial is 403 `denied`
 
 ### Scenario: SEC-S3B-04 — занятые слоты дают queue_timeout без lease
 - **GIVEN** user/connection slots заняты
@@ -118,6 +154,11 @@ Masking и type-specific bound SHALL выполняться в SELECT wrapper д
 - **WHEN** library builds and executes the common data wrapper
 - **THEN** `secret` and unauthorized PII raw sentinels never leave the wrapper; descriptor `pg_type` is retained and the server-side mask bitmap marks those headers as `masked=true`
 
+### Scenario: SEC-S3B-06 — HTTP view masks from the published columns
+- **GIVEN** the same sealed none, PII and secret columns, with `can_view_pii` false and true
+- **WHEN** both authorized viewers run the report
+- **THEN** header label and format come from the published revision; secret remains `***`, PII is raw only when permitted, and no masked sentinel appears in the HTTP body
+
 ## Requirement: target transaction fixes tokenizer assumptions locally
 Target library SHALL issue `BEGIN READ ONLY`, then transaction-local `statement_timeout`, `lock_timeout` and `idle_in_transaction_session_timeout` from validated effective integers through bound `set_config(..., true)`, plus timezone UTC and `standard_conforming_strings=on`. It SHALL name the server cursor `sqlplus_` plus the 32 lowercase hexadecimal trace-id characters; author SQL SHALL never set these values (`docs/EXEC_PIPELINE.md` §7.2; `docs/SECURITY.md` SEC-S3B-02).
 
@@ -138,6 +179,11 @@ Structured logs и `run` SHALL NOT содержать parameter values, result c
 - **GIVEN** два bounded плоских parameter objects отличаются только distinctive sentinel value
 - **WHEN** library нормализует NFC, вычисляет `params_hash` и создаёт `run`
 - **THEN** hashes различаются; в returned value, exception и allowlisted log record sentinel отсутствует, а `run` содержит только lowercase SHA-256 hash
+
+### Scenario: SEC-S3B-07 — HTTP predicate uses a private bound parameter
+- **GIVEN** a published SQL predicate takes a distinctive parameter sentinel absent from the projection
+- **WHEN** two HTTP runs send different sentinel values
+- **THEN** results and stored `params_hash` differ, while the sentinel is absent from the run row, structured logs and error envelope
 
 ## Requirement: обрыв клиента отменяет statement и возвращает пул
 Production watcher SHALL вызывать `await connection.cancel_safe()`. Обрыв сокета SHALL переводить `run.status=cancelled` и `run.error_class=cancelled` за порог `M-CANCEL` (≤ 5 с): statement не active, транзакция закрыта, тот же `connection_id` пул обслуживает control (`docs/EXEC_PIPELINE.md` §9; `docs/ACCEPTANCE.md` §7.3; `docs/EVIDENCE.md` S1b3-3).
@@ -344,6 +390,11 @@ separately supplied `recovery_connection()`; without that factory it raises
 - **THEN** the caller transaction gets a programming error and the observer sees no
   row; unavailable writers and no-recovery raise `AssistUnavailable`; only the
   separate recovery factory may return the committed trace
+
+### Scenario: async run creation preserves the same confirmation rule
+- **GIVEN** an async assist connection, a separate async recovery connection and a simulated lost commit acknowledgement
+- **WHEN** `create_run_async` attempts one INSERT and independent trace read-back
+- **THEN** it returns only a confirmed committed row, never issues a second INSERT, and refuses closed or caller-transaction connections before target access
 
 ### Scenario: reaper — stable cutoff only advances expired running rows
 - **GIVEN** running rows before, at and after an injected cutoff plus a terminal row

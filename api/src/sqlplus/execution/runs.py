@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Callable, Mapping
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Protocol
@@ -99,20 +100,7 @@ def create_run(
     """Insert and confirm one `running` row, recovering a lost commit ACK by trace."""
     _require_idle_connection(connection)
     _validate_create(request)
-    budget = _budget_dict(request.budget)
-    sql_hash = hashlib.sha256(request.sql_text.encode("utf-8")).hexdigest()
-    params = (
-        request.trace_id,
-        request.user_id,
-        request.revision_id,
-        request.draft_id,
-        request.connection_id,
-        request.kind,
-        request.params_hash,
-        Jsonb(budget),
-        budget["overall_timeout_ms"],
-        sql_hash,
-    )
+    params = _create_params(request)
     try:
         row = connection.execute(_CREATE_SQL, params).fetchone()
         if row is None:
@@ -125,6 +113,59 @@ def create_run(
         if recovered is not None:
             return recovered
         raise AssistUnavailable() from None
+
+
+async def create_run_async(
+    connection: psycopg.AsyncConnection[object],
+    request: RunCreate,
+    *,
+    recovery_connection: Callable[
+        [], AbstractAsyncContextManager[psycopg.AsyncConnection[object]]
+    ]
+    | None = None,
+) -> RunRow:
+    """Async insert with one independent trace read after an uncertain commit."""
+    _require_idle_connection(connection)
+    _validate_create(request)
+    params = _create_params(request)
+    try:
+        row = await (await connection.execute(_CREATE_SQL, params)).fetchone()
+        if row is None:
+            raise RuntimeError("run insert returned no row")
+        await connection.commit()
+        return _run_row(row)
+    except Exception:  # noqa: BLE001
+        try:
+            await connection.rollback()
+        except Exception:  # noqa: BLE001, S110
+            pass
+        if recovery_connection is not None:
+            try:
+                async with recovery_connection() as reader:
+                    recovered = await (
+                        await reader.execute(_READ_SQL, (request.trace_id,))
+                    ).fetchone()
+                    if recovered is not None:
+                        return _run_row(recovered)
+            except Exception:  # noqa: BLE001, S110
+                pass
+        raise AssistUnavailable() from None
+
+
+def _create_params(request: RunCreate) -> tuple[object, ...]:
+    budget = _budget_dict(request.budget)
+    return (
+        request.trace_id,
+        request.user_id,
+        request.revision_id,
+        request.draft_id,
+        request.connection_id,
+        request.kind,
+        request.params_hash,
+        Jsonb(budget),
+        budget["overall_timeout_ms"],
+        hashlib.sha256(request.sql_text.encode("utf-8")).hexdigest(),
+    )
 
 
 def finish_run(
