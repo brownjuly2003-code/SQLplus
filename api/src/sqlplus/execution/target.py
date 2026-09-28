@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager, suppress
+from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass
+from time import monotonic
 from types import MappingProxyType
 from uuid import UUID
 
@@ -253,6 +254,37 @@ def describe_query(
                     raise target_error(error, connection) from None
 
 
+async def describe_query_async(
+    connection: psycopg.AsyncConnection[object],
+    bind_sql: str,
+    bound_values: Mapping[str, object],
+) -> CanonicalDescriptor:
+    wrapper = build_descriptor_wrapper(bind_sql, bound_values)
+    cursor = None
+    failed = True
+    try:
+        cursor = connection.cursor()
+        await cursor.execute(wrapper.query, wrapper.bindings)
+        if cursor.description is None:
+            raise TargetExecutionError("driver", "run.driver_error")
+        descriptor = canonical_descriptor(
+            tuple(_description_column(column) for column in cursor.description)
+        )
+        failed = False
+        return descriptor
+    except TargetExecutionError:
+        raise
+    except psycopg.Error as error:
+        raise target_error(error, connection) from None
+    finally:
+        if cursor is not None:
+            try:
+                await cursor.close()
+            except psycopg.Error as error:
+                if not failed:
+                    raise target_error(error, connection) from None
+
+
 def _projected_columns(
     descriptor: CanonicalDescriptor,
     output_columns: Sequence[OutputColumn],
@@ -309,6 +341,10 @@ def _bounded_projection(expression: sql.Composable, pg_type: str) -> sql.Composa
             "%(__sqlplus_cell_chars)s)"
         ).format(expression)
     if pg_type.endswith("[]"):
+        if pg_type in {"json[]", "jsonb[]"}:
+            return sql.SQL(
+                "left(to_json(({})::text[])::text, %(__sqlplus_cell_chars)s)"
+            ).format(expression)
         return sql.SQL("left(to_json({})::text, %(__sqlplus_cell_chars)s)").format(
             expression
         )
@@ -398,8 +434,58 @@ def open_data_cursor(
     return cursor
 
 
+async def open_data_cursor_async(
+    connection: psycopg.AsyncConnection[object],
+    trace_id: UUID | str,
+    wrapper: DataWrapper,
+) -> psycopg.AsyncServerCursor[object]:
+    cursor = None
+    try:
+        cursor = connection.cursor(name=server_cursor_name(trace_id))
+        await cursor.execute(wrapper.query, wrapper.bindings)
+    except psycopg.Error as error:
+        if cursor is not None:
+            with suppress(psycopg.Error):
+                await cursor.close()
+        raise target_error(error, connection) from None
+    return cursor
+
+
 _TIMEOUT_SETTING_SQL = sql.SQL("SELECT set_config(%s, %s::integer::text || 'ms', true)")
 _SETTING_SQL = sql.SQL("SELECT set_config(%s, %s, true)")
+
+
+async def lower_statement_timeout_async(
+    connection: psycopg.AsyncConnection[object],
+    budget: EffectiveBudget,
+    deadline: float,
+) -> None:
+    remaining = int((deadline - monotonic()) * 1000)
+    if remaining <= 0:
+        raise TargetExecutionError("timeout", "run.timeout")
+    try:
+        await connection.execute(
+            _TIMEOUT_SETTING_SQL,
+            ("statement_timeout", min(budget.timeout_ms, remaining)),
+        )
+    except psycopg.Error as error:
+        raise target_error(error, connection) from None
+
+
+def _runtime_settings(
+    budget: EffectiveBudget, statement_timeout_ms: int | None = None
+) -> tuple[tuple[str, int], ...]:
+    return (
+        (
+            "statement_timeout",
+            budget.timeout_ms if statement_timeout_ms is None else statement_timeout_ms,
+        ),
+        ("lock_timeout", budget.lock_timeout),
+        (
+            "idle_in_transaction_session_timeout",
+            budget.idle_in_transaction_session_timeout,
+        ),
+    )
 
 
 @contextmanager
@@ -425,14 +511,7 @@ def target_transaction(
         raise psycopg.ProgrammingError("target transaction requires idle autocommit")
     try:
         connection.execute("BEGIN READ ONLY")
-        for name, value in (
-            ("statement_timeout", budget.timeout_ms),
-            ("lock_timeout", budget.lock_timeout),
-            (
-                "idle_in_transaction_session_timeout",
-                budget.idle_in_transaction_session_timeout,
-            ),
-        ):
+        for name, value in _runtime_settings(budget):
             connection.execute(_TIMEOUT_SETTING_SQL, (name, value))
         connection.execute(_SETTING_SQL, ("timezone", "UTC"))
         connection.execute(_SETTING_SQL, ("standard_conforming_strings", "on"))
@@ -450,6 +529,52 @@ def target_transaction(
     else:
         try:
             connection.rollback()
+        except psycopg.Error as error:
+            raise target_error(error, connection) from None
+
+
+@asynccontextmanager
+async def target_transaction_async(
+    connection: psycopg.AsyncConnection[object],
+    budget: EffectiveBudget,
+    trace_id: UUID | str,
+    *,
+    statement_timeout_ms: int | None = None,
+) -> AsyncIterator[str]:
+    if not isinstance(budget, EffectiveBudget):
+        raise TypeError("invalid target transaction")
+    cursor_name = server_cursor_name(trace_id)
+    if (
+        connection.closed
+        or connection.broken
+        or connection.info.transaction_status == TransactionStatus.UNKNOWN
+    ):
+        raise TargetExecutionError("connection", "run.connection_unavailable")
+    if (
+        not connection.autocommit
+        or connection.info.transaction_status != TransactionStatus.IDLE
+    ):
+        raise psycopg.ProgrammingError("target transaction requires idle autocommit")
+    try:
+        await connection.execute("BEGIN READ ONLY")
+        for name, value in _runtime_settings(budget, statement_timeout_ms):
+            await connection.execute(_TIMEOUT_SETTING_SQL, (name, value))
+        await connection.execute(_SETTING_SQL, ("timezone", "UTC"))
+        await connection.execute(_SETTING_SQL, ("standard_conforming_strings", "on"))
+    except psycopg.Error as error:
+        mapped = target_error(error, connection)
+        with suppress(psycopg.Error):
+            await connection.rollback()
+        raise mapped from None
+    try:
+        yield cursor_name
+    except BaseException:
+        with suppress(psycopg.Error):
+            await connection.rollback()
+        raise
+    else:
+        try:
+            await connection.rollback()
         except psycopg.Error as error:
             raise target_error(error, connection) from None
 

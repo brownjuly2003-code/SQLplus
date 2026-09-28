@@ -1,0 +1,654 @@
+"""Bounded NDJSON service stream over an already committed run row."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import math
+from collections.abc import AsyncIterator, Mapping, Sequence
+from contextlib import AsyncExitStack
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from time import monotonic
+from typing import Self
+from uuid import UUID
+
+import psycopg
+
+from sqlplus.asyncutil import shield_cleanup, start_cleanup
+from sqlplus.execution.admission import _ERRORS, AdmissionQueue, StreamError
+from sqlplus.execution.budget import EffectiveBudget
+from sqlplus.execution.runs import (
+    RunRow,
+    TerminalOutcome,
+    finish_run_async,
+    read_terminal_async,
+)
+from sqlplus.execution.sorting import RunSortItem
+from sqlplus.execution.target import (
+    OutputColumn,
+    ResultColumn,
+    TargetExecutionError,
+    build_data_wrapper,
+    compare_schema_fingerprint,
+    describe_query_async,
+    lower_statement_timeout_async,
+    open_data_cursor_async,
+    target_error,
+    target_transaction_async,
+)
+
+_MARKER = "…[truncated]"
+_MARKER_BYTES = len(_MARKER.encode("utf-8"))
+_REASONS = ("page_size", "row_cap", "byte_cap", "cell_cap")
+_NO_TRAILER = object()
+_WIRE = {
+    "smallint": "integer",
+    "integer": "integer",
+    "bigint": "integer-string",
+    "numeric": "decimal-string",
+    "real": "number",
+    "double precision": "number",
+    "boolean": "boolean",
+    "text": "string",
+    "varchar": "string",
+    "date": "date",
+    "timestamp": "timestamp",
+    "timestamptz": "timestamptz",
+    "uuid": "uuid",
+    "bytea": "base64",
+    "json": "json-text",
+    "jsonb": "json-text",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class StreamColumn:
+    name: str
+    label: str
+    pg_type: str
+    wire_type: str
+    format: object
+    masked: bool
+
+
+def wire_type(pg_type: str) -> str:
+    return (
+        f"array<{wire_type(pg_type[:-2])}>"
+        if pg_type.endswith("[]")
+        else _WIRE[pg_type]
+    )
+
+
+def encode_record(value: Mapping[str, object]) -> bytes:
+    return (
+        json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        + "\n"
+    ).encode("utf-8")
+
+
+def _string_cap(value: str, cap: int) -> tuple[str, bool]:
+    used = 0
+    prefix: list[str] = []
+    for char in value:
+        size = len(char.encode("utf-8"))
+        if used + size > cap:
+            if cap < _MARKER_BYTES:
+                raise StreamError("driver")
+            kept = 0
+            clipped: list[str] = []
+            for prior in prefix:
+                size = len(prior.encode("utf-8"))
+                if kept + size > cap - _MARKER_BYTES:
+                    break
+                clipped.append(prior)
+                kept += size
+            return "".join(clipped) + _MARKER, True
+        prefix.append(char)
+        used += size
+    return value, False
+
+
+def _normalize_array(value: object, element_type: str) -> object:
+    if isinstance(value, list):
+        return [_normalize_array(item, element_type) for item in value]
+    if value is None:
+        return None
+    if element_type == "bytea":
+        if not isinstance(value, str) or not value.startswith("\\x"):
+            raise ValueError
+        return base64.b64encode(bytes.fromhex(value[2:])).decode("ascii")
+    return _normalize(value, element_type)
+
+
+def _normalize(value: object, pg_type: str) -> object:
+    if value is None:
+        return None
+    if pg_type.endswith("[]"):
+        if not isinstance(value, str):
+            raise ValueError
+        return _normalize_array(json.loads(value, parse_float=Decimal), pg_type[:-2])
+    if pg_type in {"text", "varchar", "json", "jsonb", "bytea"}:
+        if not isinstance(value, str):
+            raise ValueError
+        return value
+    if pg_type in {"smallint", "integer"}:
+        if type(value) is not int:
+            raise ValueError
+        return value
+    if pg_type == "bigint":
+        if type(value) is not int:
+            raise ValueError
+        return str(value)
+    if pg_type == "numeric":
+        if type(value) is int:
+            value = Decimal(value)
+        if not isinstance(value, Decimal) or not value.is_finite():
+            raise ValueError
+        return format(value, "f")
+    if pg_type in {"real", "double precision"}:
+        if type(value) not in {float, int, Decimal} or not math.isfinite(value):
+            raise ValueError
+        return float(value)
+    if pg_type == "boolean":
+        if type(value) is not bool:
+            raise ValueError
+        return value
+    if pg_type == "date":
+        if isinstance(value, str):
+            value = date.fromisoformat(value)
+        if type(value) is not date:
+            raise ValueError
+        return value.isoformat()
+    if pg_type in {"timestamp", "timestamptz"}:
+        if isinstance(value, str):
+            value = datetime.fromisoformat(value)
+        if not isinstance(value, datetime):
+            raise ValueError
+        if pg_type == "timestamp":
+            if value.tzinfo is not None:
+                raise ValueError
+            return value.strftime("%Y-%m-%dT%H:%M:%S.%f")
+        if value.tzinfo is None:
+            raise ValueError
+        return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    if pg_type == "uuid":
+        return str(UUID(str(value)))
+    raise ValueError
+
+
+def serialize_row(
+    row: Sequence[object], columns: Sequence[ResultColumn], cell_cap: int
+) -> tuple[list[object], list[int]]:
+    if len(row) != len(columns):
+        raise StreamError("driver")
+    values: list[object] = []
+    truncated: list[int] = []
+    try:
+        for index, (raw, column) in enumerate(zip(row, columns, strict=True)):
+            if column.masked:
+                values.append("***")
+                continue
+            if (
+                column.pg_type.endswith("[]")
+                and isinstance(raw, str)
+                and len(raw.encode("utf-8")) > cell_cap
+            ):
+                if cell_cap < _MARKER_BYTES:
+                    raise ValueError
+                values.append(_MARKER)
+                truncated.append(index)
+                continue
+            normalized = _normalize(raw, column.pg_type)
+            if normalized is None:
+                values.append(None)
+                continue
+            if isinstance(normalized, str):
+                if column.pg_type not in {"text", "varchar", "json", "jsonb"}:
+                    if len(normalized.encode("utf-8")) > cell_cap:
+                        if cell_cap < _MARKER_BYTES:
+                            raise ValueError
+                        normalized = _MARKER
+                        truncated.append(index)
+                else:
+                    normalized, clipped = _string_cap(normalized, cell_cap)
+                    if clipped:
+                        truncated.append(index)
+            elif len(encode_record({"v": normalized})) - len(b'{"v":}\n') > cell_cap:
+                if cell_cap < _MARKER_BYTES:
+                    raise ValueError
+                normalized = _MARKER
+                truncated.append(index)
+            values.append(normalized)
+    except (ValueError, TypeError, OverflowError, UnicodeError):
+        raise StreamError("driver") from None
+    return values, truncated
+
+
+def _trailer(
+    completeness: str | None,
+    duration_ms: int,
+    row_count: int,
+    byte_count: int,
+    reasons: Sequence[str],
+    error: StreamError | None,
+) -> dict[str, object]:
+    return {
+        "type": "trailer",
+        "completeness": completeness,
+        "stats": {
+            "duration_ms": duration_ms,
+            "row_count": row_count,
+            "byte_count": byte_count,
+        },
+        "truncation_reasons": list(reasons),
+        "error": None if error is None else error.as_dict(),
+    }
+
+
+def trailer_reserve(budget: EffectiveBudget) -> int:
+    duration = 2**63 - 1
+    maximum = max(
+        len(
+            encode_record(
+                _trailer(
+                    "truncated",
+                    duration,
+                    budget.result_cap,
+                    budget.byte_cap,
+                    _REASONS,
+                    None,
+                )
+            )
+        ),
+        *(
+            len(
+                encode_record(
+                    _trailer(
+                        None,
+                        duration,
+                        budget.result_cap,
+                        budget.byte_cap,
+                        (),
+                        StreamError(key),
+                    )
+                )
+            )
+            for key in _ERRORS
+        ),
+    )
+    return maximum
+
+
+class RunStream:
+    """Consume with ``async with stream`` or ``finally: await stream.aclose()``.
+
+    Breaking out of ``async for`` alone does not close an iterator.
+    """
+
+    def __init__(
+        self,
+        *,
+        run: RunRow,
+        budget: EffectiveBudget,
+        assist_pool: object,
+        stack: AsyncExitStack,
+        cursor: object,
+        target: psycopg.AsyncConnection[object] | None = None,
+        columns: Sequence[ResultColumn],
+        header: bytes,
+        deadline: float,
+        started: float,
+    ) -> None:
+        self.run = run
+        self.budget = budget
+        self.assist_pool = assist_pool
+        self._stack = stack
+        self._cursor = cursor
+        self._target = target
+        self.columns = tuple(columns)
+        self.header = header
+        self.deadline = deadline
+        self.started = started
+        self._iterator = self._records()
+        self._closed = False
+        self._terminal = False
+        self._sent_count = 0
+        self._sent_bytes = 0
+        self._stack_close_task: asyncio.Task[None] | None = None
+
+    def __aiter__(self) -> RunStream:
+        return self
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, exc_type: object, *_exc: object) -> None:
+        if isinstance(exc_type, type) and issubclass(exc_type, asyncio.CancelledError):
+            self._terminal = True
+        await self.aclose()
+
+    async def __anext__(self) -> bytes:
+        if self._closed:
+            raise StopAsyncIteration
+        return await self._iterator.__anext__()
+
+    async def aclose(self) -> None:
+        if self._closed:
+            return
+        task = asyncio.current_task()
+        if task is not None and task.cancelling():
+            self._terminal = True
+        self._closed = True
+        await shield_cleanup(self._cleanup())
+
+    async def _close_stack(self) -> None:
+        if self._stack_close_task is None:
+            self._stack_close_task = start_cleanup(self._stack.aclose())
+        await asyncio.shield(self._stack_close_task)
+
+    async def _cleanup(self) -> None:
+        try:
+            await self._close_stack()
+        finally:
+            if not self._terminal:
+                await self._finish(
+                    StreamError("cancelled"), self._sent_count, self._sent_bytes
+                )
+
+    async def _finish(
+        self,
+        error: StreamError | None,
+        count: int,
+        byte_count: int,
+        completeness: str | None = None,
+        seen: str | None = None,
+    ) -> StreamError | None | object:
+        self._terminal = True
+        status = (
+            "succeeded"
+            if error is None
+            else ("cancelled" if error.error_class == "cancelled" else "failed")
+        )
+        outcome = TerminalOutcome(
+            status,
+            completeness if error is None else None,
+            None if error is None else error.error_class,
+            count,
+            byte_count,
+            max(0, int((monotonic() - self.started) * 1000)),
+            seen,
+        )
+        try:
+            async with self.assist_pool.connection() as connection:
+                result = await finish_run_async(connection, self.run.trace_id, outcome)
+                if result is None:
+                    stored = await read_terminal_async(connection, self.run.trace_id)
+                    if stored is None or stored[1] is None:
+                        return _NO_TRAILER
+                    return StreamError(stored[1])
+        except Exception:  # noqa: BLE001
+            return _NO_TRAILER
+        return error
+
+    async def _records(self) -> AsyncIterator[bytes]:
+        count = 0
+        byte_count = len(self.header)
+        reasons: set[str] = set()
+        reserve = trailer_reserve(self.budget)
+        buffered: list[Sequence[object]] = []
+        exhausted = False
+        try:
+            self._sent_bytes = len(self.header)
+            yield self.header
+            while True:
+                if monotonic() >= self.deadline:
+                    raise StreamError("timeout")
+                if not buffered and not exhausted:
+                    try:
+                        if self._target is not None:
+                            await lower_statement_timeout_async(
+                                self._target, self.budget, self.deadline
+                            )
+                        buffered = list(
+                            await self._cursor.fetchmany(
+                                min(500, self.budget.query_limit - count)
+                            )
+                        )
+                    except psycopg.Error as error:
+                        raise StreamError(target_error(error).error_class) from None
+                    exhausted = not buffered
+                if exhausted:
+                    break
+                row = buffered.pop(0)
+                if count >= self.budget.result_cap:
+                    reasons.add(
+                        "row_cap"
+                        if self.budget.result_cap == self.budget.remaining_row_cap
+                        else "page_size"
+                    )
+                    break
+                values, cells = serialize_row(row, self.columns, self.budget.cell_cap)
+                record = encode_record(
+                    {
+                        "type": "row",
+                        "index": self.budget.offset + count,
+                        "values": values,
+                        "links": [],
+                        "truncated_cells": cells,
+                    }
+                )
+                if byte_count + len(record) + reserve > self.budget.byte_cap:
+                    if count == 0:
+                        raise StreamError("byte_cap")
+                    reasons.add("byte_cap")
+                    break
+                if cells:
+                    reasons.add("cell_cap")
+                count += 1
+                byte_count += len(record)
+                self._sent_count = count
+                self._sent_bytes = byte_count
+                yield record
+            completeness = (
+                "truncated" if reasons else ("complete" if count else "complete_empty")
+            )
+            await self._close_stack()
+            self._closed = True
+            winning_error = await self._finish(None, count, byte_count, completeness)
+            if winning_error is None:
+                yield encode_record(
+                    _trailer(
+                        completeness,
+                        max(0, int((monotonic() - self.started) * 1000)),
+                        count,
+                        byte_count,
+                        [reason for reason in _REASONS if reason in reasons],
+                        None,
+                    )
+                )
+            elif isinstance(winning_error, StreamError):
+                yield encode_record(
+                    _trailer(
+                        None,
+                        max(0, int((monotonic() - self.started) * 1000)),
+                        count,
+                        byte_count,
+                        (),
+                        winning_error,
+                    )
+                )
+        except asyncio.CancelledError:
+            # The canceller owns the terminal cause; the reaper handles orphaned rows.
+            self._terminal = True
+            raise
+        except Exception as raw:  # noqa: BLE001
+            error = (
+                raw
+                if isinstance(raw, StreamError)
+                else StreamError(raw.error_class, raw.message_key)
+                if isinstance(raw, TargetExecutionError)
+                else StreamError("driver")
+            )
+            try:
+                await self._close_stack()
+            except Exception:  # noqa: BLE001, S110
+                pass
+            self._closed = True
+            winning_error = await self._finish(error, count, byte_count)
+            if isinstance(winning_error, StreamError):
+                yield encode_record(
+                    _trailer(
+                        None,
+                        max(0, int((monotonic() - self.started) * 1000)),
+                        count,
+                        byte_count,
+                        (),
+                        winning_error,
+                    )
+                )
+        finally:
+            await self.aclose()
+
+
+async def open_run_stream(
+    *,
+    run: RunRow,
+    committed_monotonic: float,
+    user_id: int,
+    connection_id: int,
+    registry: object,
+    load_row: object,
+    admission: AdmissionQueue,
+    assist_pool: object,
+    bind_sql: str,
+    bound_values: Mapping[str, object],
+    expected_fingerprint: str,
+    output_columns: Sequence[OutputColumn],
+    normalized_sort: Sequence[RunSortItem],
+    budget: EffectiveBudget,
+    can_view_pii: bool = False,
+    labels: Mapping[str, tuple[str, object]] | None = None,
+) -> RunStream:
+    started = committed_monotonic
+    deadline = started + (run.deadline_at - run.started_at).total_seconds()
+    stack = AsyncExitStack()
+    seen = None
+    try:
+        target = await stack.enter_async_context(
+            admission.lease(
+                registry,
+                user_id,
+                connection_id,
+                load_row,
+                budget,
+                deadline=deadline,
+            )
+        )
+        remaining = max(1, int((deadline - monotonic()) * 1000))
+        if monotonic() >= deadline:
+            raise StreamError("timeout")
+        await stack.enter_async_context(
+            target_transaction_async(
+                target,
+                budget,
+                run.trace_id,
+                statement_timeout_ms=min(budget.timeout_ms, remaining),
+            )
+        )
+        descriptor = await describe_query_async(target, bind_sql, bound_values)
+        comparison = compare_schema_fingerprint(descriptor, expected_fingerprint)
+        if not comparison.matches:
+            seen = comparison.fingerprint
+            raise StreamError("schema_drift")
+        wrapper = build_data_wrapper(
+            bind_sql,
+            descriptor,
+            output_columns,
+            normalized_sort,
+            budget,
+            can_view_pii=can_view_pii,
+            bound_values=bound_values,
+        )
+        await lower_statement_timeout_async(target, budget, deadline)
+        cursor = await open_data_cursor_async(target, run.trace_id, wrapper)
+        stack.push_async_callback(cursor.close)
+        columns = [
+            StreamColumn(
+                column.name,
+                (labels or {}).get(column.name, (column.name, None))[0],
+                column.pg_type,
+                wire_type(column.pg_type),
+                (labels or {}).get(column.name, (column.name, None))[1],
+                column.masked,
+            )
+            for column in wrapper.columns
+        ]
+        header = encode_record(
+            {
+                "type": "header",
+                "trace_id": str(run.trace_id),
+                "columns": [
+                    {
+                        "name": c.name,
+                        "label": c.label,
+                        "pg_type": c.pg_type,
+                        "wire_type": c.wire_type,
+                        "format": c.format,
+                        "masked": c.masked,
+                    }
+                    for c in columns
+                ],
+                "page": {"offset": budget.offset, "size": budget.result_cap},
+            }
+        )
+        if len(header) + trailer_reserve(budget) > budget.byte_cap:
+            raise StreamError("byte_cap")
+        return RunStream(
+            run=run,
+            budget=budget,
+            assist_pool=assist_pool,
+            stack=stack,
+            cursor=cursor,
+            target=target,
+            columns=wrapper.columns,
+            header=header,
+            deadline=deadline,
+            started=started,
+        )
+    except BaseException as raw:
+        try:
+            await shield_cleanup(stack.aclose())
+        except Exception:  # noqa: BLE001, S110
+            pass
+        if isinstance(raw, asyncio.CancelledError):
+            raise
+        if not isinstance(raw, Exception):
+            raise
+        error = (
+            raw
+            if isinstance(raw, StreamError)
+            else (
+                StreamError(raw.error_class, raw.message_key)
+                if isinstance(raw, TargetExecutionError)
+                else StreamError("driver")
+            )
+        )
+        try:
+            async with assist_pool.connection() as connection:
+                await finish_run_async(
+                    connection,
+                    run.trace_id,
+                    TerminalOutcome(
+                        "cancelled" if error.error_class == "cancelled" else "failed",
+                        None,
+                        error.error_class,
+                        duration_ms=max(0, int((monotonic() - started) * 1000)),
+                        schema_fingerprint_seen=seen,
+                    ),
+                )
+        except Exception:  # noqa: BLE001, S110
+            pass
+        raise error from None

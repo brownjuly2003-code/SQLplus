@@ -50,6 +50,56 @@ Library SHALL map only the fixed PostgreSQL built-in OIDs and their arrays to ca
 - **WHEN** ждут bounded FIFO timeout, затем освобождают slot
 - **THEN** rejected waiter даёт HTTP 503 и `error_class=queue_timeout`; target lease для него не выдаётся; `run.status=failed`; следующий control после освобождения даёт HTTP 200
 
+### Scenario: SEC-S3B-04 — library admission FIFO, release and deadline
+- **GIVEN** a committed running run, a per-user slot limit and a per-connection FIFO with occupied slots
+- **WHEN** waiters enter in order, one queue budget expires, the holder releases, and another overall deadline precedes its queue budget
+- **THEN** the user slot is taken first; dequeue and lease issuance are atomic under one admission lock; the surviving waiters acquire in FIFO order; expired waiters have no target lease and release both reservations; queue expiry is `queue_timeout`, earlier overall expiry is `timeout`; a control run after release succeeds
+
+### Scenario: SEC-S3B-04 — watcher withdraws an acquiring waiter
+- **GIVEN** a waiter holds both admission reservations while the S2c2 registry is acquiring a target connection
+- **WHEN** `cancel_waiter(task)` marks it cancelled before registry `__aenter__` returns and admission confirms issuance under its lock
+- **THEN** acquisition is interrupted, any concurrent connection is returned idle without a statement, no lease is issued, both reservations are released, and the run becomes `cancelled/cancelled`; after issuance the hook is a no-op
+
+## Requirement: S3b3 stream bounds, completeness and terminal ownership
+The service SHALL open admission, registry lease, read-only transaction, descriptor/schema comparison and named cursor before emitting a header. It SHALL fetch at most 500 rows per call and serialize one row at a time. It SHALL reserve the largest bounded trailer, count header and emitted row LF bytes but not trailer in `byte_count`, and never emit a row beyond `result_cap` or one that does not fit. Exact UTF-8 `cell_cap` SHALL preserve code points and fit the `…[truncated]` marker; oversized decimal-string, bytea and array values SHALL use the marker as a whole, not a prefix. A zero-progress nonempty result exceeding `byte_cap` SHALL fail. The successful trailer SHALL follow target cleanup and a won terminal CAS (`docs/EXEC_PIPELINE.md` §§4.1, 7–8, 11.2).
+
+Raw `asyncio.CancelledError` during open or row iteration SHALL release the cursor, transaction, registry lease and admission slots without a core terminal write; the S3b5 canceller owns the terminal cause, and until then the reaper finishes the running row. A consumer SHALL use `async with stream` or `finally: await stream.aclose()`; a bare `break` from `async for` does not close it. An early explicit close SHALL record `cancelled` with sent counts. Stored terminal error classes SHALL use every §12 message key, status and retryable flag; an unknown stored class SHALL map to `driver`. The trailer reserve SHALL cover the longest §12 error trailer.
+
+### Scenario: raw cancellation at each suspension point
+- **GIVEN** a committed running run waiting for the user slot, connection FIFO, registry lease, target transaction, descriptor, or a row fetch
+- **WHEN** its task receives raw `asyncio.CancelledError`
+- **THEN** every acquired resource and slot is released, no target backend stays idle in transaction, a control run on the same connection succeeds, and the row remains `running` for the canceller or reaper
+
+### Scenario: repeated cancellation during resource release
+- **GIVEN** a committed running run holds a real target lease and emits a header, or waits in the connection FIFO before a lease; an admission lock or pool return is delayed
+- **WHEN** its anyio task group is cancelled and each suspending await in the cancelled scope raises again
+- **THEN** cleanup continues outside that scope until the cursor, transaction, lease, FIFO registration and both admission slots are released; the target connection is idle or closed, a control lease succeeds, the FIFO waiter received no lease, and the run row remains `running` for the watcher or reaper
+
+### Scenario: real registry stream uses autocommit connections
+- **GIVEN** a committed running run, a real S2c2 target registry over `northwind`, a real assist connection, and a two-row SELECT
+- **WHEN** the service opens and consumes the stream through the registry and named target cursor
+- **THEN** it emits a header, both rows and a success trailer; the run is `succeeded/complete`, both admission slots are free, and the returned pool connection is idle and remains autocommit
+
+### Scenario: early break and stored terminal error framing
+- **GIVEN** a stream consumed under `async with`, and separately a lost terminal CAS with any stored §12 error class
+- **WHEN** the consumer breaks after the header, or the stored outcome is read back
+- **THEN** block exit releases resources and records `cancelled` with zero sent rows and the header byte count; read-back yields that class's §12 key in an error trailer within the reserved byte budget, while an unknown class yields `driver`
+
+### Scenario: UX-5 — bounded NDJSON records and exact reasons
+- **GIVEN** a 501-row result with `row_cap=500`, plus a page-size-limited run and exact-at-cap controls
+- **WHEN** the service emits header, rows and trailer
+- **THEN** only 500 rows are serialized; a discovered 501st gives `truncated/row_cap`, or `page_size` when the effective page is smaller; exact row, byte and cell cap values remain complete; every record ends in LF and reasons match observed caps only
+
+### Scenario: SEC-S3B-05 / M-MEM-VIEW — library serialization bounds
+- **GIVEN** `repeat('x', 50000000)`, 1–4-byte UTF-8 boundaries, numeric, bytea and array cells
+- **WHEN** the wrapper and stream run under the cell and byte caps while RSS is sampled by ACCEPTANCE §7.2
+- **THEN** psycopg receives at most `cell_cap+1` PostgreSQL characters for the large cell; bounded output fits exactly, `truncated_cells` is sorted and unique, oversized non-string wire values become the whole marker, and peak RSS is at most baseline + 150 × 1024 × 1024
+
+### Scenario: byte cap, error framing and CAS race
+- **GIVEN** an open stream with an insufficient first-row budget, a positive-progress byte limit, and a competing terminal writer
+- **WHEN** the service reaches each boundary
+- **THEN** zero progress gives an error trailer and `failed/byte_cap`; positive progress gives `succeeded/truncated` with `byte_cap`; a successful trailer follows a visible terminal run row; a lost CAS yields the stored terminal error class, while an assist write/read-back failure ends at EOF without a trailer; a pre-header failure keeps its typed §12 error
+
 ## Requirement: masking и type-specific wire bound до psycopg
 Masking и type-specific bound SHALL выполняться в SELECT wrapper до передачи variable-width value в psycopg. Python SHALL затем применять точный UTF-8 `cell_cap` и `byte_cap`. Raw 50e6 SHALL NOT попадать в process output (`docs/EXEC_PIPELINE.md` §§5, 7, 13; `docs/SECURITY.md` SI-07; `docs/ACCEPTANCE.md` §7.2).
 

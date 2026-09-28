@@ -19,6 +19,7 @@ from psycopg._encodings import conninfo_encoding
 from psycopg.waiting import Wait
 from psycopg_pool import AsyncConnectionPool, PoolClosed, PoolTimeout
 
+from sqlplus.asyncutil import shield_cleanup
 from sqlplus.clock import Clock, rfc3339, utc_now
 from sqlplus.secrets import Keyring, SecretsUnavailable
 from sqlplus.secrets import open as open_secret
@@ -622,10 +623,14 @@ class TargetPoolRegistry:
             finally:
                 password = ""
 
+        async def configure(conn: AsyncConnection[Any]) -> None:
+            await conn.set_autocommit(True)
+
         pool = _TargetPool(
             "",
             connection_class=_counted_connection_class(self._counter),
             kwargs=kwargs,
+            configure=configure,
             min_size=0,
             max_size=target.max_concurrency,
             open=False,
@@ -635,7 +640,11 @@ class TargetPoolRegistry:
             on_connect_failure=failed,
         )
         entry = _PoolEntry(fingerprint=target.fingerprint(), pool=pool)
-        await pool.open(wait=False)
+        try:
+            await pool.open(wait=False)
+        except BaseException:
+            await shield_cleanup(pool.close(timeout=1.0))
+            raise
         return entry
 
     async def _mark_failed(
@@ -783,6 +792,24 @@ class TargetPoolRegistry:
                 except (PoolClosed, psycopg.Error):
                     pass
 
+    async def _return_lease(
+        self, entry: _PoolEntry, conn: AsyncConnection[Any], issued: bool
+    ) -> None:
+        try:
+            if issued:
+                await self._release(entry, conn)
+            else:
+                try:
+                    await entry.pool.putconn(conn)
+                except (PoolClosed, psycopg.Error):
+                    pass
+        finally:
+            if issued:
+                async with self._lock:
+                    entry.leases -= 1
+                    if entry.retired and entry.leases == 0 and entry in self._retired:
+                        self._retired.remove(entry)
+
     @asynccontextmanager
     async def lease(
         self,
@@ -836,35 +863,22 @@ class TargetPoolRegistry:
                     raise TargetInactive from None
                 raise TargetQueueTimeout from None
 
-            async with self._lock:
-                retry = (
-                    entry.retired
-                    or self._entries.get(connection_id) is not entry
-                    or self._generations.get(connection_id, 0) != generation
-                )
-                if not retry:
-                    entry.leases += 1
-            if retry:
-                try:
-                    await entry.pool.putconn(conn)
-                except (PoolClosed, psycopg.Error):
-                    pass
-                continue
-
+            issued = False
             try:
+                async with self._lock:
+                    retry = (
+                        entry.retired
+                        or self._entries.get(connection_id) is not entry
+                        or self._generations.get(connection_id, 0) != generation
+                    )
+                    if not retry:
+                        entry.leases += 1
+                        issued = True
+                if retry:
+                    continue
                 yield conn
             finally:
-                try:
-                    await self._release(entry, conn)
-                finally:
-                    async with self._lock:
-                        entry.leases -= 1
-                        if (
-                            entry.retired
-                            and entry.leases == 0
-                            and entry in self._retired
-                        ):
-                            self._retired.remove(entry)
+                await shield_cleanup(self._return_lease(entry, conn, issued))
             return
 
     async def close(self) -> None:

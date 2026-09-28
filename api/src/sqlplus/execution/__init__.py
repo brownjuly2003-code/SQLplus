@@ -1,5 +1,6 @@
 """Pure and assist-side primitives for the S3b execution runtime."""
 
+from sqlplus.execution.admission import AdmissionQueue, StreamError
 from sqlplus.execution.budget import EffectiveBudget, InvalidRequest, resolve_budget
 from sqlplus.execution.parameters import (
     InvalidParameter,
@@ -19,6 +20,7 @@ from sqlplus.execution.runs import (
     TerminalOutcome,
     create_run,
     finish_run,
+    finish_run_async,
     reap_runs,
 )
 from sqlplus.execution.sorting import (
@@ -27,6 +29,7 @@ from sqlplus.execution.sorting import (
     SortContractItem,
     normalize_sort,
 )
+from sqlplus.execution.stream import RunStream, open_run_stream
 from sqlplus.execution.target import (
     BUILTIN_TYPES,
     CanonicalColumn,
@@ -42,15 +45,19 @@ from sqlplus.execution.target import (
     canonical_descriptor,
     compare_schema_fingerprint,
     describe_query,
+    describe_query_async,
     open_data_cursor,
+    open_data_cursor_async,
     server_cursor_name,
     target_error,
     target_transaction,
+    target_transaction_async,
 )
 
 __all__ = [
-    "AssistUnavailable",
     "BUILTIN_TYPES",
+    "AdmissionQueue",
+    "AssistUnavailable",
     "CanonicalColumn",
     "CanonicalDescriptor",
     "DataWrapper",
@@ -58,20 +65,22 @@ __all__ = [
     "EffectiveBudget",
     "InvalidParameter",
     "InvalidRequest",
+    "OutputColumn",
     "ParameterDetails",
     "ParameterSpec",
-    "OutputColumn",
     "PreparedParameterHash",
     "PreparedParameters",
+    "ResultColumn",
     "RevisionColumn",
     "RunCreate",
     "RunRow",
     "RunSortItem",
-    "ResultColumn",
+    "RunStream",
     "SchemaComparison",
     "SortContractItem",
-    "TerminalOutcome",
+    "StreamError",
     "TargetExecutionError",
+    "TerminalOutcome",
     "adapt_parameters",
     "adapt_prepared",
     "build_data_wrapper",
@@ -80,9 +89,13 @@ __all__ = [
     "compare_schema_fingerprint",
     "create_run",
     "describe_query",
+    "describe_query_async",
     "finish_run",
+    "finish_run_async",
     "normalize_sort",
     "open_data_cursor",
+    "open_data_cursor_async",
+    "open_run_stream",
     "prepare_parameter_hash",
     "prepare_parameters",
     "reap_runs",
@@ -90,4 +103,5 @@ __all__ = [
     "server_cursor_name",
     "target_error",
     "target_transaction",
+    "target_transaction_async",
 ]

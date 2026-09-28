@@ -119,7 +119,7 @@ def create_run(
             raise RuntimeError("run insert returned no row")
         connection.commit()
         return _run_row(row)
-    except Exception:
+    except Exception:  # noqa: BLE001
         _rollback_quietly(connection)
         recovered = _recover_run(recovery_connection, request.trace_id)
         if recovered is not None:
@@ -134,21 +134,54 @@ def finish_run(
     _validate_outcome(outcome)
     row = connection.execute(
         _FINISH_SQL,
-        (
-            outcome.status,
-            outcome.completeness,
-            outcome.row_count,
-            outcome.byte_count,
-            outcome.duration_ms,
-            outcome.error_class,
-            outcome.schema_fingerprint_seen,
-            trace_id,
-        ),
+        _finish_params(outcome, trace_id),
     ).fetchone()
     connection.commit()
     if row is None:
         return None
     return UUID(str(row[0])), str(row[1]), None if row[2] is None else str(row[2])
+
+
+async def finish_run_async(
+    connection: psycopg.AsyncConnection[object],
+    trace_id: UUID,
+    outcome: TerminalOutcome,
+) -> tuple[UUID, str, str | None] | None:
+    """Async counterpart of the same conditional terminal write."""
+    _validate_outcome(outcome)
+    row = await (
+        await connection.execute(_FINISH_SQL, _finish_params(outcome, trace_id))
+    ).fetchone()
+    await connection.commit()
+    if row is None:
+        return None
+    return UUID(str(row[0])), str(row[1]), None if row[2] is None else str(row[2])
+
+
+async def read_terminal_async(
+    connection: psycopg.AsyncConnection[object], trace_id: UUID
+) -> tuple[str, str | None] | None:
+    row = await (
+        await connection.execute(
+            "SELECT status, error_class FROM run WHERE trace_id = %s", (trace_id,)
+        )
+    ).fetchone()
+    return (
+        None if row is None else (str(row[0]), None if row[1] is None else str(row[1]))
+    )
+
+
+def _finish_params(outcome: TerminalOutcome, trace_id: UUID) -> tuple[object, ...]:
+    return (
+        outcome.status,
+        outcome.completeness,
+        outcome.row_count,
+        outcome.byte_count,
+        outcome.duration_ms,
+        outcome.error_class,
+        outcome.schema_fingerprint_seen,
+        trace_id,
+    )
 
 
 def reap_runs(
@@ -215,16 +248,19 @@ def _validate_outcome(outcome: TerminalOutcome) -> None:
         if outcome.completeness is None and outcome.error_class == "cancelled":
             return
         raise InvalidRequest()
-    if outcome.status == "aborted":
-        if outcome.completeness is None and outcome.error_class == "deadline_reaper":
-            return
+    if (
+        outcome.status == "aborted"
+        and outcome.completeness is None
+        and outcome.error_class == "deadline_reaper"
+    ):
+        return
     raise InvalidRequest()
 
 
 def _rollback_quietly(connection: AssistConnection) -> None:
     try:
         connection.rollback()
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass
 
 
@@ -252,14 +288,14 @@ def _recover_run(
         return None
     try:
         return _read_by_trace(recovery_connection(), trace_id)
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None
 
 
 def _read_by_trace(connection: AssistConnection, trace_id: UUID) -> RunRow | None:
     try:
         row = connection.execute(_READ_SQL, (trace_id,)).fetchone()
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None
     return None if row is None else _run_row(row)
 
