@@ -2,18 +2,202 @@
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from typing import Annotated
 
 from fastapi import Depends, Request, Response
+from psycopg import IntegrityError
+from psycopg.types.json import Jsonb
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+    field_validator,
+    model_validator,
+)
 
-from sqlplus.app import UTF8JSONResponse
+from sqlplus.app import ApiError, UTF8JSONResponse, access_denied, api_error
+from sqlplus.connection_acl import require_connection_use
 from sqlplus.db import assist_connection
+from sqlplus.execution.budget import InvalidRequest, resolve_budget
+from sqlplus.execution.parameters import InvalidParameter, prepare_parameter_hash
+from sqlplus.execution.target import BUILTIN_TYPES
 from sqlplus.report_drafts import editable_draft
-from sqlplus.routes.base import Op, stub_router
+from sqlplus.routes.base import BIGINT_REGEX, Op, stub_router
 from sqlplus.routes.run import EXECUTION_ERRORS
 from sqlplus.sessions import Principal, require_guard
+from sqlplus.strict_json import read_strict_body
 
 REPORT = "/api/v1/reports/{slug}"
+_HASH = re.compile(r"[0-9a-f]{64}")
+_COLUMN_TYPES = frozenset(
+    type_name + suffix
+    for type_name, _ in BUILTIN_TYPES.values()
+    for suffix in ("", "[]")
+)
+
+
+class _Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class _Parameter(_Input):
+    name: StrictStr
+    pg_type: StrictStr
+    ui_type: StrictStr
+    required: StrictBool
+    default_value: object | None
+    allowed_values: list[object] | None
+    sensitivity: StrictStr
+    position: StrictInt = Field(ge=0, le=2_147_483_647)
+
+
+class _Column(_Input):
+    name: StrictStr
+    pg_type: StrictStr
+    label: StrictStr
+    format: dict[str, object] | None
+    visible: StrictBool
+    sortable: StrictBool
+    is_key: StrictBool
+    is_link_trigger: StrictBool
+    sensitivity: StrictStr
+    position: StrictInt = Field(ge=0, le=2_147_483_647)
+
+    @model_validator(mode="after")
+    def valid_column(self) -> _Column:
+        if (
+            not 1 <= len(self.name.strip()) <= 128
+            or self.pg_type not in _COLUMN_TYPES
+            or not 1 <= len(self.label.strip()) <= 256
+            or self.sensitivity not in {"none", "pii", "secret"}
+            or (
+                self.is_link_trigger
+                and (not self.visible or self.sensitivity != "none")
+            )
+        ):
+            raise ValueError("invalid column")
+        return self
+
+
+class _Sort(_Input):
+    column: StrictStr
+    direction: StrictStr
+    nulls: StrictStr
+    tie_breaker: StrictBool
+
+
+class _Link(_Input):
+    trigger_column: StrictStr
+    target_report_id: StrictStr
+    target_param_contract_hash: StrictStr
+    mapping: dict[str, StrictStr]
+    label: StrictStr
+    mode: StrictStr
+
+    @model_validator(mode="after")
+    def valid_link(self) -> _Link:
+        if (
+            re.fullmatch(f"(?:{BIGINT_REGEX})", self.target_report_id) is None
+            or _HASH.fullmatch(self.target_param_contract_hash) is None
+            or not self.mapping
+            or not 1 <= len(self.label.strip()) <= 256
+            or self.mode != "navigate"
+            or any(
+                re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", name) is None
+                or name.startswith("__sqlplus_")
+                for name in self.mapping
+            )
+        ):
+            raise ValueError("invalid link")
+        return self
+
+
+class PutDraftRequest(_Input):
+    version: StrictInt = Field(ge=1, le=2_147_483_646)
+    sql_text: StrictStr
+    visualization: StrictStr
+    chart_config: dict[str, object] | None
+    sort_contract: list[_Sort] | None
+    budget: dict[str, StrictInt]
+    export_budget: dict[str, StrictInt]
+    export_allowed: StrictBool
+    parameters: list[_Parameter]
+    columns: list[_Column]
+    links: list[_Link]
+
+    @field_validator("sql_text")
+    @classmethod
+    def normalize_sql(cls, value: str) -> str:
+        return unicodedata.normalize(
+            "NFC", value.replace("\r\n", "\n").replace("\r", "\n")
+        )
+
+    @field_validator("visualization")
+    @classmethod
+    def valid_visualization(cls, value: str) -> str:
+        if not 1 <= len(value.strip()) <= 64:
+            raise ValueError("invalid visualization")
+        return value
+
+    @model_validator(mode="after")
+    def valid_children(self) -> PutDraftRequest:
+        if len(self.parameters) > 100:
+            raise ValueError("too many parameters")
+        if (
+            len({item.name for item in self.parameters}) != len(self.parameters)
+            or len({item.position for item in self.parameters}) != len(self.parameters)
+            or len({item.name for item in self.columns}) != len(self.columns)
+            or len({item.position for item in self.columns}) != len(self.columns)
+        ):
+            raise ValueError("duplicate draft child")
+        try:
+            prepare_parameter_hash({}, [item.model_dump() for item in self.parameters])
+        except InvalidParameter:
+            raise ValueError("invalid parameter specification") from None
+        columns = {item.name: item for item in self.columns}
+        if self.sort_contract is not None:
+            if len({item.column for item in self.sort_contract}) != len(
+                self.sort_contract
+            ):
+                raise ValueError("duplicate sort column")
+            for item in self.sort_contract:
+                column = columns.get(item.column)
+                if (
+                    column is None
+                    or not column.sortable
+                    or (item.tie_breaker and not column.is_key)
+                    or item.direction not in {"asc", "desc"}
+                    or item.nulls not in {"first", "last"}
+                ):
+                    raise ValueError("invalid sort contract")
+        for item in self.links:
+            trigger = columns.get(item.trigger_column)
+            if (
+                trigger is None
+                or not trigger.visible
+                or not trigger.is_link_trigger
+                or trigger.sensitivity != "none"
+                or any(
+                    source not in columns
+                    or not columns[source].visible
+                    or columns[source].sensitivity != "none"
+                    for source in item.mapping.values()
+                )
+            ):
+                raise ValueError("invalid link source")
+        if len(
+            {
+                (item.trigger_column, item.target_report_id, item.label)
+                for item in self.links
+            }
+        ) != len(self.links):
+            raise ValueError("duplicate link")
+        return self
 
 
 async def _draft_stage(request: Request, principal: Principal) -> None:
@@ -24,6 +208,12 @@ async def _draft_stage(request: Request, principal: Principal) -> None:
 
 
 _DRAFT_GUARD = require_guard("author", "admin", stages=(_draft_stage,))
+_SAVE_GUARD = require_connection_use(
+    lambda request: int(request.state.editable_draft["connection_id"]),
+    "author",
+    "admin",
+    resource_stages=(_draft_stage,),
+)
 
 
 async def get_draft(
@@ -32,6 +222,171 @@ async def get_draft(
 ) -> Response:
     del principal
     return UTF8JSONResponse(request.state.editable_draft)
+
+
+async def put_draft(
+    request: Request,
+    principal: Annotated[Principal, Depends(_SAVE_GUARD)],
+) -> Response:
+    body = await read_strict_body(request, PutDraftRequest)
+    report_id = int(request.state.editable_draft["report_id"])
+    connection_id = int(request.state.editable_draft["connection_id"])
+    params = {
+        "report_id": report_id,
+        "connection_id": connection_id,
+        "user_id": principal.user_id,
+        "role": principal.role,
+        "version": body.version,
+        "sql_text": body.sql_text,
+        "visualization": body.visualization,
+        "chart_config": None if body.chart_config is None else Jsonb(body.chart_config),
+        "sort_contract": (
+            None
+            if body.sort_contract is None
+            else Jsonb([item.model_dump() for item in body.sort_contract])
+        ),
+        "budget": Jsonb(body.budget),
+        "export_budget": Jsonb(body.export_budget),
+        "export_allowed": body.export_allowed,
+    }
+    try:
+        async with (
+            assist_connection(request.app.state.assist_pool) as conn,
+            conn.transaction(),
+        ):
+            allowed = await (
+                await conn.execute(
+                    "SELECT c.default_budget FROM report r "
+                    "JOIN connection c ON c.id = r.connection_id "
+                    "JOIN report_acl a ON a.report_id = r.id AND a.can_edit "
+                    "AND (a.user_id = %(user_id)s OR a.role = %(role)s) "
+                    "JOIN connection_acl ca ON ca.connection_id = c.id "
+                    "AND ca.can_use AND (ca.user_id = %(user_id)s "
+                    "OR ca.role = %(role)s) "
+                    "WHERE r.id = %(report_id)s "
+                    "AND c.id = %(connection_id)s AND c.is_active "
+                    "FOR SHARE OF r, c, a, ca",
+                    params,
+                )
+            ).fetchone()
+            if allowed is None:
+                raise access_denied()
+            resolve_budget(
+                "view", connection_budget=allowed[0], revision_budget=body.budget
+            )
+            resolve_budget(
+                "export",
+                connection_budget=allowed[0],
+                revision_budget=body.export_budget,
+            )
+            changed = await (
+                await conn.execute(
+                    "UPDATE report_draft d SET version = d.version + 1, "
+                    "sql_text = %(sql_text)s, visualization = %(visualization)s, "
+                    "chart_config = %(chart_config)s, "
+                    "sort_contract = %(sort_contract)s, budget = %(budget)s, "
+                    "export_budget = %(export_budget)s, "
+                    "export_allowed = %(export_allowed)s, "
+                    "updated_by = %(user_id)s, updated_at = clock_timestamp(), "
+                    "last_preview_at = CASE WHEN d.sql_text IS DISTINCT FROM "
+                    "%(sql_text)s THEN NULL ELSE d.last_preview_at END, "
+                    "schema_fingerprint = CASE WHEN d.sql_text IS DISTINCT FROM "
+                    "%(sql_text)s THEN NULL ELSE d.schema_fingerprint END "
+                    "WHERE d.report_id = %(report_id)s AND d.version = %(version)s "
+                    "RETURNING d.version",
+                    params,
+                )
+            ).fetchone()
+            if changed is None:
+                raise ApiError(409, "conflict", "Конфликт", "resource.conflict")
+            old = await editable_draft(conn, request.path_params["slug"], principal)
+            new_parameters = [item.model_dump() for item in body.parameters]
+            old_shape = [
+                (item["name"], item["pg_type"], item["position"], item["visible"])
+                for item in old["columns"]
+            ]
+            new_shape = [
+                (item.name, item.pg_type, item.position, item.visible)
+                for item in body.columns
+            ]
+            if old["parameters"] != new_parameters or old_shape != new_shape:
+                await conn.execute(
+                    "UPDATE report_draft SET last_preview_at = NULL, "
+                    "schema_fingerprint = NULL WHERE report_id = %s",
+                    (report_id,),
+                )
+            await conn.execute(
+                "DELETE FROM draft_link WHERE draft_id = %s", (report_id,)
+            )
+            await conn.execute(
+                "DELETE FROM draft_parameter WHERE draft_id = %s", (report_id,)
+            )
+            await conn.execute(
+                "DELETE FROM draft_column WHERE draft_id = %s", (report_id,)
+            )
+            for item in body.parameters:
+                await conn.execute(
+                    "INSERT INTO draft_parameter (draft_id, name, pg_type, "
+                    "ui_type, required, default_value, allowed_values, "
+                    "sensitivity, position) VALUES (%s, %s, %s, %s, %s, %s, "
+                    "%s, %s, %s)",
+                    (
+                        report_id,
+                        item.name,
+                        item.pg_type,
+                        item.ui_type,
+                        item.required,
+                        None
+                        if item.default_value is None
+                        else Jsonb(item.default_value),
+                        None
+                        if item.allowed_values is None
+                        else Jsonb(item.allowed_values),
+                        item.sensitivity,
+                        item.position,
+                    ),
+                )
+            for item in body.columns:
+                await conn.execute(
+                    "INSERT INTO draft_column (draft_id, name, pg_type, label, "
+                    "format, visible, sortable, is_key, is_link_trigger, "
+                    "sensitivity, position) VALUES (%s, %s, %s, %s, %s, %s, "
+                    "%s, %s, %s, %s, %s)",
+                    (
+                        report_id,
+                        item.name,
+                        item.pg_type,
+                        item.label,
+                        None if item.format is None else Jsonb(item.format),
+                        item.visible,
+                        item.sortable,
+                        item.is_key,
+                        item.is_link_trigger,
+                        item.sensitivity,
+                        item.position,
+                    ),
+                )
+            for item in body.links:
+                await conn.execute(
+                    "INSERT INTO draft_link (draft_id, trigger_column, "
+                    "target_report_id, target_param_contract_hash, mapping, "
+                    "label, mode) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                    (
+                        report_id,
+                        item.trigger_column,
+                        int(item.target_report_id),
+                        item.target_param_contract_hash,
+                        Jsonb(item.mapping),
+                        item.label,
+                        item.mode,
+                    ),
+                )
+            saved = await editable_draft(conn, request.path_params["slug"], principal)
+    except InvalidRequest:
+        raise api_error(400) from None
+    except IntegrityError:
+        raise api_error(400) from None
+    return UTF8JSONResponse(saved)
 
 
 router = stub_router(
@@ -56,5 +411,8 @@ router = stub_router(
         ),
         Op("POST", f"{REPORT}/rollback", 200, (400, 401, 403, 404, 409, 503)),
     ],
-    handlers={("GET", f"{REPORT}/draft"): get_draft},
+    handlers={
+        ("GET", f"{REPORT}/draft"): get_draft,
+        ("PUT", f"{REPORT}/draft"): put_draft,
+    },
 )

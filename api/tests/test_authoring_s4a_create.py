@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
 import pytest
@@ -681,4 +682,213 @@ def test_report_catalog_filters_acl_status_and_signed_cursor(
     ):
         invalid = client.get("/api/v1/reports", params=params)
         assert invalid.status_code == 400, invalid.text
+    assert client.app.state.target_pools.connect_counter.attempts == 0
+
+
+def _put_body(draft: dict[str, object]) -> dict[str, object]:
+    return {
+        key: draft[key]
+        for key in (
+            "version",
+            "sql_text",
+            "visualization",
+            "chart_config",
+            "sort_contract",
+            "budget",
+            "export_budget",
+            "export_allowed",
+            "parameters",
+            "columns",
+            "links",
+        )
+    }
+
+
+def test_save_draft_replaces_children_and_checks_version_and_rights(
+    db_url: str, client: TestClient
+) -> None:
+    author_id = _user(db_url, "s4a-save-owner", "author")
+    connection_id = _connection(db_url)
+    _allow_connection(db_url, connection_id, author_id)
+    csrf = _login(client, "s4a-save-owner")
+    created = client.post(
+        "/api/v1/reports",
+        json=_create_body(connection_id, slug="save_draft"),
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert created.status_code == 201, created.text
+    draft = created.json()
+    with psycopg.connect(db_url) as conn:
+        target = conn.execute(
+            "INSERT INTO report (connection_id, slug, title, owner_id) "
+            "VALUES (%s, 'save_target', 'Target', %s) RETURNING id",
+            (connection_id, author_id),
+        ).fetchone()
+        assert target is not None
+    body = _put_body(draft)
+    body.update(
+        sql_text="SELECT :month AS id\r\n",
+        sort_contract=[
+            {"column": "id", "direction": "asc", "nulls": "last", "tie_breaker": True}
+        ],
+        budget={"row_cap": 100},
+        export_budget={"row_cap": 1000},
+        parameters=[
+            {
+                "name": "month",
+                "pg_type": "integer",
+                "ui_type": "number",
+                "required": False,
+                "default_value": 1,
+                "allowed_values": [1, 2],
+                "sensitivity": "none",
+                "position": 0,
+            }
+        ],
+        columns=[
+            {
+                "name": "id",
+                "pg_type": "integer",
+                "label": "ID",
+                "format": None,
+                "visible": True,
+                "sortable": True,
+                "is_key": True,
+                "is_link_trigger": True,
+                "sensitivity": "none",
+                "position": 0,
+            }
+        ],
+        links=[
+            {
+                "trigger_column": "id",
+                "target_report_id": str(target[0]),
+                "target_param_contract_hash": "0" * 64,
+                "mapping": {"month": "id"},
+                "label": "Open target",
+                "mode": "navigate",
+            }
+        ],
+    )
+    url = "/api/v1/reports/save_draft/draft"
+    headers = {"X-CSRF-Token": csrf}
+    saved = client.put(url, json=body, headers=headers)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["version"] == 2
+    assert saved.json()["sql_text"] == "SELECT :month AS id\n"
+    assert saved.json()["parameters"] == body["parameters"]
+    assert saved.json()["columns"] == body["columns"]
+    assert len(saved.json()["links"]) == 1
+    assert saved.json()["links"][0]["link_id"].isdigit()
+    assert client.get(url).json() == saved.json()
+
+    stale = dict(body, sql_text="SELECT 999")
+    conflict = client.put(url, json=stale, headers=headers)
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["error_class"] == "conflict"
+    assert client.get(url).json() == saved.json()
+
+    with psycopg.connect(db_url) as conn:
+        conn.execute(
+            "UPDATE report_draft SET last_preview_at = clock_timestamp(), "
+            "schema_fingerprint = %s WHERE report_id = %s",
+            ("a" * 64, int(draft["report_id"])),
+        )
+    presentation = _put_body(saved.json())
+    presentation["links"] = body["links"]
+    presentation["columns"] = [dict(body["columns"][0], label="Identifier")]
+    relabeled = client.put(url, json=presentation, headers=headers)
+    assert relabeled.status_code == 200, relabeled.text
+    assert relabeled.json()["version"] == 3
+    assert relabeled.json()["schema_fingerprint"] == "a" * 64
+    assert relabeled.json()["last_preview_at"] is not None
+
+    invalid = _put_body(relabeled.json())
+    invalid["links"] = [dict(body["links"][0], mapping={"month": "missing"})]
+    rejected = client.put(url, json=invalid, headers=headers)
+    assert rejected.status_code == 400, rejected.text
+    assert client.get(url).json() == relabeled.json()
+    invalid_type = _put_body(relabeled.json())
+    invalid_type["columns"] = [dict(body["columns"][0], pg_type="mystery")]
+    invalid_type["links"] = body["links"]
+    assert client.put(url, json=invalid_type, headers=headers).status_code == 400
+    missing_target = _put_body(relabeled.json())
+    missing_target["links"] = [
+        dict(body["links"][0], target_report_id="9223372036854775807")
+    ]
+    assert client.put(url, json=missing_target, headers=headers).status_code == 400
+    assert client.get(url).json() == relabeled.json()
+
+    parameter_change = _put_body(relabeled.json())
+    parameter_change["links"] = body["links"]
+    parameter_change["parameters"] = [dict(body["parameters"][0], default_value=2)]
+    changed = client.put(url, json=parameter_change, headers=headers)
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["version"] == 4
+    assert changed.json()["schema_fingerprint"] is None
+    assert changed.json()["last_preview_at"] is None
+
+    with psycopg.connect(db_url) as conn:
+        conn.execute(
+            "UPDATE connection_acl SET can_use = false "
+            "WHERE connection_id = %s AND user_id = %s",
+            (connection_id, author_id),
+        )
+    denied = client.put(url, json=_put_body(changed.json()), headers=headers)
+    assert denied.status_code == 403, denied.text
+    assert denied.json()["error_class"] == "denied"
+    assert client.app.state.target_pools.connect_counter.attempts == 0
+
+
+def test_parallel_draft_saves_have_one_winner_and_guard_precedes_body(
+    db_url: str, client: TestClient
+) -> None:
+    author_id = _user(db_url, "s4a-parallel-owner", "author")
+    connection_id = _connection(db_url)
+    _allow_connection(db_url, connection_id, author_id)
+    csrf = _login(client, "s4a-parallel-owner")
+    created = client.post(
+        "/api/v1/reports",
+        json=_create_body(connection_id, slug="parallel_draft"),
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert created.status_code == 201, created.text
+    url = "/api/v1/reports/parallel_draft/draft"
+    initial = _put_body(created.json())
+    assert client.put(url, json=initial).json()["error_class"] == "csrf"
+    assert client.get(url).json()["version"] == 1
+    headers = {"X-CSRF-Token": csrf}
+
+    def save(sql_text: str) -> tuple[int, dict[str, object]]:
+        response = client.put(
+            url, json=dict(initial, sql_text=sql_text), headers=headers
+        )
+        return response.status_code, response.json()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(save, ("SELECT 1", "SELECT 2")))
+    assert sorted(status for status, _ in results) == [200, 409]
+    winner = next(body for status, body in results if status == 200)
+    assert (
+        next(body for status, body in results if status == 409)["error_class"]
+        == "conflict"
+    )
+    assert client.get(url).json() == winner
+    assert winner["version"] == 2
+    assert winner["sql_text"] in {"SELECT 1", "SELECT 2"}
+
+    invalid = dict(_put_body(winner), unexpected=True)
+    assert client.put(url, json=invalid, headers=headers).status_code == 400
+    invalid_budget = dict(_put_body(winner), budget={"row_cap": 501})
+    assert client.put(url, json=invalid_budget, headers=headers).status_code == 400
+    assert client.get(url).json() == winner
+    with psycopg.connect(db_url) as conn:
+        conn.execute(
+            "UPDATE report_acl SET can_edit = false WHERE report_id = %s "
+            "AND user_id = %s",
+            (int(winner["report_id"]), author_id),
+        )
+    denied = client.put(url, json=_put_body(winner), headers=headers)
+    assert denied.status_code == 403, denied.text
+    assert denied.json()["error_class"] == "denied"
     assert client.app.state.target_pools.connect_counter.attempts == 0
