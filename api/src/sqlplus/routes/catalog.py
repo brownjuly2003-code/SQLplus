@@ -9,13 +9,24 @@ from fastapi import Depends, Request, Response
 from psycopg.errors import UniqueViolation
 from pydantic import BaseModel, ConfigDict, StrictStr, field_validator
 
-from sqlplus.app import ApiError, UTF8JSONResponse, access_denied
+from sqlplus import cursors
+from sqlplus.app import (
+    ApiError,
+    UTF8JSONResponse,
+    access_denied,
+    api_error,
+    service_unavailable,
+)
 from sqlplus.connection_acl import can_use
+from sqlplus.cursors import CursorInvalid
 from sqlplus.db import assist_connection
+from sqlplus.keys import decode_master_key
 from sqlplus.report_drafts import editable_draft
 from sqlplus.routes.base import BIGINT_REGEX, SLUG_REGEX, Op, stub_router
-from sqlplus.sessions import Principal, require_guard
-from sqlplus.strict_json import read_strict_body
+from sqlplus.sessions import Principal, require_guard, require_role
+from sqlplus.strict_json import is_contract_text, read_strict_body
+
+_CHOICE_ENDPOINT = "connections.choice"
 
 
 class CreateReportRequest(BaseModel):
@@ -64,6 +75,99 @@ async def _create_stage(request: Request, principal: Principal) -> None:
 
 
 _CREATE_GUARD = require_guard("author", "admin", stages=(_create_stage,))
+
+
+def _choice_query(request: Request) -> tuple[int, str | None, str | None]:
+    allowed = {"limit", "search", "cursor"}
+    if any(key not in allowed for key in request.query_params):
+        raise api_error(400)
+    values = {}
+    for key in allowed:
+        found = request.query_params.getlist(key)
+        if len(found) > 1:
+            raise api_error(400)
+        values[key] = found[0] if found else None
+    limit_raw = values["limit"]
+    if limit_raw is None:
+        limit = 50
+    elif not limit_raw.isascii() or not limit_raw.isdecimal():
+        raise api_error(400)
+    else:
+        significant = limit_raw.lstrip("0") or "0"
+        if len(significant) > 3:
+            raise api_error(400)
+        limit = int(significant)
+    if not 1 <= limit <= 100:
+        raise api_error(400)
+    search = values["search"]
+    if search is not None and (
+        not 1 <= len(search) <= 256 or not is_contract_text(search)
+    ):
+        raise api_error(400)
+    cursor = values["cursor"]
+    if cursor is not None and not cursor:
+        raise api_error(400)
+    return limit, search, cursor
+
+
+async def list_connection_choices(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_role("author", "admin"))],
+) -> Response:
+    limit, search, cursor_value = _choice_query(request)
+    filters = {"search": search}
+    master = decode_master_key(request.app.state.settings.secret_key.get_secret_value())
+    if master is None:
+        raise service_unavailable()
+    cursor_key: tuple[str, int] | None = None
+    if cursor_value is not None:
+        try:
+            cursor_key = cursors.decode(master, _CHOICE_ENDPOINT, filters, cursor_value)
+        except CursorInvalid:
+            raise api_error(400) from None
+
+    params: dict[str, object] = {
+        "user_id": principal.user_id,
+        "role": principal.role,
+        "limit": limit + 1,
+    }
+    clauses = [
+        "c.is_active",
+        (
+            "EXISTS (SELECT 1 FROM connection_acl a WHERE a.connection_id = c.id "
+            "AND a.can_use AND (a.user_id = %(user_id)s OR a.role = %(role)s))"
+        ),
+    ]
+    if search is not None:
+        clauses.append("strpos(lower(c.name), lower(%(search)s)) > 0")
+        params["search"] = search
+    if cursor_key is not None:
+        clauses.append("(lower(c.name), c.id) > (%(cursor_name)s, %(cursor_id)s)")
+        params["cursor_name"], params["cursor_id"] = cursor_key
+    async with assist_connection(request.app.state.assist_pool) as conn:
+        rows = await (
+            await conn.execute(
+                "SELECT c.id, c.name, lower(c.name) FROM connection c WHERE "
+                + " AND ".join(clauses)
+                + " ORDER BY lower(c.name), c.id LIMIT %(limit)s",
+                params,
+            )
+        ).fetchall()
+    page = rows[:limit]
+    next_cursor: str | None = None
+    if len(rows) > limit:
+        last = page[-1]
+        next_cursor = cursors.encode(
+            master, _CHOICE_ENDPOINT, filters, (str(last[2]), int(last[0]))
+        )
+    return UTF8JSONResponse(
+        {
+            "items": [
+                {"connection_id": str(row[0]), "name": str(row[1])} for row in page
+            ],
+            "next_cursor": next_cursor,
+        }
+    )
 
 
 async def create_report(
@@ -135,5 +239,8 @@ router = stub_router(
         Op("GET", "/api/v1/reports/{slug}", 200, (401, 403, 404, 503)),
         Op("GET", "/api/v1/connections", 200, (400, 401, 403, 503)),
     ],
-    handlers={("POST", "/api/v1/reports"): create_report},
+    handlers={
+        ("POST", "/api/v1/reports"): create_report,
+        ("GET", "/api/v1/connections"): list_connection_choices,
+    },
 )
