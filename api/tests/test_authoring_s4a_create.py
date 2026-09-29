@@ -1,0 +1,309 @@
+"""S4a report creation and owner draft access through the HTTP contract."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+from pgutil import require_postgres, throwaway_database, upgrade_head
+from psycopg.types.json import Jsonb
+
+from sqlplus.app import create_app
+from sqlplus.passwords import Passwords
+
+PASSWORD = "s4a-create-password"
+
+
+@pytest.fixture
+def db_url(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    with throwaway_database(require_postgres()) as url:
+        monkeypatch.setenv("SQLPLUS_DATABASE_URL", url)
+        upgrade_head()
+        yield url
+
+
+@pytest.fixture
+def client(db_url: str) -> Iterator[TestClient]:
+    with TestClient(create_app(), base_url="https://testserver") as value:
+        yield value
+
+
+def _user(url: str, login: str, role: str) -> int:
+    with psycopg.connect(url) as conn:
+        row = conn.execute(
+            "INSERT INTO app_user (login, display_name, role, password_hash) "
+            "VALUES (%s, %s, %s, %s) RETURNING id",
+            (login, login, role, Passwords().hash(PASSWORD)),
+        ).fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+def _connection(url: str) -> int:
+    with psycopg.connect(url) as conn:
+        row = conn.execute(
+            "INSERT INTO connection (name, host, dbname, username, secret_provider, "
+            "secret_payload) VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+            (
+                "s4a-create",
+                "db.example.test",
+                "target",
+                "target_user",
+                "env",
+                Jsonb({"env_var": "S4A_TARGET"}),
+            ),
+        ).fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+def _allow_connection(url: str, connection_id: int, user_id: int) -> None:
+    with psycopg.connect(url) as conn:
+        conn.execute(
+            "INSERT INTO connection_acl (connection_id, user_id, can_use) "
+            "VALUES (%s, %s, true)",
+            (connection_id, user_id),
+        )
+
+
+def _login(client: TestClient, login: str) -> str:
+    response = client.post(
+        "/api/v1/auth/login", json={"login": login, "password": PASSWORD}
+    )
+    assert response.status_code == 200, response.text
+    return str(response.json()["csrf_token"])
+
+
+def _create_body(connection_id: int, *, slug: str = "Sales_2026") -> dict[str, str]:
+    return {
+        "connection_id": str(connection_id),
+        "slug": slug,
+        "title": "Sales 2026",
+        "description": "Monthly figures",
+        "folder": "Finance",
+    }
+
+
+def test_create_report_is_atomic_and_owner_can_read_draft(
+    db_url: str, client: TestClient
+) -> None:
+    author_id = _user(db_url, "s4a-owner", "author")
+    connection_id = _connection(db_url)
+    _allow_connection(db_url, connection_id, author_id)
+    csrf = _login(client, "s4a-owner")
+    response = client.post(
+        "/api/v1/reports",
+        json=_create_body(connection_id),
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert response.status_code == 201, response.text
+    draft = response.json()
+    assert response.headers["Location"] == "/api/v1/reports/Sales_2026/draft"
+    assert draft["report_id"].isdigit()
+    assert draft["connection_id"] == str(connection_id)
+    assert draft["slug"] == "Sales_2026"
+    assert draft["version"] == 1
+    assert draft["sql_text"] == ""
+    assert draft["visualization"] == "table"
+    assert draft["chart_config"] is None
+    assert draft["sort_contract"] is None
+    assert draft["budget"] == draft["export_budget"] == {}
+    assert draft["export_allowed"] is False
+    assert draft["base_revision_id"] is None
+    assert draft["schema_fingerprint"] is None
+    assert draft["last_preview_at"] is None
+    assert draft["updated_by"] == str(author_id)
+    assert draft["updated_at"].endswith("Z")
+    assert draft["parameters"] == draft["columns"] == draft["links"] == []
+
+    read = client.get("/api/v1/reports/sales_2026/draft")
+    assert read.status_code == 200, read.text
+    assert read.json() == draft
+
+    with psycopg.connect(db_url) as conn:
+        row = conn.execute(
+            "SELECT r.owner_id, r.connection_id, d.version, d.updated_by, "
+            "a.can_view, a.can_view_pii, a.can_export, a.can_edit, "
+            "a.can_publish, a.can_manage_acl "
+            "FROM report r JOIN report_draft d ON d.report_id = r.id "
+            "JOIN report_acl a ON a.report_id = r.id AND a.user_id = r.owner_id "
+            "WHERE r.id = %s",
+            (int(draft["report_id"]),),
+        ).fetchone()
+    assert row == (
+        author_id,
+        connection_id,
+        1,
+        author_id,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+    )
+
+    duplicate = client.post(
+        "/api/v1/reports",
+        json=_create_body(connection_id, slug="sales_2026"),
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert duplicate.status_code == 409, duplicate.text
+    assert duplicate.json()["error_class"] == "conflict"
+    with psycopg.connect(db_url) as conn:
+        assert conn.execute("SELECT count(*) FROM report").fetchone() == (1,)
+
+        target = conn.execute(
+            "INSERT INTO report (connection_id, slug, title, owner_id) "
+            "VALUES (%s, %s, %s, %s) RETURNING id",
+            (connection_id, "target", "Target", author_id),
+        ).fetchone()
+        assert target is not None
+        conn.execute(
+            "INSERT INTO draft_parameter (draft_id, name, pg_type, ui_type, "
+            "required, default_value, allowed_values, position) "
+            "VALUES (%s, %s, %s, %s, true, %s, %s, 0)",
+            (
+                int(draft["report_id"]),
+                "month",
+                "integer",
+                "number",
+                Jsonb(1),
+                Jsonb([1, 2]),
+            ),
+        )
+        conn.execute(
+            "INSERT INTO draft_column (draft_id, name, pg_type, label, format, "
+            "sortable, is_key, is_link_trigger, position) "
+            "VALUES (%s, %s, %s, %s, %s, true, true, true, 0)",
+            (int(draft["report_id"]), "key", "text", "Key", Jsonb({"kind": "text"})),
+        )
+        conn.execute(
+            "INSERT INTO draft_link (draft_id, trigger_column, target_report_id, "
+            "target_param_contract_hash, mapping, label) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            (
+                int(draft["report_id"]),
+                "key",
+                int(target[0]),
+                "0" * 64,
+                Jsonb({"month": "key"}),
+                "Open target",
+            ),
+        )
+    populated = client.get("/api/v1/reports/Sales_2026/draft")
+    assert populated.status_code == 200, populated.text
+    loaded = populated.json()
+    assert loaded["parameters"] == [
+        {
+            "name": "month",
+            "pg_type": "integer",
+            "ui_type": "number",
+            "required": True,
+            "default_value": 1,
+            "allowed_values": [1, 2],
+            "sensitivity": "none",
+            "position": 0,
+        }
+    ]
+    assert loaded["columns"] == [
+        {
+            "name": "key",
+            "pg_type": "text",
+            "label": "Key",
+            "format": {"kind": "text"},
+            "visible": True,
+            "sortable": True,
+            "is_key": True,
+            "is_link_trigger": True,
+            "sensitivity": "none",
+            "position": 0,
+        }
+    ]
+    assert loaded["links"] == [
+        {
+            "link_id": loaded["links"][0]["link_id"],
+            "trigger_column": "key",
+            "target_report_id": str(target[0]),
+            "target_param_contract_hash": "0" * 64,
+            "mapping": {"month": "key"},
+            "label": "Open target",
+            "mode": "navigate",
+        }
+    ]
+    assert loaded["links"][0]["link_id"].isdigit()
+
+
+def test_create_and_draft_guards_do_not_grant_role_based_access(
+    db_url: str, client: TestClient
+) -> None:
+    owner_id = _user(db_url, "s4a-guard-owner", "author")
+    other_id = _user(db_url, "s4a-guard-other", "author")
+    viewer_id = _user(db_url, "s4a-guard-viewer", "viewer")
+    connection_id = _connection(db_url)
+    _allow_connection(db_url, connection_id, owner_id)
+    _allow_connection(db_url, connection_id, viewer_id)
+    body = _create_body(connection_id, slug="guarded")
+
+    assert client.post("/api/v1/reports", json=body).status_code == 401
+    owner_csrf = _login(client, "s4a-guard-owner")
+    missing_csrf = client.post("/api/v1/reports", json=body)
+    assert missing_csrf.status_code == 403
+    assert missing_csrf.json()["error_class"] == "csrf"
+    created = client.post(
+        "/api/v1/reports", json=body, headers={"X-CSRF-Token": owner_csrf}
+    )
+    assert created.status_code == 201, created.text
+
+    other_csrf = _login(client, "s4a-guard-other")
+    denied_create = client.post(
+        "/api/v1/reports",
+        json=_create_body(connection_id, slug="no-connection-acl"),
+        headers={"X-CSRF-Token": other_csrf},
+    )
+    assert denied_create.status_code == 403
+    assert denied_create.json()["error_class"] == "denied"
+    denied_draft = client.get("/api/v1/reports/guarded/draft")
+    assert denied_draft.status_code == 403
+    assert denied_draft.json()["error_class"] == "denied"
+
+    viewer_csrf = _login(client, "s4a-guard-viewer")
+    role_denied = client.post(
+        "/api/v1/reports",
+        json=_create_body(connection_id, slug="viewer-cannot-create"),
+        headers={"X-CSRF-Token": viewer_csrf},
+    )
+    assert role_denied.status_code == 403
+    assert role_denied.json()["error_class"] == "denied"
+    assert client.get("/api/v1/reports/guarded/draft").status_code == 403
+    assert client.app.state.target_pools.connect_counter.attempts == 0
+    with psycopg.connect(db_url) as conn:
+        assert conn.execute("SELECT count(*) FROM report").fetchone() == (1,)
+        assert conn.execute(
+            "SELECT count(*) FROM report_acl WHERE user_id = %s", (other_id,)
+        ).fetchone() == (0,)
+
+
+def test_create_rejects_invalid_wire_fields(db_url: str, client: TestClient) -> None:
+    author_id = _user(db_url, "s4a-invalid", "author")
+    connection_id = _connection(db_url)
+    _allow_connection(db_url, connection_id, author_id)
+    csrf = _login(client, "s4a-invalid")
+    for change in (
+        {"slug": "bad slug"},
+        {"title": "  "},
+        {"connection_id": connection_id},
+        {"folder": "x" * 513},
+        {"unknown": "field"},
+    ):
+        response = client.post(
+            "/api/v1/reports",
+            json={**_create_body(connection_id), **change},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert response.status_code == 400, response.text
+        assert response.json()["error_class"] == "invalid_request"
+    with psycopg.connect(db_url) as conn:
+        assert conn.execute("SELECT count(*) FROM report").fetchone() == (0,)

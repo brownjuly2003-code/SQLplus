@@ -138,7 +138,12 @@ def test_trailing_newline_or_slash_is_unknown_route(
     body.pop("trace_id")
     assert body == _unknown_route_body(client, method)
     # FALSE-REJECT control: the index path itself still reaches its handler.
-    expected = 200 if control == "/health/live" else 501
+    if control == "/health/live":
+        expected = 200
+    elif control.endswith("/draft"):
+        expected = 401
+    else:
+        expected = 501
     assert client.request(method, control).status_code == expected
 
 
@@ -160,7 +165,7 @@ def test_every_non_health_contract_row_answers_501(client: TestClient) -> None:
         "kind": "sql_ask",
         **{name: "7" for name in BIGINT_PARAMS},
     }
-    # Rows with real handlers (S2b1–S2b3); without a database or cookie
+    # Rows with real handlers; without a database or cookie
     # they answer their own contract error, never 501.
     implemented = {
         ("POST", "/api/v1/auth/login"): (400, "invalid_request"),
@@ -170,6 +175,8 @@ def test_every_non_health_contract_row_answers_501(client: TestClient) -> None:
         ("GET", "/api/v1/auth/csrf"): (401, "unauthenticated"),
         ("PUT", "/api/v1/auth/password"): (401, "unauthenticated"),
         ("POST", "/api/v1/auth/password/reset"): (400, "invalid_request"),
+        ("POST", "/api/v1/reports"): (401, "unauthenticated"),
+        ("GET", "/api/v1/reports/{slug}/draft"): (401, "unauthenticated"),
         ("GET", "/api/v1/admin/connections"): (401, "unauthenticated"),
         ("POST", "/api/v1/admin/connections"): (401, "unauthenticated"),
         ("GET", "/api/v1/admin/connections/{connection_id}"): (
@@ -215,7 +222,7 @@ def test_every_non_health_contract_row_answers_501(client: TestClient) -> None:
         assert body["details"] == {"message_key": "http.not_implemented"}, url
         checked += 1
     assert seen_implemented == set(implemented)
-    assert checked == 32
+    assert checked == 30
 
 
 def test_malformed_json_body_never_422(client: TestClient) -> None:
@@ -281,12 +288,10 @@ def test_bigint_rule_matches_python_range() -> None:
 
     pattern = re.compile(f"(?:{BIGINT_REGEX})")
     rng = random.Random(20260919)
-    samples = {str(BIGINT_MAX - d) for d in range(0, 30)}
+    samples = {str(BIGINT_MAX - d) for d in range(30)}
     samples |= {str(BIGINT_MAX + d) for d in range(1, 30)}
     samples |= {str(rng.randrange(1, 10**20)) for _ in range(5000)}
-    samples |= {str(10**k) for k in range(0, 21)} | {
-        str(10**k - 1) for k in range(1, 21)
-    }
+    samples |= {str(10**k) for k in range(21)} | {str(10**k - 1) for k in range(1, 21)}
     for value in samples:
         expected = 1 <= int(value) <= BIGINT_MAX
         assert (pattern.fullmatch(value) is not None) is expected, value
