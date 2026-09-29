@@ -87,7 +87,7 @@ def test_well_formed_identifier_reaches_stub(
 ) -> None:
     # FALSE-REJECT control: boundary values accepted by API.md must match.
     method, url = _url(name, value)
-    if name in {"slug", "connection_id", "trace_id"}:
+    if name in {"slug", "revision_id", "connection_id", "trace_id"}:
         _assert_envelope(client.request(method, url), 401, "unauthenticated")
     else:
         body = _assert_envelope(client.request(method, url), 501, "not_implemented")
@@ -188,6 +188,10 @@ def test_every_non_health_contract_row_answers_501(client: TestClient) -> None:
         ("POST", "/api/v1/reports/{slug}/publish"): (401, "unauthenticated"),
         ("POST", "/api/v1/reports/{slug}/retire"): (401, "unauthenticated"),
         ("GET", "/api/v1/reports/{slug}/history"): (401, "unauthenticated"),
+        ("GET", "/api/v1/reports/{slug}/revisions/{revision_id}"): (
+            401,
+            "unauthenticated",
+        ),
         ("GET", "/api/v1/connections"): (401, "unauthenticated"),
         ("GET", "/api/v1/admin/connections"): (401, "unauthenticated"),
         ("POST", "/api/v1/admin/connections"): (401, "unauthenticated"),
@@ -234,7 +238,7 @@ def test_every_non_health_contract_row_answers_501(client: TestClient) -> None:
         assert body["details"] == {"message_key": "http.not_implemented"}, url
         checked += 1
     assert seen_implemented == set(implemented)
-    assert checked == 21
+    assert checked == 20
 
 
 def test_malformed_json_body_never_422(client: TestClient) -> None:
@@ -261,14 +265,14 @@ def test_stub_writes_access_record_with_route_template(
 
     client = TestClient(create_app(), raise_server_exceptions=False)
     capsys.readouterr()
-    response = client.get("/api/v1/reports/r1/revisions/7")
+    response = client.get("/api/v1/reports/r1/revisions/7/diff")
     records = [
         json.loads(line) for line in capsys.readouterr().out.splitlines() if line
     ]
     access = [r for r in records if r.get("trace_id") == response.headers[TRACE_HEADER]]
     assert len(access) == 1
     assert access[0]["status"] == 501
-    assert access[0]["route"] == "/api/v1/reports/{slug}/revisions/{revision_id}"
+    assert access[0]["route"] == "/api/v1/reports/{slug}/revisions/{revision_id}/diff"
 
 
 def test_openapi_has_no_validation_422_and_no_501() -> None:

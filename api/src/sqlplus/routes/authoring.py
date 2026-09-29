@@ -60,7 +60,7 @@ from sqlplus.report_publish import (
     publish_revision,
     retire_revision,
 )
-from sqlplus.report_seal import seal_draft
+from sqlplus.report_seal import revision_detail, seal_draft
 from sqlplus.routes.base import BIGINT_REGEX, Op, stub_router
 from sqlplus.routes.run import (
     EXECUTION_ERRORS,
@@ -863,6 +863,26 @@ async def get_history(
     )
 
 
+async def get_revision(
+    request: Request,
+    principal: Annotated[Principal, Depends(_DRAFT_GUARD)],
+) -> Response:
+    del principal
+    revision_id = int(request.path_params["revision_id"])
+    report_id = int(request.state.editable_draft["report_id"])
+    async with assist_connection(request.app.state.assist_pool) as conn:
+        belongs = await (
+            await conn.execute(
+                "SELECT 1 FROM report_revision WHERE id = %s AND report_id = %s",
+                (revision_id, report_id),
+            )
+        ).fetchone()
+        if belongs is None:
+            raise api_error(404)
+        detail = await revision_detail(conn, revision_id)
+    return UTF8JSONResponse(detail)
+
+
 router = stub_router(
     "authoring",
     [
@@ -893,5 +913,6 @@ router = stub_router(
         ("POST", f"{REPORT}/publish"): publish_report,
         ("POST", f"{REPORT}/retire"): retire_report,
         ("GET", f"{REPORT}/history"): get_history,
+        ("GET", f"{REPORT}/revisions/{{revision_id}}"): get_revision,
     },
 )
