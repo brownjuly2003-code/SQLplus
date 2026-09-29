@@ -61,6 +61,7 @@ from sqlplus.report_publish import (
     publish_revision,
     retire_revision,
 )
+from sqlplus.report_rollback import rollback_draft
 from sqlplus.report_seal import revision_detail, seal_draft
 from sqlplus.routes.base import BIGINT_REGEX, Op, stub_router
 from sqlplus.routes.run import (
@@ -260,6 +261,11 @@ class PublishRequest(_Input):
 class RetireRequest(_Input):
     revision_id: StrictStr
     note: StrictStr | None = None
+
+
+class RollbackRequest(_Input):
+    version: StrictInt = Field(ge=1, le=2_147_483_646)
+    revision_id: StrictStr
 
 
 async def _draft_stage(request: Request, principal: Principal) -> None:
@@ -932,6 +938,30 @@ async def get_revision_diff(
     return UTF8JSONResponse(revision_diff(before, after))
 
 
+async def rollback_report(
+    request: Request,
+    principal: Annotated[Principal, Depends(_SAVE_GUARD)],
+) -> Response:
+    if request.query_params:
+        raise api_error(400)
+    body = await read_strict_body(request, RollbackRequest)
+    if re.fullmatch(f"(?:{BIGINT_REGEX})", body.revision_id) is None:
+        raise api_error(400)
+    async with (
+        assist_connection(request.app.state.assist_pool) as conn,
+        conn.transaction(),
+    ):
+        draft = await rollback_draft(
+            conn,
+            request.path_params["slug"],
+            principal,
+            int(request.state.editable_draft["report_id"]),
+            body.version,
+            int(body.revision_id),
+        )
+    return UTF8JSONResponse(draft)
+
+
 router = stub_router(
     "authoring",
     [
@@ -964,5 +994,6 @@ router = stub_router(
         ("GET", f"{REPORT}/history"): get_history,
         ("GET", f"{REPORT}/revisions/{{revision_id}}"): get_revision,
         ("GET", f"{REPORT}/revisions/{{revision_id}}/diff"): get_revision_diff,
+        ("POST", f"{REPORT}/rollback"): rollback_report,
     },
 )
