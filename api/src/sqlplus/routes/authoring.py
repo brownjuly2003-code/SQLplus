@@ -316,6 +316,64 @@ _PUBLISH_GUARD = require_connection_use(
 )
 
 
+async def _acl_stage(request: Request, principal: Principal) -> None:
+    async with assist_connection(request.app.state.assist_pool) as conn:
+        row = await (
+            await conn.execute(
+                "SELECT r.id, EXISTS (SELECT 1 FROM report_acl a "
+                "WHERE a.report_id = r.id AND a.can_manage_acl "
+                "AND (a.user_id = %(user_id)s OR a.role = %(role)s)) "
+                "FROM report r WHERE lower(r.slug) = lower(%(slug)s)",
+                {
+                    "slug": request.path_params["slug"],
+                    "user_id": principal.user_id,
+                    "role": principal.role,
+                },
+            )
+        ).fetchone()
+        if row is None:
+            raise api_error(404)
+        if not row[1]:
+            raise access_denied()
+        entries = await (
+            await conn.execute(
+                "SELECT role, user_id, can_view, can_view_pii, can_export, "
+                "can_edit, can_publish, can_manage_acl FROM report_acl "
+                "WHERE report_id = %s ORDER BY (role IS NULL), "
+                "CASE role WHEN 'admin' THEN 0 WHEN 'author' THEN 1 "
+                "WHEN 'viewer' THEN 2 ELSE 3 END, user_id",
+                (row[0],),
+            )
+        ).fetchall()
+    request.state.report_acl = {
+        "report_id": str(row[0]),
+        "entries": [
+            {
+                "role": entry[0],
+                "user_id": None if entry[1] is None else str(entry[1]),
+                "can_view": entry[2],
+                "can_view_pii": entry[3],
+                "can_export": entry[4],
+                "can_edit": entry[5],
+                "can_publish": entry[6],
+                "can_manage_acl": entry[7],
+            }
+            for entry in entries
+        ],
+    }
+
+
+_ACL_GUARD = require_guard("author", "admin", stages=(_acl_stage,))
+
+
+async def get_report_acl(
+    request: Request,
+    principal: Annotated[Principal, Depends(_ACL_GUARD)],
+) -> Response:
+    del principal
+    return UTF8JSONResponse(request.state.report_acl)
+
+
 async def get_draft(
     request: Request,
     principal: Annotated[Principal, Depends(_DRAFT_GUARD)],
@@ -991,6 +1049,7 @@ router = stub_router(
         ("POST", f"{REPORT}/seal"): seal_report,
         ("POST", f"{REPORT}/publish"): publish_report,
         ("POST", f"{REPORT}/retire"): retire_report,
+        ("GET", f"{REPORT}/acl"): get_report_acl,
         ("GET", f"{REPORT}/history"): get_history,
         ("GET", f"{REPORT}/revisions/{{revision_id}}"): get_revision,
         ("GET", f"{REPORT}/revisions/{{revision_id}}/diff"): get_revision_diff,
