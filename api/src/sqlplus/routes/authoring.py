@@ -72,11 +72,12 @@ from sqlplus.routes.run import (
 )
 from sqlplus.sessions import Principal, require_guard
 from sqlplus.sqlcheck import SQLRejected, validate_sql
-from sqlplus.strict_json import read_strict_body
+from sqlplus.strict_json import is_contract_text, read_strict_body
 
 REPORT = "/api/v1/reports/{slug}"
 _HASH = re.compile(r"[0-9a-f]{64}")
 _HISTORY_ENDPOINT = "reports.history"
+_ACL_PRINCIPALS_ENDPOINT = "reports.acl.principals"
 _COLUMN_TYPES = frozenset(
     type_name + suffix
     for type_name, _ in BUILTIN_TYPES.values()
@@ -417,6 +418,99 @@ async def get_report_acl(
 ) -> Response:
     del principal
     return UTF8JSONResponse(request.state.report_acl)
+
+
+async def get_acl_principals(
+    request: Request,
+    principal: Annotated[Principal, Depends(_ACL_GUARD)],
+) -> Response:
+    del principal
+    allowed = {"search", "cursor", "limit"}
+    if any(key not in allowed for key in request.query_params):
+        raise api_error(400)
+    values = {}
+    for key in allowed:
+        found = request.query_params.getlist(key)
+        if len(found) > 1:
+            raise api_error(400)
+        values[key] = found[0] if found else None
+    limit_raw = values["limit"]
+    if limit_raw is None:
+        limit = 50
+    elif not limit_raw.isascii() or not limit_raw.isdecimal():
+        raise api_error(400)
+    else:
+        significant = limit_raw.lstrip("0") or "0"
+        if len(significant) > 3:
+            raise api_error(400)
+        limit = int(significant)
+    if not 1 <= limit <= 100:
+        raise api_error(400)
+    search = values["search"]
+    if search is not None and (
+        not 1 <= len(search) <= 256 or not is_contract_text(search)
+    ):
+        raise api_error(400)
+    cursor_value = values["cursor"]
+    if cursor_value is not None and not cursor_value:
+        raise api_error(400)
+
+    report_id = int(request.state.report_acl["report_id"])
+    filters = {"report_id": report_id, "search": search}
+    master = decode_master_key(request.app.state.settings.secret_key.get_secret_value())
+    if master is None:
+        raise service_unavailable()
+    cursor_key: tuple[str, int] | None = None
+    if cursor_value is not None:
+        try:
+            cursor_key = cursors.decode(
+                master, _ACL_PRINCIPALS_ENDPOINT, filters, cursor_value
+            )
+        except CursorInvalid:
+            raise api_error(400) from None
+
+    clauses = ["u.is_active"]
+    params: dict[str, object] = {"limit": limit + 1}
+    if search is not None:
+        clauses.append(
+            "(strpos(lower(u.login), lower(%(search)s)) > 0 OR "
+            "strpos(lower(u.display_name), lower(%(search)s)) > 0)"
+        )
+        params["search"] = search
+    if cursor_key is not None:
+        clauses.append("(lower(u.login), u.id) > (%(cursor_login)s, %(cursor_id)s)")
+        params["cursor_login"], params["cursor_id"] = cursor_key
+    async with assist_connection(request.app.state.assist_pool) as conn:
+        rows = await (
+            await conn.execute(
+                "SELECT u.id, u.login, u.display_name, u.role, lower(u.login) "
+                "FROM app_user u WHERE "
+                + " AND ".join(clauses)
+                + " ORDER BY lower(u.login), u.id LIMIT %(limit)s",
+                params,
+            )
+        ).fetchall()
+    page = rows[:limit]
+    next_cursor = None
+    if len(rows) > limit:
+        last = page[-1]
+        next_cursor = cursors.encode(
+            master, _ACL_PRINCIPALS_ENDPOINT, filters, (str(last[4]), int(last[0]))
+        )
+    return UTF8JSONResponse(
+        {
+            "items": [
+                {
+                    "user_id": str(row[0]),
+                    "login": row[1],
+                    "display_name": row[2],
+                    "role": row[3],
+                }
+                for row in page
+            ],
+            "next_cursor": next_cursor,
+        }
+    )
 
 
 async def put_report_acl(
@@ -1164,6 +1258,7 @@ router = stub_router(
         ("POST", f"{REPORT}/publish"): publish_report,
         ("POST", f"{REPORT}/retire"): retire_report,
         ("GET", f"{REPORT}/acl"): get_report_acl,
+        ("GET", f"{REPORT}/acl/principals"): get_acl_principals,
         ("PUT", f"{REPORT}/acl"): put_report_acl,
         ("GET", f"{REPORT}/history"): get_history,
         ("GET", f"{REPORT}/revisions/{{revision_id}}"): get_revision,
