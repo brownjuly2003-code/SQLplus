@@ -23,6 +23,7 @@ from pydantic import (
     model_validator,
 )
 
+from sqlplus import cursors
 from sqlplus.app import (
     ApiError,
     UTF8JSONResponse,
@@ -31,7 +32,9 @@ from sqlplus.app import (
     error_envelope,
     service_unavailable,
 )
+from sqlplus.clock import rfc3339
 from sqlplus.connection_acl import require_connection_use
+from sqlplus.cursors import CursorInvalid
 from sqlplus.db import assist_connection
 from sqlplus.execution import (
     AssistUnavailable,
@@ -48,6 +51,7 @@ from sqlplus.execution.budget import InvalidRequest, resolve_budget
 from sqlplus.execution.parameters import InvalidParameter, prepare_parameter_hash
 from sqlplus.execution.target import BUILTIN_TYPES
 from sqlplus.execution.watch import RunWatcher
+from sqlplus.keys import decode_master_key
 from sqlplus.report_drafts import editable_draft
 from sqlplus.report_preview import PreviewAliasRejected, PreviewCapture
 from sqlplus.report_publish import (
@@ -70,6 +74,7 @@ from sqlplus.strict_json import read_strict_body
 
 REPORT = "/api/v1/reports/{slug}"
 _HASH = re.compile(r"[0-9a-f]{64}")
+_HISTORY_ENDPOINT = "reports.history"
 _COLUMN_TYPES = frozenset(
     type_name + suffix
     for type_name, _ in BUILTIN_TYPES.values()
@@ -753,6 +758,111 @@ async def retire_report(
     raise ApiError(409, "conflict", "Конфликт", "resource.conflict")
 
 
+async def get_history(
+    request: Request,
+    principal: Annotated[Principal, Depends(_DRAFT_GUARD)],
+) -> Response:
+    del principal
+    if any(key not in {"limit", "cursor"} for key in request.query_params):
+        raise api_error(400)
+    if any(len(request.query_params.getlist(key)) > 1 for key in ("limit", "cursor")):
+        raise api_error(400)
+    limit_raw = request.query_params.get("limit")
+    if limit_raw is None:
+        limit = 50
+    elif not limit_raw.isascii() or not limit_raw.isdecimal():
+        raise api_error(400)
+    else:
+        significant = limit_raw.lstrip("0") or "0"
+        if len(significant) > 3:
+            raise api_error(400)
+        limit = int(significant)
+    if not 1 <= limit <= 100:
+        raise api_error(400)
+
+    report_id = int(request.state.editable_draft["report_id"])
+    master = decode_master_key(request.app.state.settings.secret_key.get_secret_value())
+    if master is None:
+        raise service_unavailable()
+    filters: dict[str, object] = {"report_id": report_id}
+    cursor_value = request.query_params.get("cursor")
+    cursor_revision: int | None = None
+    if cursor_value is not None:
+        try:
+            cursor_key = cursors.decode(
+                master, _HISTORY_ENDPOINT, filters, cursor_value, key_parts=2
+            )
+        except CursorInvalid:
+            raise api_error(400) from None
+        if cursor_key[0] != str(report_id) or cursor_key[-1] > 2_147_483_647:
+            raise api_error(400)
+        cursor_revision = cursor_key[-1]
+
+    params: dict[str, object] = {"report_id": report_id, "limit": limit + 1}
+    after = ""
+    if cursor_revision is not None:
+        after = " AND revision_no < %(cursor_revision)s"
+        params["cursor_revision"] = cursor_revision
+    async with assist_connection(request.app.state.assist_pool) as conn:
+        rows = await (
+            await conn.execute(
+                "SELECT id, revision_no, sql_hash, param_contract_hash, "
+                "schema_fingerprint, sealed_by, sealed_at, note "
+                "FROM report_revision WHERE report_id = %(report_id)s"
+                + after
+                + " ORDER BY revision_no DESC LIMIT %(limit)s",
+                params,
+            )
+        ).fetchall()
+        page = rows[:limit]
+        events: dict[int, list[dict[str, object]]] = {int(row[0]): [] for row in page}
+        if page:
+            event_rows = await (
+                await conn.execute(
+                    "SELECT revision_id, id, action, actor_id, at, note "
+                    "FROM publication_event WHERE report_id = %s "
+                    "AND revision_id = ANY(%s::bigint[]) ORDER BY id",
+                    (report_id, list(events)),
+                )
+            ).fetchall()
+            for revision_id, event_id, action, actor_id, at, note in event_rows:
+                events[int(revision_id)].append(
+                    {
+                        "event_id": str(event_id),
+                        "action": action,
+                        "actor_id": str(actor_id),
+                        "at": rfc3339(at),
+                        "note": note,
+                    }
+                )
+    next_cursor = None
+    if len(rows) > limit:
+        next_cursor = cursors.encode(
+            master, _HISTORY_ENDPOINT, filters, (str(report_id), int(page[-1][1]))
+        )
+    return UTF8JSONResponse(
+        {
+            "items": [
+                {
+                    "revision": {
+                        "revision_id": str(row[0]),
+                        "revision_no": row[1],
+                        "sql_hash": row[2],
+                        "param_contract_hash": row[3],
+                        "schema_fingerprint": row[4],
+                        "sealed_by": str(row[5]),
+                        "sealed_at": rfc3339(row[6]),
+                        "note": row[7],
+                    },
+                    "publication_events": events[int(row[0])],
+                }
+                for row in page
+            ],
+            "next_cursor": next_cursor,
+        }
+    )
+
+
 router = stub_router(
     "authoring",
     [
@@ -782,5 +892,6 @@ router = stub_router(
         ("POST", f"{REPORT}/seal"): seal_report,
         ("POST", f"{REPORT}/publish"): publish_report,
         ("POST", f"{REPORT}/retire"): retire_report,
+        ("GET", f"{REPORT}/history"): get_history,
     },
 )
