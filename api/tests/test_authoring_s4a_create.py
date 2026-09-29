@@ -307,3 +307,212 @@ def test_create_rejects_invalid_wire_fields(db_url: str, client: TestClient) -> 
         assert response.json()["error_class"] == "invalid_request"
     with psycopg.connect(db_url) as conn:
         assert conn.execute("SELECT count(*) FROM report").fetchone() == (0,)
+
+
+def test_report_view_guards_draft_and_projects_published_revision(
+    db_url: str, client: TestClient
+) -> None:
+    owner_id = _user(db_url, "s4a-view-owner", "author")
+    _user(db_url, "s4a-view-other", "author")
+    viewer_id = _user(db_url, "s4a-view-viewer", "viewer")
+    connection_id = _connection(db_url)
+    _allow_connection(db_url, connection_id, owner_id)
+    assert client.get("/api/v1/reports/metadata").status_code == 401
+    csrf = _login(client, "s4a-view-owner")
+    created = client.post(
+        "/api/v1/reports",
+        json=_create_body(connection_id, slug="metadata"),
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert created.status_code == 201, created.text
+    report_id = int(created.json()["report_id"])
+
+    draft_response = client.get("/api/v1/reports/METADATA")
+    assert draft_response.status_code == 200, draft_response.text
+    draft_view = draft_response.json()
+    assert draft_view["revision"] is None
+    assert draft_view["report"] == {
+        "report_id": str(report_id),
+        "slug": "metadata",
+        "title": "Sales 2026",
+        "description": "Monthly figures",
+        "folder": "Finance",
+        "owner_id": str(owner_id),
+        "status": "draft",
+        "published_revision_id": None,
+        "schema_drift": False,
+        "capabilities": {
+            "can_view": True,
+            "can_view_pii": True,
+            "can_export": True,
+            "can_edit": True,
+            "can_publish": True,
+            "can_manage_acl": True,
+        },
+        "created_at": draft_view["report"]["created_at"],
+    }
+    assert draft_view["report"]["created_at"].endswith("Z")
+
+    _login(client, "s4a-view-other")
+    denied = client.get("/api/v1/reports/metadata")
+    assert denied.status_code == 403
+    assert denied.json()["error_class"] == "denied"
+    assert client.get("/api/v1/reports/missing").status_code == 404
+    _login(client, "s4a-view-viewer")
+    assert client.get("/api/v1/reports/metadata").status_code == 403
+
+    with psycopg.connect(db_url) as conn:
+        revision = conn.execute(
+            "INSERT INTO report_revision (report_id, revision_no, seal_idempotency_key, "
+            "source_draft_version, sql_text, sql_hash, bind_sql, visualization, "
+            "sort_contract, budget, export_budget, export_allowed, "
+            "param_contract_hash, schema_fingerprint, sealed_by) "
+            "VALUES (%s, 1, 'metadata-seal', 1, 'SELECT 1 AS answer', %s, "
+            "'SELECT 1 AS answer', 'table', %s, %s, %s, false, %s, %s, %s) "
+            "RETURNING id",
+            (
+                report_id,
+                "b" * 64,
+                Jsonb(
+                    [
+                        {
+                            "column": "answer",
+                            "direction": "asc",
+                            "nulls": "last",
+                            "tie_breaker": True,
+                        }
+                    ]
+                ),
+                Jsonb({}),
+                Jsonb({}),
+                "c" * 64,
+                "a" * 64,
+                owner_id,
+            ),
+        ).fetchone()
+        assert revision is not None
+        revision_id = int(revision[0])
+        conn.execute(
+            "INSERT INTO revision_column (revision_id, name, pg_type, label, "
+            "visible, sortable, is_key, is_link_trigger, sensitivity, position) "
+            "VALUES (%s, 'answer', 'integer', 'Answer', true, true, true, "
+            "false, 'none', 0)",
+            (revision_id,),
+        )
+        conn.execute(
+            "INSERT INTO revision_parameter (revision_id, name, pg_type, ui_type, "
+            "required, default_value, position) VALUES (%s, 'region', 'text', "
+            "'text', false, %s, 0)",
+            (revision_id, Jsonb("all")),
+        )
+        conn.execute(
+            "UPDATE report SET published_revision_id = %s WHERE id = %s",
+            (revision_id, report_id),
+        )
+        conn.execute(
+            "INSERT INTO report_acl (report_id, user_id, can_view) "
+            "VALUES (%s, %s, true)",
+            (report_id, viewer_id),
+        )
+
+    published_response = client.get("/api/v1/reports/metadata")
+    assert published_response.status_code == 200, published_response.text
+    published = published_response.json()
+    assert published["report"]["status"] == "published"
+    assert published["report"]["published_revision_id"] == str(revision_id)
+    assert published["report"]["capabilities"] == {
+        "can_view": True,
+        "can_view_pii": False,
+        "can_export": False,
+        "can_edit": False,
+        "can_publish": False,
+        "can_manage_acl": False,
+    }
+    revision_view = published["revision"]
+    assert set(revision_view) == {
+        "revision_id",
+        "revision_no",
+        "visualization",
+        "chart_config",
+        "sort_contract",
+        "budget",
+        "export_budget",
+        "export_allowed",
+        "param_contract_hash",
+        "schema_fingerprint",
+        "sealed_at",
+        "parameters",
+        "columns",
+    }
+    assert revision_view["revision_id"] == str(revision_id)
+    assert revision_view["revision_no"] == 1
+    assert revision_view["parameters"][0]["default_value"] == "all"
+    assert revision_view["columns"][0]["name"] == "answer"
+    assert "sql_text" not in published_response.text
+    assert "bind_sql" not in published_response.text
+
+    for trace_id, started_at, status, completeness, error_class, seen in (
+        (
+            "00000000-0000-4000-8000-000000000001",
+            "2026-01-01",
+            "failed",
+            None,
+            "schema_drift",
+            "d" * 64,
+        ),
+        (
+            "00000000-0000-4000-8000-000000000002",
+            "2026-01-02",
+            "succeeded",
+            "complete",
+            None,
+            "a" * 64,
+        ),
+    ):
+        with psycopg.connect(db_url) as conn:
+            conn.execute(
+                "INSERT INTO run (trace_id, user_id, revision_id, connection_id, "
+                "kind, params_hash, budget, status, completeness, started_at, "
+                "deadline_at, finished_at, error_class, sql_hash, "
+                "schema_fingerprint_seen) VALUES (%s, %s, %s, %s, 'view', %s, "
+                "%s, %s, %s, %s::timestamptz, %s::timestamptz + interval '1 hour', "
+                "%s::timestamptz + interval '1 minute', %s, %s, %s)",
+                (
+                    trace_id,
+                    viewer_id,
+                    revision_id,
+                    connection_id,
+                    "e" * 64,
+                    Jsonb({}),
+                    status,
+                    completeness,
+                    started_at,
+                    started_at,
+                    started_at,
+                    error_class,
+                    "b" * 64,
+                    seen,
+                ),
+            )
+        drift = client.get("/api/v1/reports/metadata")
+        assert drift.status_code == 200, drift.text
+        assert drift.json()["report"]["schema_drift"] is (status == "failed")
+
+    with psycopg.connect(db_url) as conn:
+        conn.execute(
+            "INSERT INTO publication_event (report_id, revision_id, action, "
+            "actor_id, idempotency_key) VALUES (%s, %s, 'retire', %s, %s)",
+            (report_id, revision_id, owner_id, "metadata-retire"),
+        )
+        conn.execute(
+            "UPDATE report SET published_revision_id = NULL WHERE id = %s",
+            (report_id,),
+        )
+    assert client.get("/api/v1/reports/metadata").status_code == 403
+    _login(client, "s4a-view-owner")
+    retired = client.get("/api/v1/reports/metadata")
+    assert retired.status_code == 200, retired.text
+    assert retired.json()["report"]["status"] == "retired"
+    assert retired.json()["report"]["schema_drift"] is False
+    assert retired.json()["revision"] is None
+    assert client.app.state.target_pools.connect_counter.attempts == 0

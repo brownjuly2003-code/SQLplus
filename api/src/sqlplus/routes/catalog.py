@@ -17,6 +17,7 @@ from sqlplus.app import (
     api_error,
     service_unavailable,
 )
+from sqlplus.clock import rfc3339
 from sqlplus.connection_acl import can_use
 from sqlplus.cursors import CursorInvalid
 from sqlplus.db import assist_connection
@@ -170,6 +171,176 @@ async def list_connection_choices(
     )
 
 
+async def get_report(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_role("viewer", "author", "admin"))],
+) -> Response:
+    async with assist_connection(request.app.state.assist_pool) as conn:
+        row = await (
+            await conn.execute(
+                "SELECT r.id, r.slug, r.title, r.description, r.folder, "
+                "r.owner_id, r.created_at, r.published_revision_id, "
+                "EXISTS (SELECT 1 FROM publication_event pe WHERE pe.report_id = r.id "
+                "AND pe.action = 'retire'), "
+                "COALESCE(caps.can_view, false), "
+                "COALESCE(caps.can_view_pii, false), "
+                "COALESCE(caps.can_export, false), "
+                "COALESCE(caps.can_edit, false), "
+                "COALESCE(caps.can_publish, false), "
+                "COALESCE(caps.can_manage_acl, false), "
+                "COALESCE((SELECT max(d.started_at) FROM run d "
+                "WHERE d.revision_id = r.published_revision_id "
+                "AND d.error_class = 'schema_drift'), '-infinity'::timestamptz) "
+                "> COALESCE((SELECT max(s.started_at) FROM run s "
+                "WHERE s.revision_id = r.published_revision_id "
+                "AND s.status = 'succeeded' "
+                "AND s.schema_fingerprint_seen = rev.schema_fingerprint), "
+                "'-infinity'::timestamptz) "
+                "FROM report r LEFT JOIN report_revision rev "
+                "ON rev.id = r.published_revision_id "
+                "LEFT JOIN LATERAL (SELECT bool_or(a.can_view) AS can_view, "
+                "bool_or(a.can_view_pii) AS can_view_pii, "
+                "bool_or(a.can_export) AS can_export, "
+                "bool_or(a.can_edit) AS can_edit, "
+                "bool_or(a.can_publish) AS can_publish, "
+                "bool_or(a.can_manage_acl) AS can_manage_acl "
+                "FROM report_acl a WHERE a.report_id = r.id "
+                "AND (a.user_id = %(user_id)s OR a.role = %(role)s)) caps ON true "
+                "WHERE lower(r.slug) = lower(%(slug)s)",
+                {
+                    "slug": request.path_params["slug"],
+                    "user_id": principal.user_id,
+                    "role": principal.role,
+                },
+            )
+        ).fetchone()
+        if row is None:
+            raise api_error(404)
+        capabilities = dict(
+            zip(
+                (
+                    "can_view",
+                    "can_view_pii",
+                    "can_export",
+                    "can_edit",
+                    "can_publish",
+                    "can_manage_acl",
+                ),
+                (bool(value) for value in row[9:15]),
+                strict=True,
+            )
+        )
+        published = row[7] is not None
+        allowed = published and capabilities["can_view"]
+        if principal.role != "viewer":
+            allowed = allowed or capabilities["can_edit"]
+        if not allowed:
+            raise access_denied()
+
+        revision: dict[str, object] | None = None
+        if published:
+            rev = await (
+                await conn.execute(
+                    "SELECT id, revision_no, visualization, chart_config, "
+                    "sort_contract, budget, export_budget, export_allowed, "
+                    "param_contract_hash, schema_fingerprint, sealed_at "
+                    "FROM report_revision WHERE id = %s",
+                    (row[7],),
+                )
+            ).fetchone()
+            assert rev is not None
+            parameters = await (
+                await conn.execute(
+                    "SELECT name, pg_type, ui_type, required, default_value, "
+                    "allowed_values, sensitivity, position "
+                    "FROM revision_parameter WHERE revision_id = %s "
+                    "ORDER BY position",
+                    (row[7],),
+                )
+            ).fetchall()
+            columns = await (
+                await conn.execute(
+                    "SELECT name, pg_type, label, format, visible, sortable, "
+                    "is_key, is_link_trigger, sensitivity, position "
+                    "FROM revision_column WHERE revision_id = %s "
+                    "ORDER BY position",
+                    (row[7],),
+                )
+            ).fetchall()
+            revision = {
+                "revision_id": str(rev[0]),
+                "revision_no": rev[1],
+                "visualization": rev[2],
+                "chart_config": rev[3],
+                "sort_contract": rev[4],
+                "budget": rev[5],
+                "export_budget": rev[6],
+                "export_allowed": rev[7],
+                "param_contract_hash": rev[8],
+                "schema_fingerprint": rev[9],
+                "sealed_at": rfc3339(rev[10]),
+                "parameters": [
+                    dict(
+                        zip(
+                            (
+                                "name",
+                                "pg_type",
+                                "ui_type",
+                                "required",
+                                "default_value",
+                                "allowed_values",
+                                "sensitivity",
+                                "position",
+                            ),
+                            item,
+                            strict=True,
+                        )
+                    )
+                    for item in parameters
+                ],
+                "columns": [
+                    dict(
+                        zip(
+                            (
+                                "name",
+                                "pg_type",
+                                "label",
+                                "format",
+                                "visible",
+                                "sortable",
+                                "is_key",
+                                "is_link_trigger",
+                                "sensitivity",
+                                "position",
+                            ),
+                            item,
+                            strict=True,
+                        )
+                    )
+                    for item in columns
+                ],
+            }
+    status = "published" if published else "retired" if row[8] else "draft"
+    return UTF8JSONResponse(
+        {
+            "report": {
+                "report_id": str(row[0]),
+                "slug": row[1],
+                "title": row[2],
+                "description": row[3],
+                "folder": row[4],
+                "owner_id": str(row[5]),
+                "status": status,
+                "published_revision_id": None if row[7] is None else str(row[7]),
+                "schema_drift": bool(row[15]),
+                "capabilities": capabilities,
+                "created_at": rfc3339(row[6]),
+            },
+            "revision": revision,
+        }
+    )
+
+
 async def create_report(
     request: Request,
     principal: Annotated[Principal, Depends(_CREATE_GUARD)],
@@ -241,6 +412,7 @@ router = stub_router(
     ],
     handlers={
         ("POST", "/api/v1/reports"): create_report,
+        ("GET", "/api/v1/reports/{slug}"): get_report,
         ("GET", "/api/v1/connections"): list_connection_choices,
     },
 )

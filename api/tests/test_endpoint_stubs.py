@@ -87,7 +87,7 @@ def test_well_formed_identifier_reaches_stub(
 ) -> None:
     # FALSE-REJECT control: boundary values accepted by API.md must match.
     method, url = _url(name, value)
-    if name in {"connection_id", "trace_id"}:
+    if name in {"slug", "connection_id", "trace_id"}:
         _assert_envelope(client.request(method, url), 401, "unauthenticated")
     else:
         body = _assert_envelope(client.request(method, url), 501, "not_implemented")
@@ -140,7 +140,7 @@ def test_trailing_newline_or_slash_is_unknown_route(
     # FALSE-REJECT control: the index path itself still reaches its handler.
     if control == "/health/live":
         expected = 200
-    elif control.endswith("/draft"):
+    elif control.endswith("/draft") or control == "/api/v1/reports/abc":
         expected = 401
     else:
         expected = 501
@@ -176,6 +176,7 @@ def test_every_non_health_contract_row_answers_501(client: TestClient) -> None:
         ("PUT", "/api/v1/auth/password"): (401, "unauthenticated"),
         ("POST", "/api/v1/auth/password/reset"): (400, "invalid_request"),
         ("POST", "/api/v1/reports"): (401, "unauthenticated"),
+        ("GET", "/api/v1/reports/{slug}"): (401, "unauthenticated"),
         ("GET", "/api/v1/reports/{slug}/draft"): (401, "unauthenticated"),
         ("GET", "/api/v1/connections"): (401, "unauthenticated"),
         ("GET", "/api/v1/admin/connections"): (401, "unauthenticated"),
@@ -223,7 +224,7 @@ def test_every_non_health_contract_row_answers_501(client: TestClient) -> None:
         assert body["details"] == {"message_key": "http.not_implemented"}, url
         checked += 1
     assert seen_implemented == set(implemented)
-    assert checked == 29
+    assert checked == 28
 
 
 def test_malformed_json_body_never_422(client: TestClient) -> None:
