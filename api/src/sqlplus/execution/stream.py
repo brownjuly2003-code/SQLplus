@@ -39,6 +39,7 @@ from sqlplus.execution.target import (
     target_error,
     target_transaction_async,
 )
+from sqlplus.execution.watch import RunWatcher
 
 _MARKER = "…[truncated]"
 _MARKER_BYTES = len(_MARKER.encode("utf-8"))
@@ -301,6 +302,7 @@ class RunStream:
         header: bytes,
         deadline: float,
         started: float,
+        watcher: RunWatcher | None = None,
     ) -> None:
         self.run = run
         self.budget = budget
@@ -312,6 +314,7 @@ class RunStream:
         self.header = header
         self.deadline = deadline
         self.started = started
+        self.watcher = watcher
         self._iterator = self._records()
         self._closed = False
         self._terminal = False
@@ -355,7 +358,13 @@ class RunStream:
         finally:
             if not self._terminal:
                 await self._finish(
-                    StreamError("cancelled"), self._sent_count, self._sent_bytes
+                    StreamError(
+                        self.watcher.error_class("cancelled")
+                        if self.watcher is not None
+                        else "cancelled"
+                    ),
+                    self._sent_count,
+                    self._sent_bytes,
                 )
 
     async def _finish(
@@ -367,6 +376,12 @@ class RunStream:
         seen: str | None = None,
     ) -> StreamError | None | object:
         self._terminal = True
+        if self.watcher is not None and self.watcher.cause is not None:
+            error = StreamError(
+                self.watcher.error_class(
+                    error.error_class if error is not None else "cancelled"
+                )
+            )
         status = (
             "succeeded"
             if error is None
@@ -418,7 +433,12 @@ class RunStream:
                             )
                         )
                     except psycopg.Error as error:
-                        raise StreamError(target_error(error).error_class) from None
+                        mapped = target_error(error, self._target)
+                        raise StreamError(
+                            self.watcher.error_class(mapped.error_class)
+                            if self.watcher is not None
+                            else mapped.error_class
+                        ) from None
                     exhausted = not buffered
                 if exhausted:
                     break
@@ -492,6 +512,8 @@ class RunStream:
                 if isinstance(raw, TargetExecutionError)
                 else StreamError("driver")
             )
+            if self.watcher is not None and self.watcher.cause is not None:
+                error = StreamError(self.watcher.error_class(error.error_class))
             try:
                 await self._close_stack()
             except Exception:  # noqa: BLE001, S110
@@ -531,6 +553,7 @@ async def open_run_stream(
     budget: EffectiveBudget,
     can_view_pii: bool = False,
     labels: Mapping[str, tuple[str, object]] | None = None,
+    watcher: RunWatcher | None = None,
 ) -> RunStream:
     started = committed_monotonic
     deadline = started + (run.deadline_at - run.started_at).total_seconds()
@@ -545,6 +568,10 @@ async def open_run_stream(
                 load_row,
                 budget,
                 deadline=deadline,
+                on_wait=watcher.waiting if watcher is not None else None,
+                on_lease=watcher.leased if watcher is not None else None,
+                on_release=watcher.released if watcher is not None else None,
+                cancel_lock=watcher.cancel_lock if watcher is not None else None,
             )
         )
         remaining = max(1, int((deadline - monotonic()) * 1000))
@@ -606,7 +633,7 @@ async def open_run_stream(
         )
         if len(header) + trailer_reserve(budget) > budget.byte_cap:
             raise StreamError("byte_cap")
-        return RunStream(
+        stream = RunStream(
             run=run,
             budget=budget,
             assist_pool=assist_pool,
@@ -617,7 +644,11 @@ async def open_run_stream(
             header=header,
             deadline=deadline,
             started=started,
+            watcher=watcher,
         )
+        if watcher is not None:
+            watcher.bind_stream(stream)
+        return stream
     except BaseException as raw:
         try:
             await shield_cleanup(stack.aclose())
@@ -636,6 +667,8 @@ async def open_run_stream(
                 else StreamError("driver")
             )
         )
+        if watcher is not None and watcher.cause is not None:
+            error = StreamError(watcher.error_class(error.error_class))
         try:
             async with assist_pool.connection() as connection:
                 await finish_run_async(

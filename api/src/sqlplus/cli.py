@@ -17,6 +17,7 @@ import re
 import sys
 from collections.abc import Sequence
 from datetime import datetime, timezone
+from types import FrameType
 from typing import NoReturn
 from urllib.parse import quote
 
@@ -183,6 +184,31 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+class DrainingServer(uvicorn.Server):
+    def __init__(
+        self, config: uvicorn.Config, app: object, *, grace_seconds: float = 30.0
+    ) -> None:
+        super().__init__(config)
+        self._app = app
+        self._grace_seconds = grace_seconds
+        self._drain_task: asyncio.Task[None] | None = None
+
+    def handle_exit(self, sig: int, frame: FrameType | None) -> None:
+        if self._drain_task is None:
+            supervisor = self._app.state.run_supervisor
+            if supervisor is not None:
+                supervisor.draining = True
+            self._drain_task = asyncio.create_task(self._drain_then_exit())
+
+    async def _drain_then_exit(self) -> None:
+        try:
+            supervisor = self._app.state.run_supervisor
+            if supervisor is not None:
+                await supervisor.drain(self._grace_seconds)
+        finally:
+            self.should_exit = True
+
+
 def run_serve(*, host: str, port: int) -> None:
     install_windows_selector_event_loop_policy()
     silence_psycopg_loggers()
@@ -196,9 +222,18 @@ def run_serve(*, host: str, port: int) -> None:
         log_config=UVICORN_LOG_CONFIG,
         loop="none",
         lifespan="on",
+        timeout_graceful_shutdown=4,
     )
-    server = uvicorn.Server(config)
-    asyncio.run(server.serve(), loop_factory=loop_factory)
+    server = DrainingServer(config, app)
+
+    async def serve() -> None:
+        if sys.platform == "win32" and not isinstance(
+            asyncio.get_running_loop(), asyncio.SelectorEventLoop
+        ):
+            raise RuntimeError("SQLplus requires a Windows SelectorEventLoop")
+        await server.serve()
+
+    asyncio.run(serve(), loop_factory=loop_factory)
 
 
 def _connect(settings: Settings, label: str) -> psycopg.Connection:

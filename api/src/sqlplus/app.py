@@ -244,6 +244,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Deferred import avoids the existing strict_json -> app dependency while
     # keeping target secrets available before any pool can lease.
     from sqlplus.execution import AdmissionQueue
+    from sqlplus.execution.watch import RunSupervisor
     from sqlplus.secrets import Keyring
     from sqlplus.targets import TargetPoolRegistry
 
@@ -254,15 +255,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.assist_pool = pool
     app.state.target_pools = target_pools
     app.state.admission = AdmissionQueue()
+    app.state.run_supervisor = RunSupervisor()
     app.state.ready_checks = None
     app.state.argon2_limiter = anyio.CapacityLimiter(ARGON2_CONCURRENCY)
     await pool.open(wait=False)
     try:
         yield
     finally:
+        await app.state.run_supervisor.drain(0)
         await target_pools.close()
         app.state.target_pools = None
         app.state.admission = None
+        app.state.run_supervisor = None
         await pool.close(timeout=1.0)
         app.state.assist_pool = None
 
@@ -288,6 +292,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.assist_pool = None
     app.state.target_pools = None
     app.state.admission = None
+    app.state.run_supervisor = None
     app.state.ready_checks = None
     app.state.argon2_limiter = None
     # Auth seams (decision D1, SI-09): tests replace them, never via env.

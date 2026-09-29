@@ -193,6 +193,42 @@ Production watcher SHALL вызывать `await connection.cancel_safe()`. Об
 - **WHEN** разрывают client socket и ждут cleanup, затем короткий control того же `connection_id`
 - **THEN** HTTP response n/a; `GET /runs/{trace_id}` HTTP 200 с `status=cancelled` и `error_class=cancelled`; условия 4.1–4.3 `docs/ACCEPTANCE.md` §7.3 истинны за ≤ 5 с; control `succeeded` без рестарта api
 
+### Scenario: SEC-S3B-08 — HTTP watcher starts after commit
+- **GIVEN** HTTP run committed `running` and its body is still waiting for admission, or is fetching a named cursor
+- **WHEN** the real client disconnects or the committed overall deadline expires
+- **THEN** an independent watcher records the first cause and cancels the run without waiting for a response body read; disconnect gives `cancelled/cancelled`, deadline gives `failed/timeout`, and the status endpoint reports that outcome
+
+## Requirement: watcher owns cancellation cause and ordered cleanup
+Immediately after run commit, an independent watcher SHALL observe ASGI disconnect and the deadline derived from committed `deadline_at`. The first cause SHALL be immutable. Before target lease issuance it SHALL withdraw the waiter under the admission lock, release user and connection reservations, and finish the run by terminal CAS without target connect or pool reset. After lease issuance it SHALL call async `cancel_safe()`, await the active operation, roll back, reset or close the target connection on error, release the slots, and only then attempt terminal CAS. A losing CAS SHALL preserve the reaper's outcome. SQLSTATE `57014` SHALL be `cancelled` for client or shutdown cause and `timeout` for statement or overall deadline; a lost connection SHALL be `connection` (`docs/EXEC_PIPELINE.md` §§9.1, 11.2, 12).
+
+### Scenario: queued disconnect and deadline do not contact target
+- **GIVEN** a committed run waits for a user slot or target FIFO lease
+- **WHEN** disconnect wins, and separately the overall deadline wins before queue timeout
+- **THEN** the waiter and reservations are released without DNS/connect/reset; the terminal rows are respectively `cancelled/cancelled` and `failed/timeout`; another valid queued run still acquires its slot
+
+### Scenario: cancellation after lease cleans before terminal CAS
+- **GIVEN** an active named cursor fetch and a leased target connection
+- **WHEN** disconnect, shutdown or overall deadline wins
+- **THEN** watcher calls `cancel_safe()`, waits for the operation, rolls back, resets or closes the connection, releases both slots, then writes the cause-based terminal CAS; a reaper winner is never overwritten, and a short control query on that pool succeeds
+
+### Scenario: SQLSTATE 57014 and explicit close use the recorded cause
+- **GIVEN** a fetch or an early stream close after a recorded client, shutdown or deadline cause
+- **WHEN** psycopg reports `57014`, or the consumer closes the stream
+- **THEN** client/shutdown records `cancelled/cancelled`, deadline records `failed/timeout`, and connection loss remains `failed/connection`
+
+## Requirement: graceful shutdown drains admitted runs
+The serving launcher SHALL own SIGTERM or its Windows equivalent before Uvicorn exits. It SHALL atomically close admission to new view, preview, drill and export runs, giving HTTP 503 without a target lease. Already active runs SHALL have 30 seconds to finish normally. After that grace period, the launcher SHALL cancel the remainder with cause `shutdown`, await their cleanup and terminal updates, and only then set `server.should_exit`; process exit SHALL occur within 35 seconds of the signal. On Windows the launcher SHALL install and verify a `SelectorEventLoop` (`docs/EXEC_PIPELINE.md` §§7, 9.2).
+
+### Scenario: shutdown cancels active work and rejects new work
+- **GIVEN** a real socket server with a long active run and another authorized viewer
+- **WHEN** the launcher receives a termination signal
+- **THEN** a new run gets 503 without target connect, the active run gets `cancelled/cancelled` after the grace period, and the process exits within 35 seconds after cleanup
+
+### Scenario: normal completion while draining is retained
+- **GIVEN** an admitted run can finish during the 30-second drain window
+- **WHEN** shutdown starts and that run completes before the grace period ends
+- **THEN** it remains `succeeded`, its terminal row is not changed to `cancelled`, and the launcher may exit after all active runs finish
+
 ### Scenario: SEC-S3B-09 — reaper и normal completion не перезаписывают друг друга
 - **GIVEN** normal completion и reaper состязаются за один running row
 - **WHEN** управляемо переставляют порядок compare-and-set

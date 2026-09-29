@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_v
 from starlette.responses import StreamingResponse
 
 from sqlplus.app import UTF8JSONResponse, api_error, error_envelope, service_unavailable
+from sqlplus.asyncutil import shield_cleanup
 from sqlplus.clock import rfc3339
 from sqlplus.db import assist_connection
 from sqlplus.execution import (
@@ -29,6 +30,7 @@ from sqlplus.execution import (
     prepare_parameter_hash,
     resolve_budget,
 )
+from sqlplus.execution.watch import RunWatcher
 from sqlplus.report_access import PublishedView, published_view_stage
 from sqlplus.routes.base import Op, stub_router
 from sqlplus.sessions import Principal, require_guard
@@ -37,6 +39,27 @@ from sqlplus.strict_json import read_strict_body
 EXECUTION_ERRORS = (400, 401, 403, 404, 409, 422, 502, 503, 504)
 _ROLES = ("viewer", "author", "admin")
 _VIEW_GUARD = require_guard(*_ROLES, stages=(published_view_stage,))
+
+
+class _WatchedStreamingResponse(StreamingResponse):
+    def __init__(
+        self, content: AsyncIterator[bytes], watcher: RunWatcher, stream: object
+    ):
+        super().__init__(content, media_type="application/x-ndjson; charset=utf-8")
+        self.watcher = watcher
+        self.stream = stream
+
+    async def listen_for_disconnect(self, _receive: object) -> None:
+        await self.watcher.wait_finished()
+
+    async def __call__(self, scope: object, receive: object, send: object) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            try:
+                await shield_cleanup(self.stream.aclose())
+            finally:
+                await shield_cleanup(self.watcher.close())
 
 
 class _RunSortBody(BaseModel):
@@ -164,28 +187,49 @@ async def run_report(
         )
     except InvalidParameter as error:
         return _parameter_error(request, error)
+    supervisor = request.app.state.run_supervisor
+    if not await supervisor.reserve():
+        raise service_unavailable()
+    reserved = True
     try:
-        async with assist_connection(request.app.state.assist_pool) as conn:
-            run = await create_run_async(
-                conn,
-                RunCreate(
-                    user_id=principal.user_id,
-                    kind="view",
-                    revision_id=published.revision_id,
-                    draft_id=None,
-                    connection_id=published.connection_id,
-                    params_hash=prepared.params_hash,
-                    budget=budget,
-                    sql_text=published.sql_text,
-                    trace_id=UUID(request.state.trace_id),
-                ),
-                recovery_connection=lambda: assist_connection(
-                    request.app.state.assist_pool
-                ),
-            )
-    except AssistUnavailable:
-        raise service_unavailable() from None
-    committed_monotonic = monotonic()
+        try:
+            async with assist_connection(request.app.state.assist_pool) as conn:
+                run = await create_run_async(
+                    conn,
+                    RunCreate(
+                        user_id=principal.user_id,
+                        kind="view",
+                        revision_id=published.revision_id,
+                        draft_id=None,
+                        connection_id=published.connection_id,
+                        params_hash=prepared.params_hash,
+                        budget=budget,
+                        sql_text=published.sql_text,
+                        trace_id=UUID(request.state.trace_id),
+                    ),
+                    recovery_connection=lambda: assist_connection(
+                        request.app.state.assist_pool
+                    ),
+                )
+        except AssistUnavailable:
+            raise service_unavailable() from None
+        committed_monotonic = monotonic()
+        watcher = RunWatcher(
+            supervisor=supervisor,
+            run=run,
+            committed_monotonic=committed_monotonic,
+            admission=request.app.state.admission,
+            assist_pool=request.app.state.assist_pool,
+            receive=request.receive,
+        )
+        accepting = await supervisor.register(watcher)
+        reserved = False
+    finally:
+        if reserved:
+            await supervisor.release_reservation()
+    if not accepting:
+        await watcher.reject_shutdown()
+        raise service_unavailable()
     try:
         bound_values = adapt_prepared(prepared, published.parameters)
     except InvalidParameter as error:
@@ -193,6 +237,7 @@ async def run_report(
             await finish_run_async(
                 conn, run.trace_id, TerminalOutcome("failed", None, "invalid_parameter")
             )
+        await watcher.close()
         return _parameter_error(request, error)
 
     async def load_row() -> dict[str, object] | None:
@@ -216,8 +261,10 @@ async def run_report(
             budget=budget,
             can_view_pii=published.can_view_pii,
             labels=published.labels,
+            watcher=watcher,
         )
     except StreamError as error:
+        await watcher.close()
         return error_envelope(
             request,
             status_code=error.http_status,
@@ -225,15 +272,17 @@ async def run_report(
             message="Ошибка выполнения отчёта",
             details={"message_key": error.message_key, "retryable": error.retryable},
         )
+    except BaseException:
+        await watcher.close()
+        raise
 
     async def records() -> AsyncIterator[bytes]:
+        watcher.bind_operation()
         async with stream:
             async for record in stream:
                 yield record
 
-    return StreamingResponse(
-        records(), media_type="application/x-ndjson; charset=utf-8"
-    )
+    return _WatchedStreamingResponse(records(), watcher, stream)
 
 
 async def get_run_status(
