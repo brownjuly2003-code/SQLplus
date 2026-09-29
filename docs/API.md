@@ -749,6 +749,14 @@ History response — `Page<HistoryItem>`, order `revision_no DESC`.
 `sql_unified_diff: string` и `changes`. `changes` — object с обязательными
 arrays `parameters`, `columns`, `links`, `settings`; каждый element имеет
 `op: add|remove|replace`, JSON Pointer `path`, `before: json?`, `after: json?`.
+По умолчанию `from_revision_id` — предыдущая `revision_no` того же отчёта;
+если её нет, ответ 404. Обе ревизии должны принадлежать `slug`. Корни
+JSON Pointer: `parameters`, `columns`, `links`, `settings`. Элементы
+сопоставляются по имени параметра/колонки или тройке ссылки
+`(trigger_column,target_report_id,label)`. Локальный для ревизии `link_id`
+в изменения не входит. В `settings` сравниваются visualization, chart_config,
+sort_contract, budget, export_budget и export_allowed. Отсутствующие значения
+`before`/`after` для add/remove представлены `null`.
 
 ### Authoring endpoints
 

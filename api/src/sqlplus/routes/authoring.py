@@ -52,6 +52,7 @@ from sqlplus.execution.parameters import InvalidParameter, prepare_parameter_has
 from sqlplus.execution.target import BUILTIN_TYPES
 from sqlplus.execution.watch import RunWatcher
 from sqlplus.keys import decode_master_key
+from sqlplus.report_diff import revision_diff
 from sqlplus.report_drafts import editable_draft
 from sqlplus.report_preview import PreviewAliasRejected, PreviewCapture
 from sqlplus.report_publish import (
@@ -883,6 +884,54 @@ async def get_revision(
     return UTF8JSONResponse(detail)
 
 
+async def get_revision_diff(
+    request: Request,
+    principal: Annotated[Principal, Depends(_DRAFT_GUARD)],
+) -> Response:
+    del principal
+    if any(key != "against_revision_id" for key in request.query_params):
+        raise api_error(400)
+    against_values = request.query_params.getlist("against_revision_id")
+    if len(against_values) > 1 or (
+        against_values
+        and re.fullmatch(f"(?:{BIGINT_REGEX})", against_values[0]) is None
+    ):
+        raise api_error(400)
+
+    revision_id = int(request.path_params["revision_id"])
+    report_id = int(request.state.editable_draft["report_id"])
+    async with assist_connection(request.app.state.assist_pool) as conn:
+        target = await (
+            await conn.execute(
+                "SELECT revision_no FROM report_revision WHERE id = %s "
+                "AND report_id = %s",
+                (revision_id, report_id),
+            )
+        ).fetchone()
+        if target is None:
+            raise api_error(404)
+        if against_values:
+            source = await (
+                await conn.execute(
+                    "SELECT id FROM report_revision WHERE id = %s AND report_id = %s",
+                    (int(against_values[0]), report_id),
+                )
+            ).fetchone()
+        else:
+            source = await (
+                await conn.execute(
+                    "SELECT id FROM report_revision WHERE report_id = %s "
+                    "AND revision_no < %s ORDER BY revision_no DESC LIMIT 1",
+                    (report_id, target[0]),
+                )
+            ).fetchone()
+        if source is None:
+            raise api_error(404)
+        before = await revision_detail(conn, int(source[0]))
+        after = await revision_detail(conn, revision_id)
+    return UTF8JSONResponse(revision_diff(before, after))
+
+
 router = stub_router(
     "authoring",
     [
@@ -914,5 +963,6 @@ router = stub_router(
         ("POST", f"{REPORT}/retire"): retire_report,
         ("GET", f"{REPORT}/history"): get_history,
         ("GET", f"{REPORT}/revisions/{{revision_id}}"): get_revision,
+        ("GET", f"{REPORT}/revisions/{{revision_id}}/diff"): get_revision_diff,
     },
 )

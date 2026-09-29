@@ -192,6 +192,10 @@ def test_every_non_health_contract_row_answers_501(client: TestClient) -> None:
             401,
             "unauthenticated",
         ),
+        ("GET", "/api/v1/reports/{slug}/revisions/{revision_id}/diff"): (
+            401,
+            "unauthenticated",
+        ),
         ("GET", "/api/v1/connections"): (401, "unauthenticated"),
         ("GET", "/api/v1/admin/connections"): (401, "unauthenticated"),
         ("POST", "/api/v1/admin/connections"): (401, "unauthenticated"),
@@ -238,7 +242,7 @@ def test_every_non_health_contract_row_answers_501(client: TestClient) -> None:
         assert body["details"] == {"message_key": "http.not_implemented"}, url
         checked += 1
     assert seen_implemented == set(implemented)
-    assert checked == 20
+    assert checked == 19
 
 
 def test_malformed_json_body_never_422(client: TestClient) -> None:
@@ -258,7 +262,7 @@ def test_openapi_json_is_not_served(client: TestClient) -> None:
         _assert_envelope(client.get(path), 404, "not_found")
 
 
-def test_stub_writes_access_record_with_route_template(
+def test_authoring_route_writes_access_record_with_route_template(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     import json
@@ -271,7 +275,7 @@ def test_stub_writes_access_record_with_route_template(
     ]
     access = [r for r in records if r.get("trace_id") == response.headers[TRACE_HEADER]]
     assert len(access) == 1
-    assert access[0]["status"] == 501
+    assert access[0]["status"] == 401
     assert access[0]["route"] == "/api/v1/reports/{slug}/revisions/{revision_id}/diff"
 
 
