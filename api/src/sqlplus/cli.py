@@ -15,8 +15,10 @@ import hmac
 import os
 import re
 import sys
+import tempfile
 from collections.abc import Sequence
 from datetime import datetime, timezone
+from pathlib import Path
 from types import FrameType
 from typing import NoReturn
 from urllib.parse import quote
@@ -26,7 +28,7 @@ import uvicorn
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
-from sqlplus import reset_tokens
+from sqlplus import reset_tokens, revision_git
 from sqlplus import secrets as secret_store
 from sqlplus.app import create_app
 from sqlplus.clock import rfc3339, utc_now
@@ -38,6 +40,7 @@ from sqlplus.config import (
     load_settings,
 )
 from sqlplus.db import silence_psycopg_loggers
+from sqlplus.jcs import canonicalize
 from sqlplus.keys import decode_master_key, parse_key_version
 from sqlplus.loop import install_windows_selector_event_loop_policy, loop_factory
 from sqlplus.passwords import MAX_PASSWORD_CHARS, Passwords, violates_password_policy
@@ -181,6 +184,12 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="Name of the environment variable holding the new key",
     )
+    revisions_p = sub.add_parser("revisions", help="Portable sealed revisions")
+    revisions_sub = revisions_p.add_subparsers(dest="revisions_command", required=True)
+    export_p = revisions_sub.add_parser("export", help="Export a sealed revision")
+    export_p.add_argument("--slug", required=True)
+    export_p.add_argument("--revision-id", required=True)
+    export_p.add_argument("--output", required=True)
     return parser
 
 
@@ -511,11 +520,62 @@ def _control_decrypt(
             secret_store.open(keyring, table, int(row_id), column, envelope)
 
 
+def _positive_bigint(value: str, label: str) -> int:
+    if re.fullmatch(r"[1-9][0-9]{0,18}", value) is None:
+        raise CliError(f"{label}: invalid id")
+    result = int(value)
+    if result > 9_223_372_036_854_775_807:
+        raise CliError(f"{label}: invalid id")
+    return result
+
+
+def _write_revision_file(path: Path, payload: dict[str, object]) -> None:
+    contents = canonicalize(payload).encode("utf-8")
+    descriptor, temporary = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+    )
+    try:
+        with os.fdopen(descriptor, "wb") as output:
+            output.write(contents)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def _revisions_export(args: argparse.Namespace) -> int:
+    settings = load_settings()
+    _require_text(args.slug, "revisions export: --slug")
+    _require_text(args.output, "revisions export: --output")
+    revision_id = _positive_bigint(args.revision_id, "revisions export")
+    output = Path(args.output).resolve()
+    output_text = str(output)
+    if not 1 <= len(output_text) <= 1024:
+        raise CliError("revisions export: output path is too long")
+    with _connect(settings, "revisions export") as conn:
+        try:
+            payload = revision_git.export_payload(conn, args.slug, revision_id)
+        except revision_git.RevisionGitError as exc:
+            raise CliError(str(exc)) from None
+    _write_revision_file(output, payload)
+    with _connect(settings, "revisions export") as conn:
+        conn.execute(
+            "INSERT INTO git_export (revision_id, path) VALUES (%s, %s) "
+            "ON CONFLICT (revision_id) DO UPDATE SET "
+            "exported_at = clock_timestamp(), path = EXCLUDED.path",
+            (revision_id, output_text),
+        )
+    return 0
+
+
 _COMMANDS = {
     ("admin", "create"): _admin_create,
     ("admin", "reset-link"): _admin_reset_link,
     ("sessions", "revoke-all"): _sessions_revoke_all,
     ("secrets", "rotate"): _secrets_rotate,
+    ("revisions", "export"): _revisions_export,
 }
 
 
