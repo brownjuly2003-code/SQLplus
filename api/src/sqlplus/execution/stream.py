@@ -50,8 +50,14 @@ _NO_TRAILER = object()
 
 class PreviewHandler(Protocol):
     async def before_header(
-        self, descriptor: CanonicalDescriptor
-    ) -> tuple[Sequence[OutputColumn], Mapping[str, tuple[str, object]]]: ...
+        self,
+        descriptor: CanonicalDescriptor,
+        target: psycopg.AsyncConnection[object],
+        bind_sql: str,
+        bound_values: Mapping[str, object],
+        normalized_sort: Sequence[RunSortItem],
+        budget: EffectiveBudget,
+    ) -> tuple[Sequence[OutputColumn], Mapping[str, tuple[str, object]], list[str]]: ...
 
     async def finish_success(
         self,
@@ -613,7 +619,9 @@ async def open_run_stream(
         )
         descriptor = await describe_query_async(target, bind_sql, bound_values)
         if preview_handler is not None:
-            output_columns, labels = await preview_handler.before_header(descriptor)
+            output_columns, labels, warnings = await preview_handler.before_header(
+                descriptor, target, bind_sql, bound_values, normalized_sort, budget
+            )
         else:
             comparison = compare_schema_fingerprint(descriptor, expected_fingerprint)
             if not comparison.matches:
@@ -642,24 +650,25 @@ async def open_run_stream(
             )
             for column in wrapper.columns
         ]
-        header = encode_record(
-            {
-                "type": "header",
-                "trace_id": str(run.trace_id),
-                "columns": [
-                    {
-                        "name": c.name,
-                        "label": c.label,
-                        "pg_type": c.pg_type,
-                        "wire_type": c.wire_type,
-                        "format": c.format,
-                        "masked": c.masked,
-                    }
-                    for c in columns
-                ],
-                "page": {"offset": budget.offset, "size": budget.result_cap},
-            }
-        )
+        header_record = {
+            "type": "header",
+            "trace_id": str(run.trace_id),
+            "columns": [
+                {
+                    "name": c.name,
+                    "label": c.label,
+                    "pg_type": c.pg_type,
+                    "wire_type": c.wire_type,
+                    "format": c.format,
+                    "masked": c.masked,
+                }
+                for c in columns
+            ],
+            "page": {"offset": budget.offset, "size": budget.result_cap},
+        }
+        if preview_handler is not None:
+            header_record["warnings"] = warnings
+        header = encode_record(header_record)
         if len(header) + trailer_reserve(budget) > budget.byte_cap:
             raise StreamError("byte_cap")
         stream = RunStream(

@@ -98,6 +98,7 @@ def test_preview_captures_columns_fingerprint_and_terminal_run(
         ("id", "integer"),
         ("note", "text"),
     ]
+    assert records[0]["warnings"] == []
     assert records[1]["values"] == [1, "ok"]
     assert records[2]["error"] is None
     captured = client.get("/api/v1/reports/preview_report/draft").json()
@@ -160,6 +161,129 @@ def test_preview_binds_parameters_and_enforces_fixed_row_cap(
     assert len([record for record in records if record["type"] == "row"]) == 200
     assert records[-1]["completeness"] == "truncated"
     assert records[-1]["truncation_reasons"] == ["row_cap"]
+
+
+@pytest.mark.parametrize(
+    ("sql_text", "sensitivity", "warnings", "row_count"),
+    [
+        (
+            "SELECT n::integer AS id FROM (VALUES (1), (1)) AS sample(n)",
+            "none",
+            ["preview.key_columns_not_unique"],
+            2,
+        ),
+        (
+            "SELECT n::integer AS id FROM (VALUES (1), (2)) AS sample(n)",
+            "none",
+            [],
+            2,
+        ),
+        (
+            "SELECT n::integer AS id FROM (VALUES (1), (1)) AS sample(n)",
+            "pii",
+            [],
+            2,
+        ),
+        (
+            "SELECT 1::integer AS id FROM generate_series(1, 2) AS n "
+            "CROSS JOIN LATERAL pg_sleep(n * 0.3)",
+            "none",
+            [],
+            2,
+        ),
+    ],
+)
+def test_preview_warns_about_duplicate_key_sample(
+    db_url: str,
+    client: TestClient,
+    sql_text: str,
+    sensitivity: str,
+    warnings: list[str],
+    row_count: int,
+) -> None:
+    draft, headers = _draft(db_url, client, sql_text)
+    body = _put_body(draft)
+    body["columns"] = [
+        {
+            "name": "id",
+            "pg_type": "integer",
+            "label": "ID",
+            "format": None,
+            "visible": True,
+            "sortable": True,
+            "is_key": True,
+            "is_link_trigger": False,
+            "sensitivity": sensitivity,
+            "position": 0,
+        }
+    ]
+    body["sort_contract"] = [
+        {"column": "id", "direction": "asc", "nulls": "last", "tie_breaker": True}
+    ]
+    saved = client.put(
+        "/api/v1/reports/preview_report/draft", json=body, headers=headers
+    )
+    assert saved.status_code == 200, saved.text
+
+    response = client.post(
+        "/api/v1/reports/preview_report/preview",
+        json={"version": saved.json()["version"], "parameters": {}},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    records = [json.loads(line) for line in response.content.splitlines()]
+    assert records[0]["warnings"] == warnings
+    assert records[-1]["error"] is None
+    assert len([record for record in records if record["type"] == "row"]) == row_count
+
+
+@pytest.mark.parametrize(
+    ("pairs", "warnings"),
+    [
+        ("(1, 1), (1, 2)", []),
+        ("(1, 1), (1, 1)", ["preview.key_columns_not_unique"]),
+    ],
+)
+def test_preview_checks_compound_key_tuples(
+    db_url: str, client: TestClient, pairs: str, warnings: list[str]
+) -> None:
+    draft, headers = _draft(
+        db_url,
+        client,
+        f"SELECT a::integer AS first, b::integer AS second "
+        f"FROM (VALUES {pairs}) AS sample(a, b)",
+    )
+    body = _put_body(draft)
+    first = {
+        "name": "first",
+        "pg_type": "integer",
+        "label": "First",
+        "format": None,
+        "visible": True,
+        "sortable": True,
+        "is_key": True,
+        "is_link_trigger": False,
+        "sensitivity": "none",
+        "position": 0,
+    }
+    body["columns"] = [
+        first,
+        {**first, "name": "second", "label": "Second", "position": 1},
+    ]
+    saved = client.put(
+        "/api/v1/reports/preview_report/draft", json=body, headers=headers
+    )
+    assert saved.status_code == 200, saved.text
+
+    response = client.post(
+        "/api/v1/reports/preview_report/preview",
+        json={"version": saved.json()["version"], "parameters": {}},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    records = [json.loads(line) for line in response.content.splitlines()]
+    assert records[0]["warnings"] == warnings
+    assert records[-1]["error"] is None
 
 
 @pytest.mark.parametrize("missing_grant", ["connection", "report"])

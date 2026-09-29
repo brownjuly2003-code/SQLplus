@@ -563,6 +563,10 @@ NULL trigger не создаёт link descriptor; произвольный `targ
 `wire_type`, `format`, `masked`. Порядок равен visible
 `revision_column.position`. `page` содержит exact request `offset` и
 effective `size`.
+Для preview header дополнительно содержит `warnings: string[]`.
+`preview.key_columns_not_unique` означает, что в ограниченной preview-выборке
+найдены повторяющиеся наборы `is_key` колонок; это предупреждение не блокирует
+результат. При отсутствии ключей или совпадений `warnings=[]`.
 
 Каждая row без исключений содержит:
 
@@ -702,7 +706,11 @@ disclosure policy, поэтому даже privileged author не получае
 `PreviewRequest` содержит обязательные `version: integer` и
 `parameters: object<string,json>`. Preview использует fixed effective
 `page_size` profile (default 200), draft sort и `offset=0`; runtime overrides
-не принимаются.
+не принимаются. Эвристика ключей проверяет `count(*) = count(DISTINCT ROW(...))`
+на не более чем `page_size` строках с тем же sort contract. Для sensitive
+`is_key` колонок предупреждение не вычисляется. Проверка ограничена 500 мс;
+если она не успела или завершилась ошибкой, preview продолжается с `warnings=[]`.
+Значения ключей не возвращаются отдельно от обычной projection.
 
 `SealRequest` содержит обязательный `version` и необязательный
 `note: string|null`. Header `Idempotency-Key` обязателен. Успех возвращает

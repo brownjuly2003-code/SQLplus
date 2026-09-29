@@ -8,6 +8,7 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
+from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from sqlplus.db import assist_connection
@@ -17,7 +18,9 @@ from sqlplus.execution import (
     TerminalOutcome,
     finish_run_async,
 )
-from sqlplus.execution.target import CanonicalDescriptor
+from sqlplus.execution.budget import EffectiveBudget
+from sqlplus.execution.sorting import RunSortItem
+from sqlplus.execution.target import CanonicalDescriptor, build_data_wrapper
 
 
 class PreviewAliasRejected(StreamError):
@@ -49,8 +52,14 @@ class PreviewCapture:
         self.descriptor: CanonicalDescriptor | None = None
 
     async def before_header(
-        self, descriptor: CanonicalDescriptor
-    ) -> tuple[Sequence[OutputColumn], Mapping[str, tuple[str, object]]]:
+        self,
+        descriptor: CanonicalDescriptor,
+        target: psycopg.AsyncConnection[object],
+        bind_sql: str,
+        bound_values: Mapping[str, object],
+        normalized_sort: Sequence[RunSortItem],
+        budget: EffectiveBudget,
+    ) -> tuple[Sequence[OutputColumn], Mapping[str, tuple[str, object]], list[str]]:
         async with assist_connection(self.assist_pool) as conn:
             row = await (
                 await conn.execute(
@@ -103,7 +112,59 @@ class PreviewCapture:
                 column.name if old is None else old["label"],
                 None if old is None else old["format"],
             )
-        return columns, labels
+        warnings = await self._key_warnings(
+            target, descriptor, bind_sql, bound_values, normalized_sort, budget
+        )
+        return columns, labels, warnings
+
+    async def _key_warnings(
+        self,
+        target: psycopg.AsyncConnection[object],
+        descriptor: CanonicalDescriptor,
+        bind_sql: str,
+        bound_values: Mapping[str, object],
+        normalized_sort: Sequence[RunSortItem],
+        budget: EffectiveBudget,
+    ) -> list[str]:
+        keys = [
+            column.name
+            for column in descriptor.columns
+            if (old := self.old_columns.get(column.name)) is not None and old["is_key"]
+        ]
+        if not keys or any(
+            self.old_columns[key]["sensitivity"] != "none" for key in keys
+        ):
+            return []
+        wrapper = build_data_wrapper(
+            bind_sql,
+            descriptor,
+            [
+                OutputColumn(column.name, column.name in keys, "none")
+                for column in descriptor.columns
+            ],
+            normalized_sort,
+            budget,
+            bound_values=bound_values,
+        )
+        key_exprs = sql.SQL(", ").join(
+            sql.SQL("sample.{}").format(sql.Identifier(key)) for key in keys
+        )
+        query = sql.SQL(
+            "SELECT count(*) = count(DISTINCT ROW({})) FROM ({}) AS sample"
+        ).format(key_exprs, wrapper.query)
+        bindings = dict(wrapper.bindings)
+        bindings["__sqlplus_limit"] = budget.result_cap
+        try:
+            async with target.transaction():
+                await target.execute(
+                    "SELECT set_config('statement_timeout', '500', true)"
+                )
+                row = await (await target.execute(query, bindings)).fetchone()
+        except psycopg.Error:
+            return []
+        if row is not None and row[0] is False:
+            return ["preview.key_columns_not_unique"]
+        return []
 
     async def finish_success(
         self,
