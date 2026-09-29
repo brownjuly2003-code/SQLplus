@@ -140,7 +140,10 @@ def test_trailing_newline_or_slash_is_unknown_route(
     # FALSE-REJECT control: the index path itself still reaches its handler.
     if control == "/health/live":
         expected = 200
-    elif control.endswith("/draft") or control == "/api/v1/reports/abc":
+    elif control.endswith("/draft") or control in {
+        "/api/v1/reports/abc",
+        "/api/v1/reports",
+    }:
         expected = 401
     else:
         expected = 501
@@ -176,6 +179,7 @@ def test_every_non_health_contract_row_answers_501(client: TestClient) -> None:
         ("PUT", "/api/v1/auth/password"): (401, "unauthenticated"),
         ("POST", "/api/v1/auth/password/reset"): (400, "invalid_request"),
         ("POST", "/api/v1/reports"): (401, "unauthenticated"),
+        ("GET", "/api/v1/reports"): (401, "unauthenticated"),
         ("GET", "/api/v1/reports/{slug}"): (401, "unauthenticated"),
         ("GET", "/api/v1/reports/{slug}/draft"): (401, "unauthenticated"),
         ("GET", "/api/v1/connections"): (401, "unauthenticated"),
@@ -224,7 +228,7 @@ def test_every_non_health_contract_row_answers_501(client: TestClient) -> None:
         assert body["details"] == {"message_key": "http.not_implemented"}, url
         checked += 1
     assert seen_implemented == set(implemented)
-    assert checked == 28
+    assert checked == 27
 
 
 def test_malformed_json_body_never_422(client: TestClient) -> None:

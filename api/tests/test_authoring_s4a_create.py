@@ -516,3 +516,169 @@ def test_report_view_guards_draft_and_projects_published_revision(
     assert retired.json()["report"]["schema_drift"] is False
     assert retired.json()["revision"] is None
     assert client.app.state.target_pools.connect_counter.attempts == 0
+
+
+def test_report_catalog_filters_acl_status_and_signed_cursor(
+    db_url: str, client: TestClient
+) -> None:
+    author_id = _user(db_url, "s4a-list-author", "author")
+    other_id = _user(db_url, "s4a-list-other", "author")
+    viewer_id = _user(db_url, "s4a-list-viewer", "viewer")
+    connection_id = _connection(db_url)
+    specs = (
+        ("r_alpha", "Alpha", "Finance", "published", author_id, "normal"),
+        ("r_beta", "beta", "Finance", "published", author_id, "50% growth"),
+        ("r_gamma", "Gamma", "Finance", "draft", author_id, "normal"),
+        ("r_delta", "Delta", "Ops", "retired", author_id, "normal"),
+        ("r_hidden", "Hidden", "Finance", "published", other_id, "secret"),
+    )
+    with psycopg.connect(db_url) as conn:
+        for slug, title, folder, status, owner_id, description in specs:
+            report = conn.execute(
+                "INSERT INTO report (connection_id, slug, title, description, "
+                "folder, owner_id) VALUES (%s, %s, %s, %s, %s, %s) "
+                "RETURNING id",
+                (connection_id, slug, title, description, folder, owner_id),
+            ).fetchone()
+            assert report is not None
+            report_id = int(report[0])
+            conn.execute(
+                "INSERT INTO report_draft (report_id, updated_by) VALUES (%s, %s)",
+                (report_id, owner_id),
+            )
+            conn.execute(
+                "INSERT INTO report_acl (report_id, user_id, can_edit) "
+                "VALUES (%s, %s, true)",
+                (report_id, owner_id),
+            )
+            if slug in {"r_alpha", "r_beta", "r_gamma", "r_delta"}:
+                conn.execute(
+                    "INSERT INTO report_acl (report_id, user_id, can_view) "
+                    "VALUES (%s, %s, true)",
+                    (report_id, viewer_id),
+                )
+            if status == "draft":
+                continue
+            revision = conn.execute(
+                "INSERT INTO report_revision (report_id, revision_no, "
+                "seal_idempotency_key, source_draft_version, sql_text, "
+                "sql_hash, bind_sql, visualization, sort_contract, budget, "
+                "export_budget, export_allowed, param_contract_hash, "
+                "schema_fingerprint, sealed_by) VALUES (%s, 1, %s, 1, "
+                "'SELECT 1 AS id', %s, 'SELECT 1 AS id', 'table', %s, "
+                "%s, %s, false, %s, %s, %s) RETURNING id",
+                (
+                    report_id,
+                    slug,
+                    "b" * 64,
+                    Jsonb(
+                        [
+                            {
+                                "column": "id",
+                                "direction": "asc",
+                                "nulls": "last",
+                                "tie_breaker": True,
+                            }
+                        ]
+                    ),
+                    Jsonb({}),
+                    Jsonb({}),
+                    "c" * 64,
+                    "a" * 64,
+                    owner_id,
+                ),
+            ).fetchone()
+            assert revision is not None
+            if status == "published":
+                conn.execute(
+                    "UPDATE report SET published_revision_id = %s WHERE id = %s",
+                    (revision[0], report_id),
+                )
+            else:
+                conn.execute(
+                    "INSERT INTO publication_event (report_id, revision_id, "
+                    "action, actor_id, idempotency_key) "
+                    "VALUES (%s, %s, 'retire', %s, %s)",
+                    (report_id, revision[0], owner_id, slug),
+                )
+
+    assert client.get("/api/v1/reports").status_code == 401
+    _login(client, "s4a-list-viewer")
+    viewer = client.get("/api/v1/reports")
+    assert viewer.status_code == 200, viewer.text
+    assert [card["slug"] for card in viewer.json()["items"]] == ["r_alpha", "r_beta"]
+    assert all(card["status"] == "published" for card in viewer.json()["items"])
+    assert client.get("/api/v1/reports", params={"search": "Hidden"}).json() == {
+        "items": [],
+        "next_cursor": None,
+    }
+    assert (
+        client.get("/api/v1/reports", params={"status": "draft"}).json()["items"] == []
+    )
+    assert (
+        client.get("/api/v1/reports", params={"status": "retired"}).json()["items"]
+        == []
+    )
+
+    _login(client, "s4a-list-author")
+    slugs: list[str] = []
+    cursor = None
+    for _ in range(5):
+        params = {"limit": "1"}
+        if cursor is not None:
+            params["cursor"] = cursor
+        page = client.get("/api/v1/reports", params=params)
+        assert page.status_code == 200, page.text
+        cards = page.json()["items"]
+        assert len(cards) == 1
+        assert set(cards[0]) == {
+            "report_id",
+            "slug",
+            "title",
+            "description",
+            "folder",
+            "owner_id",
+            "status",
+            "published_revision_id",
+            "schema_drift",
+            "capabilities",
+            "created_at",
+        }
+        slugs.append(cards[0]["slug"])
+        cursor = page.json()["next_cursor"]
+        if cursor is None:
+            break
+    else:
+        pytest.fail("catalog cursor did not terminate")
+    assert slugs == ["r_alpha", "r_beta", "r_gamma", "r_delta"]
+    assert [
+        card["slug"]
+        for card in client.get("/api/v1/reports", params={"folder": "finance"}).json()[
+            "items"
+        ]
+    ] == ["r_alpha", "r_beta", "r_gamma"]
+    assert [
+        card["slug"]
+        for card in client.get("/api/v1/reports", params={"status": "retired"}).json()[
+            "items"
+        ]
+    ] == ["r_delta"]
+    assert [
+        card["slug"]
+        for card in client.get("/api/v1/reports", params={"search": "%"}).json()[
+            "items"
+        ]
+    ] == ["r_beta"]
+    first = client.get("/api/v1/reports", params={"limit": "1"}).json()
+    for params in (
+        {"cursor": first["next_cursor"], "status": "draft"},
+        {"cursor": str(first["next_cursor"]) + "x"},
+        {"status": "unknown"},
+        {"search": ""},
+        {"limit": "0"},
+        {"unknown": "1"},
+        [("folder", "Finance"), ("folder", "Ops")],
+    ):
+        invalid = client.get("/api/v1/reports", params=params)
+        assert invalid.status_code == 400, invalid.text
+    assert client.app.state.target_pools.connect_counter.attempts == 0

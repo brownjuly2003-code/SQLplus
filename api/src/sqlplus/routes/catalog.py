@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Annotated
+from typing import Annotated, cast
 
 from fastapi import Depends, Request, Response
 from psycopg.errors import UniqueViolation
@@ -28,6 +28,68 @@ from sqlplus.sessions import Principal, require_guard, require_role
 from sqlplus.strict_json import is_contract_text, read_strict_body
 
 _CHOICE_ENDPOINT = "connections.choice"
+_CATALOG_ENDPOINT = "reports.catalog"
+_CARD_SELECT = (
+    "SELECT r.id, r.slug, r.title, r.description, r.folder, "
+    "r.owner_id, r.created_at, r.published_revision_id, "
+    "EXISTS (SELECT 1 FROM publication_event pe WHERE pe.report_id = r.id "
+    "AND pe.action = 'retire'), "
+    "COALESCE(caps.can_view, false), "
+    "COALESCE(caps.can_view_pii, false), "
+    "COALESCE(caps.can_export, false), "
+    "COALESCE(caps.can_edit, false), "
+    "COALESCE(caps.can_publish, false), "
+    "COALESCE(caps.can_manage_acl, false), "
+    "COALESCE((SELECT max(d.started_at) FROM run d "
+    "WHERE d.revision_id = r.published_revision_id "
+    "AND d.error_class = 'schema_drift'), '-infinity'::timestamptz) "
+    "> COALESCE((SELECT max(s.started_at) FROM run s "
+    "WHERE s.revision_id = r.published_revision_id "
+    "AND s.status = 'succeeded' "
+    "AND s.schema_fingerprint_seen = rev.schema_fingerprint), "
+    "'-infinity'::timestamptz), lower(r.folder), lower(r.title) "
+    "FROM report r LEFT JOIN report_revision rev "
+    "ON rev.id = r.published_revision_id "
+    "LEFT JOIN LATERAL (SELECT bool_or(a.can_view) AS can_view, "
+    "bool_or(a.can_view_pii) AS can_view_pii, "
+    "bool_or(a.can_export) AS can_export, "
+    "bool_or(a.can_edit) AS can_edit, "
+    "bool_or(a.can_publish) AS can_publish, "
+    "bool_or(a.can_manage_acl) AS can_manage_acl "
+    "FROM report_acl a WHERE a.report_id = r.id "
+    "AND (a.user_id = %(user_id)s OR a.role = %(role)s)) caps ON true"
+)
+
+
+def _report_card(row: tuple[object, ...]) -> dict[str, object]:
+    capabilities = dict(
+        zip(
+            (
+                "can_view",
+                "can_view_pii",
+                "can_export",
+                "can_edit",
+                "can_publish",
+                "can_manage_acl",
+            ),
+            (bool(value) for value in row[9:15]),
+            strict=True,
+        )
+    )
+    status = "published" if row[7] is not None else "retired" if row[8] else "draft"
+    return {
+        "report_id": str(row[0]),
+        "slug": row[1],
+        "title": row[2],
+        "description": row[3],
+        "folder": row[4],
+        "owner_id": str(row[5]),
+        "status": status,
+        "published_revision_id": None if row[7] is None else str(row[7]),
+        "schema_drift": bool(row[15]),
+        "capabilities": capabilities,
+        "created_at": rfc3339(row[6]),
+    }
 
 
 class CreateReportRequest(BaseModel):
@@ -111,6 +173,144 @@ def _choice_query(request: Request) -> tuple[int, str | None, str | None]:
     return limit, search, cursor
 
 
+def _catalog_query(
+    request: Request,
+) -> tuple[int, str | None, str | None, str | None, str | None]:
+    allowed = {"folder", "status", "search", "limit", "cursor"}
+    if any(key not in allowed for key in request.query_params):
+        raise api_error(400)
+    values = {}
+    for key in allowed:
+        found = request.query_params.getlist(key)
+        if len(found) > 1:
+            raise api_error(400)
+        values[key] = found[0] if found else None
+    limit_raw = values["limit"]
+    if limit_raw is None:
+        limit = 50
+    elif not limit_raw.isascii() or not limit_raw.isdecimal():
+        raise api_error(400)
+    else:
+        significant = limit_raw.lstrip("0") or "0"
+        if len(significant) > 3:
+            raise api_error(400)
+        limit = int(significant)
+    if not 1 <= limit <= 100:
+        raise api_error(400)
+    folder = values["folder"]
+    if folder is not None and (len(folder) > 512 or not is_contract_text(folder)):
+        raise api_error(400)
+    status = values["status"]
+    if status is not None and status not in {"published", "draft", "retired"}:
+        raise api_error(400)
+    search = values["search"]
+    if search is not None and (
+        not 1 <= len(search) <= 256 or not is_contract_text(search)
+    ):
+        raise api_error(400)
+    cursor = values["cursor"]
+    if cursor is not None and not cursor:
+        raise api_error(400)
+    return limit, folder, status, search, cursor
+
+
+async def list_reports(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_role("viewer", "author", "admin"))],
+) -> Response:
+    limit, folder, status, search, cursor_value = _catalog_query(request)
+    filters = {"folder": folder, "status": status, "search": search}
+    master = decode_master_key(request.app.state.settings.secret_key.get_secret_value())
+    if master is None:
+        raise service_unavailable()
+    cursor_key: tuple[str, str, int] | None = None
+    if cursor_value is not None:
+        try:
+            cursor_key = cast(
+                tuple[str, str, int],
+                cursors.decode(
+                    master, _CATALOG_ENDPOINT, filters, cursor_value, key_parts=3
+                ),
+            )
+        except CursorInvalid:
+            raise api_error(400) from None
+
+    params: dict[str, object] = {
+        "user_id": principal.user_id,
+        "role": principal.role,
+        "limit": limit + 1,
+    }
+    if principal.role == "viewer":
+        clauses = [
+            "r.published_revision_id IS NOT NULL",
+            "COALESCE(caps.can_view, false)",
+        ]
+    else:
+        clauses = [
+            (
+                "(COALESCE(caps.can_edit, false) OR ("
+                "r.published_revision_id IS NOT NULL AND "
+                "COALESCE(caps.can_view, false)))"
+            )
+        ]
+    if folder is not None:
+        clauses.append("lower(r.folder) = lower(%(folder)s)")
+        params["folder"] = folder
+    if status == "published":
+        clauses.append("r.published_revision_id IS NOT NULL")
+    elif status == "draft":
+        clauses.append("r.published_revision_id IS NULL")
+        clauses.append(
+            "NOT EXISTS (SELECT 1 FROM publication_event pe "
+            "WHERE pe.report_id = r.id AND pe.action = 'retire')"
+        )
+    elif status == "retired":
+        clauses.append("r.published_revision_id IS NULL")
+        clauses.append(
+            "EXISTS (SELECT 1 FROM publication_event pe "
+            "WHERE pe.report_id = r.id AND pe.action = 'retire')"
+        )
+    if search is not None:
+        clauses.append(
+            "(strpos(lower(r.slug), lower(%(search)s)) > 0 OR "
+            "strpos(lower(r.title), lower(%(search)s)) > 0 OR "
+            "strpos(lower(r.description), lower(%(search)s)) > 0)"
+        )
+        params["search"] = search
+    if cursor_key is not None:
+        clauses.append(
+            "(lower(r.folder), lower(r.title), r.id) > "
+            "(%(cursor_folder)s, %(cursor_title)s, %(cursor_id)s)"
+        )
+        params["cursor_folder"], params["cursor_title"], params["cursor_id"] = (
+            cursor_key
+        )
+    async with assist_connection(request.app.state.assist_pool) as conn:
+        rows = await (
+            await conn.execute(
+                _CARD_SELECT
+                + " WHERE "
+                + " AND ".join(clauses)
+                + " ORDER BY lower(r.folder), lower(r.title), r.id "
+                "LIMIT %(limit)s",
+                params,
+            )
+        ).fetchall()
+    page = rows[:limit]
+    next_cursor: str | None = None
+    if len(rows) > limit:
+        last = page[-1]
+        next_cursor = cursors.encode(
+            master,
+            _CATALOG_ENDPOINT,
+            filters,
+            (str(last[16]), str(last[17]), int(last[0])),
+        )
+    return UTF8JSONResponse(
+        {"items": [_report_card(row) for row in page], "next_cursor": next_cursor}
+    )
+
+
 async def list_connection_choices(
     request: Request,
     principal: Annotated[Principal, Depends(require_role("author", "admin"))],
@@ -178,35 +378,7 @@ async def get_report(
     async with assist_connection(request.app.state.assist_pool) as conn:
         row = await (
             await conn.execute(
-                "SELECT r.id, r.slug, r.title, r.description, r.folder, "
-                "r.owner_id, r.created_at, r.published_revision_id, "
-                "EXISTS (SELECT 1 FROM publication_event pe WHERE pe.report_id = r.id "
-                "AND pe.action = 'retire'), "
-                "COALESCE(caps.can_view, false), "
-                "COALESCE(caps.can_view_pii, false), "
-                "COALESCE(caps.can_export, false), "
-                "COALESCE(caps.can_edit, false), "
-                "COALESCE(caps.can_publish, false), "
-                "COALESCE(caps.can_manage_acl, false), "
-                "COALESCE((SELECT max(d.started_at) FROM run d "
-                "WHERE d.revision_id = r.published_revision_id "
-                "AND d.error_class = 'schema_drift'), '-infinity'::timestamptz) "
-                "> COALESCE((SELECT max(s.started_at) FROM run s "
-                "WHERE s.revision_id = r.published_revision_id "
-                "AND s.status = 'succeeded' "
-                "AND s.schema_fingerprint_seen = rev.schema_fingerprint), "
-                "'-infinity'::timestamptz) "
-                "FROM report r LEFT JOIN report_revision rev "
-                "ON rev.id = r.published_revision_id "
-                "LEFT JOIN LATERAL (SELECT bool_or(a.can_view) AS can_view, "
-                "bool_or(a.can_view_pii) AS can_view_pii, "
-                "bool_or(a.can_export) AS can_export, "
-                "bool_or(a.can_edit) AS can_edit, "
-                "bool_or(a.can_publish) AS can_publish, "
-                "bool_or(a.can_manage_acl) AS can_manage_acl "
-                "FROM report_acl a WHERE a.report_id = r.id "
-                "AND (a.user_id = %(user_id)s OR a.role = %(role)s)) caps ON true "
-                "WHERE lower(r.slug) = lower(%(slug)s)",
+                _CARD_SELECT + " WHERE lower(r.slug) = lower(%(slug)s)",
                 {
                     "slug": request.path_params["slug"],
                     "user_id": principal.user_id,
@@ -216,24 +388,10 @@ async def get_report(
         ).fetchone()
         if row is None:
             raise api_error(404)
-        capabilities = dict(
-            zip(
-                (
-                    "can_view",
-                    "can_view_pii",
-                    "can_export",
-                    "can_edit",
-                    "can_publish",
-                    "can_manage_acl",
-                ),
-                (bool(value) for value in row[9:15]),
-                strict=True,
-            )
-        )
         published = row[7] is not None
-        allowed = published and capabilities["can_view"]
+        allowed = published and bool(row[9])
         if principal.role != "viewer":
-            allowed = allowed or capabilities["can_edit"]
+            allowed = allowed or bool(row[12])
         if not allowed:
             raise access_denied()
 
@@ -320,25 +478,7 @@ async def get_report(
                     for item in columns
                 ],
             }
-    status = "published" if published else "retired" if row[8] else "draft"
-    return UTF8JSONResponse(
-        {
-            "report": {
-                "report_id": str(row[0]),
-                "slug": row[1],
-                "title": row[2],
-                "description": row[3],
-                "folder": row[4],
-                "owner_id": str(row[5]),
-                "status": status,
-                "published_revision_id": None if row[7] is None else str(row[7]),
-                "schema_drift": bool(row[15]),
-                "capabilities": capabilities,
-                "created_at": rfc3339(row[6]),
-            },
-            "revision": revision,
-        }
-    )
+    return UTF8JSONResponse({"report": _report_card(row), "revision": revision})
 
 
 async def create_report(
@@ -411,6 +551,7 @@ router = stub_router(
         Op("GET", "/api/v1/connections", 200, (400, 401, 403, 503)),
     ],
     handlers={
+        ("GET", "/api/v1/reports"): list_reports,
         ("POST", "/api/v1/reports"): create_report,
         ("GET", "/api/v1/reports/{slug}"): get_report,
         ("GET", "/api/v1/connections"): list_connection_choices,

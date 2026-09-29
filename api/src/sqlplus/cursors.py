@@ -7,7 +7,7 @@ import hashlib
 import hmac
 import json
 import re
-from typing import Any
+from typing import Any, cast
 
 from sqlplus.keys import hkdf_sha256
 from sqlplus.strict_json import is_contract_text
@@ -62,17 +62,20 @@ def encode(
     master_key: bytes,
     endpoint: str,
     filters: dict[str, object],
-    last_sort_key: tuple[str, int],
+    last_sort_key: tuple[str, int] | tuple[str, str, int],
 ) -> str:
     """Return D11's canonical signed cursor for one endpoint/filter set."""
-    lower_name, connection_id = last_sort_key
     if (
         type(endpoint) is not str
         or not is_contract_text(endpoint)
-        or type(lower_name) is not str
-        or not is_contract_text(lower_name)
-        or type(connection_id) is not int
-        or connection_id < 1
+        or type(last_sort_key) is not tuple
+        or len(last_sort_key) not in (2, 3)
+        or any(
+            type(part) is not str or not is_contract_text(part)
+            for part in last_sort_key[:-1]
+        )
+        or type(last_sort_key[-1]) is not int
+        or last_sort_key[-1] < 1
     ):
         raise CursorInvalid
     payload = _json(
@@ -80,7 +83,7 @@ def encode(
             "v": FORMAT_VERSION,
             "e": endpoint,
             "f": _filters_hash(filters),
-            "k": [lower_name, connection_id],
+            "k": last_sort_key,
         }
     )
     signature = hmac.new(_key(master_key), payload, hashlib.sha256).digest()
@@ -101,7 +104,9 @@ def decode(
     endpoint: str,
     filters: dict[str, object],
     value: object,
-) -> tuple[str, int]:
+    *,
+    key_parts: int = 2,
+) -> tuple[str, int] | tuple[str, str, int]:
     """Verify and parse a D11 cursor, or raise ``CursorInvalid``."""
     if type(value) is not str or value.count(".") != 1:
         raise CursorInvalid
@@ -128,12 +133,15 @@ def decode(
         or type(decoded["f"]) is not str
         or not hmac.compare_digest(decoded["f"], _filters_hash(filters))
         or type(last_sort_key) is not list
-        or len(last_sort_key) != 2
-        or type(last_sort_key[0]) is not str
-        or not is_contract_text(last_sort_key[0])
-        or type(last_sort_key[1]) is not int
-        or last_sort_key[1] < 1
+        or key_parts not in (2, 3)
+        or len(last_sort_key) != key_parts
+        or any(
+            type(part) is not str or not is_contract_text(part)
+            for part in last_sort_key[:-1]
+        )
+        or type(last_sort_key[-1]) is not int
+        or last_sort_key[-1] < 1
         or _json(decoded) != payload
     ):
         raise CursorInvalid
-    return last_sort_key[0], last_sort_key[1]
+    return cast(tuple[str, int] | tuple[str, str, int], tuple(last_sort_key))
