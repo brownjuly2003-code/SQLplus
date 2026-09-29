@@ -112,3 +112,64 @@ def test_report_acl_read_is_scoped_and_does_not_require_connection_use(
     assert denied_admin.json()["error_class"] == "denied"
     missing = client.get("/api/v1/reports/no_such_report/acl")
     assert missing.status_code == 404, missing.text
+
+
+def test_report_acl_full_replacement_preserves_an_effective_manager(
+    db_url: str, client: TestClient
+) -> None:
+    draft, headers = _draft(db_url, client, "SELECT 1::integer AS id")
+    report_id = int(draft["report_id"])
+    owner_id = int(draft["updated_by"])
+    _user(db_url, "acl-manager", "author")
+    url = "/api/v1/reports/preview_report/acl"
+    original = client.get(url).json()
+    owner = original["entries"][0]
+    assert owner["user_id"] == str(owner_id)
+    role_author = {
+        "role": "author",
+        "user_id": None,
+        "can_view": True,
+        "can_view_pii": False,
+        "can_export": False,
+        "can_edit": True,
+        "can_publish": False,
+        "can_manage_acl": True,
+    }
+    role_viewer = dict(role_author, role="viewer", can_manage_acl=True)
+
+    for replacement in ([], [role_viewer]):
+        rejected = client.put(url, json={"entries": replacement}, headers=headers)
+        assert rejected.status_code == 409, rejected.text
+        assert rejected.json()["error_class"] == "conflict"
+        assert client.get(url).json() == original
+
+    for replacement in ([owner, owner], [dict(owner, user_id="999999999")]):
+        invalid = client.put(url, json={"entries": replacement}, headers=headers)
+        assert invalid.status_code == 400, invalid.text
+        assert invalid.json()["error_class"] == "invalid_request"
+        assert client.get(url).json() == original
+
+    without_csrf = client.put(url, json={"entries": [owner]})
+    assert without_csrf.status_code == 403, without_csrf.text
+    assert without_csrf.json()["error_class"] == "csrf"
+
+    with psycopg.connect(db_url) as conn:
+        conn.execute(
+            "UPDATE connection_acl SET can_use = false "
+            "WHERE connection_id = %s AND user_id = %s",
+            (int(draft["connection_id"]), owner_id),
+        )
+    added = client.put(url, json={"entries": [owner, role_author]}, headers=headers)
+    assert added.status_code == 200, added.text
+    expected = {"report_id": str(report_id), "entries": [role_author, owner]}
+    assert added.json() == expected
+    assert client.get(url).json() == expected
+
+    removed_owner = client.put(url, json={"entries": [role_author]}, headers=headers)
+    assert removed_owner.status_code == 200, removed_owner.text
+    assert removed_owner.json() == {
+        "report_id": str(report_id),
+        "entries": [role_author],
+    }
+    _login(client, "acl-manager")
+    assert client.get(url).json() == removed_owner.json()

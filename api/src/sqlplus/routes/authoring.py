@@ -6,7 +6,7 @@ import re
 import unicodedata
 from collections.abc import AsyncIterator
 from time import monotonic
-from typing import Annotated
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import Depends, Request, Response
@@ -268,6 +268,46 @@ class RollbackRequest(_Input):
     revision_id: StrictStr
 
 
+class ReportAclEntry(_Input):
+    role: Literal["admin", "author", "viewer"] | None
+    user_id: StrictStr | None
+    can_view: StrictBool
+    can_view_pii: StrictBool
+    can_export: StrictBool
+    can_edit: StrictBool
+    can_publish: StrictBool
+    can_manage_acl: StrictBool
+
+    @field_validator("user_id")
+    @classmethod
+    def valid_user_id(cls, value: str | None) -> str | None:
+        if value is not None and re.fullmatch(f"(?:{BIGINT_REGEX})", value) is None:
+            raise ValueError("invalid ACL user id")
+        return value
+
+    @model_validator(mode="after")
+    def one_principal(self) -> ReportAclEntry:
+        if (self.role is None) == (self.user_id is None):
+            raise ValueError("ACL entry needs exactly one principal")
+        return self
+
+
+class PutReportAclRequest(_Input):
+    entries: list[ReportAclEntry]
+
+    @model_validator(mode="after")
+    def unique_principals(self) -> PutReportAclRequest:
+        principals = [
+            ("role", entry.role)
+            if entry.role is not None
+            else ("user_id", entry.user_id)
+            for entry in self.entries
+        ]
+        if len(principals) != len(set(principals)):
+            raise ValueError("duplicate ACL principal")
+        return self
+
+
 async def _draft_stage(request: Request, principal: Principal) -> None:
     async with assist_connection(request.app.state.assist_pool) as conn:
         request.state.editable_draft = await editable_draft(
@@ -316,6 +356,32 @@ _PUBLISH_GUARD = require_connection_use(
 )
 
 
+async def _report_acl_entries(conn: Any, report_id: int) -> list[dict[str, object]]:
+    rows = await (
+        await conn.execute(
+            "SELECT role, user_id, can_view, can_view_pii, can_export, "
+            "can_edit, can_publish, can_manage_acl FROM report_acl "
+            "WHERE report_id = %s ORDER BY (role IS NULL), "
+            "CASE role WHEN 'admin' THEN 0 WHEN 'author' THEN 1 "
+            "WHEN 'viewer' THEN 2 ELSE 3 END, user_id",
+            (report_id,),
+        )
+    ).fetchall()
+    return [
+        {
+            "role": entry[0],
+            "user_id": None if entry[1] is None else str(entry[1]),
+            "can_view": entry[2],
+            "can_view_pii": entry[3],
+            "can_export": entry[4],
+            "can_edit": entry[5],
+            "can_publish": entry[6],
+            "can_manage_acl": entry[7],
+        }
+        for entry in rows
+    ]
+
+
 async def _acl_stage(request: Request, principal: Principal) -> None:
     async with assist_connection(request.app.state.assist_pool) as conn:
         row = await (
@@ -335,31 +401,10 @@ async def _acl_stage(request: Request, principal: Principal) -> None:
             raise api_error(404)
         if not row[1]:
             raise access_denied()
-        entries = await (
-            await conn.execute(
-                "SELECT role, user_id, can_view, can_view_pii, can_export, "
-                "can_edit, can_publish, can_manage_acl FROM report_acl "
-                "WHERE report_id = %s ORDER BY (role IS NULL), "
-                "CASE role WHEN 'admin' THEN 0 WHEN 'author' THEN 1 "
-                "WHEN 'viewer' THEN 2 ELSE 3 END, user_id",
-                (row[0],),
-            )
-        ).fetchall()
+        entries = await _report_acl_entries(conn, int(row[0]))
     request.state.report_acl = {
         "report_id": str(row[0]),
-        "entries": [
-            {
-                "role": entry[0],
-                "user_id": None if entry[1] is None else str(entry[1]),
-                "can_view": entry[2],
-                "can_view_pii": entry[3],
-                "can_export": entry[4],
-                "can_edit": entry[5],
-                "can_publish": entry[6],
-                "can_manage_acl": entry[7],
-            }
-            for entry in entries
-        ],
+        "entries": entries,
     }
 
 
@@ -372,6 +417,75 @@ async def get_report_acl(
 ) -> Response:
     del principal
     return UTF8JSONResponse(request.state.report_acl)
+
+
+async def put_report_acl(
+    request: Request,
+    principal: Annotated[Principal, Depends(_ACL_GUARD)],
+) -> Response:
+    body = await read_strict_body(request, PutReportAclRequest)
+    report_id = int(request.state.report_acl["report_id"])
+    async with (
+        assist_connection(request.app.state.assist_pool) as conn,
+        conn.transaction(),
+    ):
+        locked = await (
+            await conn.execute(
+                "SELECT id FROM report WHERE id = %s FOR UPDATE", (report_id,)
+            )
+        ).fetchone()
+        if locked is None:
+            raise api_error(404)
+        allowed = await (
+            await conn.execute(
+                "SELECT 1 FROM report_acl WHERE report_id = %s "
+                "AND can_manage_acl AND (user_id = %s OR role = %s)",
+                (report_id, principal.user_id, principal.role),
+            )
+        ).fetchone()
+        if allowed is None:
+            raise access_denied()
+        user_ids = {int(entry.user_id) for entry in body.entries if entry.user_id}
+        if user_ids:
+            users = await (
+                await conn.execute(
+                    "SELECT id FROM app_user WHERE id = ANY(%s) FOR SHARE",
+                    (list(user_ids),),
+                )
+            ).fetchall()
+            if {int(row[0]) for row in users} != user_ids:
+                raise api_error(400)
+        await conn.execute("DELETE FROM report_acl WHERE report_id = %s", (report_id,))
+        for entry in body.entries:
+            await conn.execute(
+                "INSERT INTO report_acl (report_id, role, user_id, can_view, "
+                "can_view_pii, can_export, can_edit, can_publish, can_manage_acl) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                (
+                    report_id,
+                    entry.role,
+                    None if entry.user_id is None else int(entry.user_id),
+                    entry.can_view,
+                    entry.can_view_pii,
+                    entry.can_export,
+                    entry.can_edit,
+                    entry.can_publish,
+                    entry.can_manage_acl,
+                ),
+            )
+        manager = await (
+            await conn.execute(
+                "SELECT 1 FROM report_acl a JOIN app_user u ON u.is_active "
+                "AND u.role IN ('author', 'admin') "
+                "AND (a.user_id = u.id OR a.role = u.role) "
+                "WHERE a.report_id = %s AND a.can_manage_acl LIMIT 1",
+                (report_id,),
+            )
+        ).fetchone()
+        if manager is None:
+            raise ApiError(409, "conflict", "Конфликт", "resource.conflict")
+        entries = await _report_acl_entries(conn, report_id)
+    return UTF8JSONResponse({"report_id": str(report_id), "entries": entries})
 
 
 async def get_draft(
@@ -1050,6 +1164,7 @@ router = stub_router(
         ("POST", f"{REPORT}/publish"): publish_report,
         ("POST", f"{REPORT}/retire"): retire_report,
         ("GET", f"{REPORT}/acl"): get_report_acl,
+        ("PUT", f"{REPORT}/acl"): put_report_acl,
         ("GET", f"{REPORT}/history"): get_history,
         ("GET", f"{REPORT}/revisions/{{revision_id}}"): get_revision,
         ("GET", f"{REPORT}/revisions/{{revision_id}}/diff"): get_revision_diff,
