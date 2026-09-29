@@ -50,6 +50,7 @@ from sqlplus.execution.target import BUILTIN_TYPES
 from sqlplus.execution.watch import RunWatcher
 from sqlplus.report_drafts import editable_draft
 from sqlplus.report_preview import PreviewAliasRejected, PreviewCapture
+from sqlplus.report_publish import PublishCompatibility, PublishRetry, publish_revision
 from sqlplus.report_seal import seal_draft
 from sqlplus.routes.base import BIGINT_REGEX, Op, stub_router
 from sqlplus.routes.run import (
@@ -240,6 +241,11 @@ class SealRequest(_Input):
     note: StrictStr | None = None
 
 
+class PublishRequest(_Input):
+    revision_id: StrictStr
+    note: StrictStr | None = None
+
+
 async def _draft_stage(request: Request, principal: Principal) -> None:
     async with assist_connection(request.app.state.assist_pool) as conn:
         request.state.editable_draft = await editable_draft(
@@ -253,6 +259,38 @@ _SAVE_GUARD = require_connection_use(
     "author",
     "admin",
     resource_stages=(_draft_stage,),
+)
+
+
+async def _publish_stage(request: Request, principal: Principal) -> None:
+    async with assist_connection(request.app.state.assist_pool) as conn:
+        row = await (
+            await conn.execute(
+                "SELECT r.id, r.connection_id, EXISTS ("
+                "SELECT 1 FROM report_acl a WHERE a.report_id = r.id "
+                "AND a.can_publish AND (a.user_id = %(user_id)s "
+                "OR a.role = %(role)s)) FROM report r "
+                "WHERE lower(r.slug) = lower(%(slug)s)",
+                {
+                    "slug": request.path_params["slug"],
+                    "user_id": principal.user_id,
+                    "role": principal.role,
+                },
+            )
+        ).fetchone()
+    if row is None:
+        raise api_error(404)
+    if not row[2]:
+        raise access_denied()
+    request.state.publish_report_id = int(row[0])
+    request.state.publish_connection_id = int(row[1])
+
+
+_PUBLISH_GUARD = require_connection_use(
+    lambda request: request.state.publish_connection_id,
+    "author",
+    "admin",
+    resource_stages=(_publish_stage,),
 )
 
 
@@ -628,6 +666,50 @@ async def seal_report(
     return UTF8JSONResponse(revision, status_code=201)
 
 
+async def publish_report(
+    request: Request,
+    principal: Annotated[Principal, Depends(_PUBLISH_GUARD)],
+) -> Response:
+    if request.query_params:
+        raise api_error(400)
+    key = request.headers.get("idempotency-key")
+    if key is None or not key.isascii() or not 1 <= len(key) <= 256:
+        raise api_error(400)
+    body = await read_strict_body(request, PublishRequest)
+    if re.fullmatch(f"(?:{BIGINT_REGEX})", body.revision_id) is None:
+        raise api_error(400)
+    for _ in range(3):
+        try:
+            async with (
+                assist_connection(request.app.state.assist_pool) as conn,
+                conn.transaction(),
+            ):
+                result = await publish_revision(
+                    conn,
+                    request.path_params["slug"],
+                    principal,
+                    request.state.publish_report_id,
+                    int(body.revision_id),
+                    key,
+                    body.note,
+                )
+        except PublishRetry:
+            continue
+        except PublishCompatibility as conflict:
+            return error_envelope(
+                request,
+                status_code=409,
+                error_class="conflict",
+                message="Конфликт",
+                details={
+                    "message_key": "publication.incompatible_contract",
+                    "links": conflict.links,
+                },
+            )
+        return UTF8JSONResponse(result)
+    raise ApiError(409, "conflict", "Конфликт", "resource.conflict")
+
+
 router = stub_router(
     "authoring",
     [
@@ -655,5 +737,6 @@ router = stub_router(
         ("PUT", f"{REPORT}/draft"): put_draft,
         ("POST", f"{REPORT}/preview"): preview_report,
         ("POST", f"{REPORT}/seal"): seal_report,
+        ("POST", f"{REPORT}/publish"): publish_report,
     },
 )

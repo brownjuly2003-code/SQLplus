@@ -185,6 +185,7 @@ def test_every_non_health_contract_row_answers_501(client: TestClient) -> None:
         ("PUT", "/api/v1/reports/{slug}/draft"): (401, "unauthenticated"),
         ("POST", "/api/v1/reports/{slug}/preview"): (401, "unauthenticated"),
         ("POST", "/api/v1/reports/{slug}/seal"): (401, "unauthenticated"),
+        ("POST", "/api/v1/reports/{slug}/publish"): (401, "unauthenticated"),
         ("GET", "/api/v1/connections"): (401, "unauthenticated"),
         ("GET", "/api/v1/admin/connections"): (401, "unauthenticated"),
         ("POST", "/api/v1/admin/connections"): (401, "unauthenticated"),
@@ -231,7 +232,7 @@ def test_every_non_health_contract_row_answers_501(client: TestClient) -> None:
         assert body["details"] == {"message_key": "http.not_implemented"}, url
         checked += 1
     assert seen_implemented == set(implemented)
-    assert checked == 24
+    assert checked == 23
 
 
 def test_malformed_json_body_never_422(client: TestClient) -> None:
