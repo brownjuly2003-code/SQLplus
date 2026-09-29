@@ -190,6 +190,10 @@ def build_parser() -> argparse.ArgumentParser:
     export_p.add_argument("--slug", required=True)
     export_p.add_argument("--revision-id", required=True)
     export_p.add_argument("--output", required=True)
+    import_p = revisions_sub.add_parser("import", help="Import a sealed revision")
+    import_p.add_argument("--input", required=True)
+    import_p.add_argument("--connection-id", required=True)
+    import_p.add_argument("--owner-id", required=True)
     return parser
 
 
@@ -570,12 +574,29 @@ def _revisions_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def _revisions_import(args: argparse.Namespace) -> int:
+    settings = load_settings()
+    _require_text(args.input, "revisions import: --input")
+    connection_id = _positive_bigint(args.connection_id, "revisions import")
+    owner_id = _positive_bigint(args.owner_id, "revisions import")
+    try:
+        report, revision, bind_sql = revision_git.read_payload(Path(args.input))
+        with _connect(settings, "revisions import") as conn:
+            revision_git.import_payload(
+                conn, report, revision, bind_sql, connection_id, owner_id
+            )
+    except revision_git.RevisionGitError as exc:
+        raise CliError(str(exc)) from None
+    return 0
+
+
 _COMMANDS = {
     ("admin", "create"): _admin_create,
     ("admin", "reset-link"): _admin_reset_link,
     ("sessions", "revoke-all"): _sessions_revoke_all,
     ("secrets", "rotate"): _secrets_rotate,
     ("revisions", "export"): _revisions_export,
+    ("revisions", "import"): _revisions_import,
 }
 
 
