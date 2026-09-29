@@ -31,7 +31,7 @@ def _conflict(error_class: str = "conflict") -> ApiError:
 
 
 async def _involved_ids(
-    conn: AsyncConnection[Any], report_id: int, revision_id: int
+    conn: AsyncConnection[Any], report_id: int, revision_id: int | None
 ) -> list[int]:
     rows = await (
         await conn.execute(
@@ -49,16 +49,22 @@ async def _involved_ids(
 
 
 def _result(
-    *, report_id: int, revision_id: int, actor_id: int, event_id: int, at: Any
+    *,
+    report_id: int,
+    revision_id: int,
+    actor_id: int,
+    event_id: int,
+    at: Any,
+    action: str = "publish",
 ) -> dict[str, Any]:
     return {
         "event_id": str(event_id),
         "report_id": str(report_id),
         "revision_id": str(revision_id),
-        "action": "publish",
+        "action": action,
         "actor_id": str(actor_id),
         "at": rfc3339(at),
-        "published_revision_id": str(revision_id),
+        "published_revision_id": str(revision_id) if action == "publish" else None,
     }
 
 
@@ -198,4 +204,98 @@ async def publish_revision(
         actor_id=principal.user_id,
         event_id=int(event[0]),
         at=event[1],
+    )
+
+
+async def retire_revision(
+    conn: AsyncConnection[Any],
+    slug: str,
+    principal: Principal,
+    report_id: int,
+    revision_id: int,
+    key: str,
+    note: str | None,
+) -> dict[str, Any]:
+    permitted = await (
+        await conn.execute(
+            "SELECT 1 FROM report r "
+            "JOIN connection c ON c.id = r.connection_id AND c.is_active "
+            "JOIN app_user actor ON actor.id = %(user_id)s AND actor.is_active "
+            "WHERE r.id = %(report_id)s AND lower(r.slug) = lower(%(slug)s) "
+            "AND EXISTS (SELECT 1 FROM report_acl a WHERE a.report_id = r.id "
+            "AND a.can_publish AND (a.user_id = actor.id OR a.role = actor.role)) "
+            "AND EXISTS (SELECT 1 FROM connection_acl ca "
+            "WHERE ca.connection_id = c.id AND ca.can_use "
+            "AND (ca.user_id = actor.id OR ca.role = actor.role))",
+            {
+                "user_id": principal.user_id,
+                "report_id": report_id,
+                "slug": slug,
+            },
+        )
+    ).fetchone()
+    if permitted is None:
+        raise access_denied()
+
+    current = await (
+        await conn.execute(
+            "SELECT published_revision_id FROM report WHERE id = %s", (report_id,)
+        )
+    ).fetchone()
+    assert current is not None
+    involved = await _involved_ids(conn, report_id, current[0])
+    locked = await (
+        await conn.execute(
+            "SELECT id, published_revision_id FROM report "
+            "WHERE id = ANY(%s) ORDER BY id FOR UPDATE",
+            (involved,),
+        )
+    ).fetchall()
+    if [int(row[0]) for row in locked] != involved:
+        raise PublishRetry()
+    locked_revision = next(row[1] for row in locked if int(row[0]) == report_id)
+    if (await _involved_ids(conn, report_id, locked_revision)) != involved:
+        raise PublishRetry()
+
+    replay = await (
+        await conn.execute(
+            "SELECT id, revision_id, actor_id, at, note "
+            "FROM publication_event WHERE report_id = %s "
+            "AND action = 'retire' AND idempotency_key = %s",
+            (report_id, key),
+        )
+    ).fetchone()
+    if replay is not None:
+        if int(replay[1]) != revision_id or replay[4] != note:
+            raise _conflict("idempotency_conflict")
+        return _result(
+            report_id=report_id,
+            revision_id=revision_id,
+            actor_id=int(replay[2]),
+            event_id=int(replay[0]),
+            at=replay[3],
+            action="retire",
+        )
+
+    if locked_revision is None or int(locked_revision) != revision_id:
+        raise _conflict()
+    event = await (
+        await conn.execute(
+            "INSERT INTO publication_event (report_id, revision_id, action, "
+            "actor_id, idempotency_key, note) "
+            "VALUES (%s, %s, 'retire', %s, %s, %s) RETURNING id, at",
+            (report_id, revision_id, principal.user_id, key, note),
+        )
+    ).fetchone()
+    assert event is not None
+    await conn.execute(
+        "UPDATE report SET published_revision_id = NULL WHERE id = %s", (report_id,)
+    )
+    return _result(
+        report_id=report_id,
+        revision_id=revision_id,
+        actor_id=principal.user_id,
+        event_id=int(event[0]),
+        at=event[1],
+        action="retire",
     )

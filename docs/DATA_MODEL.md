@@ -1400,6 +1400,8 @@ Retire использует тот же lock/replay-порядок, требуе
 ревизию, добавляет action=retire, затем ставит published_revision_id=NULL.
 Retire уже пустого report с новым ключом — 409; повтор прежнего ключа возвращает
 прежний event.
+Опубликованный source со ссылкой на снятый target остаётся опубликованным;
+drill по такой ссылке отклоняется проверкой current published target.
 
 ### Rollback как новый draft
 

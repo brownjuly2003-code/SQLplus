@@ -50,7 +50,12 @@ from sqlplus.execution.target import BUILTIN_TYPES
 from sqlplus.execution.watch import RunWatcher
 from sqlplus.report_drafts import editable_draft
 from sqlplus.report_preview import PreviewAliasRejected, PreviewCapture
-from sqlplus.report_publish import PublishCompatibility, PublishRetry, publish_revision
+from sqlplus.report_publish import (
+    PublishCompatibility,
+    PublishRetry,
+    publish_revision,
+    retire_revision,
+)
 from sqlplus.report_seal import seal_draft
 from sqlplus.routes.base import BIGINT_REGEX, Op, stub_router
 from sqlplus.routes.run import (
@@ -242,6 +247,11 @@ class SealRequest(_Input):
 
 
 class PublishRequest(_Input):
+    revision_id: StrictStr
+    note: StrictStr | None = None
+
+
+class RetireRequest(_Input):
     revision_id: StrictStr
     note: StrictStr | None = None
 
@@ -710,6 +720,39 @@ async def publish_report(
     raise ApiError(409, "conflict", "Конфликт", "resource.conflict")
 
 
+async def retire_report(
+    request: Request,
+    principal: Annotated[Principal, Depends(_PUBLISH_GUARD)],
+) -> Response:
+    if request.query_params:
+        raise api_error(400)
+    key = request.headers.get("idempotency-key")
+    if key is None or not key.isascii() or not 1 <= len(key) <= 256:
+        raise api_error(400)
+    body = await read_strict_body(request, RetireRequest)
+    if re.fullmatch(f"(?:{BIGINT_REGEX})", body.revision_id) is None:
+        raise api_error(400)
+    for _ in range(3):
+        try:
+            async with (
+                assist_connection(request.app.state.assist_pool) as conn,
+                conn.transaction(),
+            ):
+                result = await retire_revision(
+                    conn,
+                    request.path_params["slug"],
+                    principal,
+                    request.state.publish_report_id,
+                    int(body.revision_id),
+                    key,
+                    body.note,
+                )
+        except PublishRetry:
+            continue
+        return UTF8JSONResponse(result)
+    raise ApiError(409, "conflict", "Конфликт", "resource.conflict")
+
+
 router = stub_router(
     "authoring",
     [
@@ -738,5 +781,6 @@ router = stub_router(
         ("POST", f"{REPORT}/preview"): preview_report,
         ("POST", f"{REPORT}/seal"): seal_report,
         ("POST", f"{REPORT}/publish"): publish_report,
+        ("POST", f"{REPORT}/retire"): retire_report,
     },
 )
