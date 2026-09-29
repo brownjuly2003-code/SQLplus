@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import AsyncIterator
+from time import monotonic
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import Depends, Request, Response
 from psycopg import IntegrityError
@@ -20,16 +23,42 @@ from pydantic import (
     model_validator,
 )
 
-from sqlplus.app import ApiError, UTF8JSONResponse, access_denied, api_error
+from sqlplus.app import (
+    ApiError,
+    UTF8JSONResponse,
+    access_denied,
+    api_error,
+    error_envelope,
+    service_unavailable,
+)
 from sqlplus.connection_acl import require_connection_use
 from sqlplus.db import assist_connection
+from sqlplus.execution import (
+    AssistUnavailable,
+    RunCreate,
+    StreamError,
+    TerminalOutcome,
+    adapt_prepared,
+    create_run_async,
+    finish_run_async,
+    normalize_sort,
+    open_run_stream,
+)
 from sqlplus.execution.budget import InvalidRequest, resolve_budget
 from sqlplus.execution.parameters import InvalidParameter, prepare_parameter_hash
 from sqlplus.execution.target import BUILTIN_TYPES
+from sqlplus.execution.watch import RunWatcher
 from sqlplus.report_drafts import editable_draft
+from sqlplus.report_preview import PreviewAliasRejected, PreviewCapture
 from sqlplus.routes.base import BIGINT_REGEX, Op, stub_router
-from sqlplus.routes.run import EXECUTION_ERRORS
+from sqlplus.routes.run import (
+    EXECUTION_ERRORS,
+    _load_target_row,
+    _parameter_error,
+    _WatchedStreamingResponse,
+)
 from sqlplus.sessions import Principal, require_guard
+from sqlplus.sqlcheck import SQLRejected, validate_sql
 from sqlplus.strict_json import read_strict_body
 
 REPORT = "/api/v1/reports/{slug}"
@@ -198,6 +227,11 @@ class PutDraftRequest(_Input):
         ) != len(self.links):
             raise ValueError("duplicate link")
         return self
+
+
+class PreviewRequest(_Input):
+    version: StrictInt = Field(ge=1, le=2_147_483_646)
+    parameters: dict[str, object]
 
 
 async def _draft_stage(request: Request, principal: Principal) -> None:
@@ -389,6 +423,170 @@ async def put_draft(
     return UTF8JSONResponse(saved)
 
 
+async def preview_report(
+    request: Request,
+    principal: Annotated[Principal, Depends(_SAVE_GUARD)],
+) -> Response:
+    if request.query_params:
+        raise api_error(400)
+    body = await read_strict_body(request, PreviewRequest)
+    draft = request.state.editable_draft
+    connection_id = int(draft["connection_id"])
+    async with assist_connection(request.app.state.assist_pool) as conn:
+        connection = await (
+            await conn.execute(
+                "SELECT c.default_budget, c.max_concurrency, EXISTS ("
+                "SELECT 1 FROM report_acl a WHERE a.report_id = %s "
+                "AND a.can_view_pii AND (a.user_id = %s OR a.role = %s)) "
+                "FROM connection c WHERE c.id = %s AND c.is_active",
+                (
+                    int(draft["report_id"]),
+                    principal.user_id,
+                    principal.role,
+                    connection_id,
+                ),
+            )
+        ).fetchone()
+    if connection is None:
+        raise access_denied()
+    try:
+        budget = resolve_budget(
+            "preview",
+            connection_budget=connection[0],
+            revision_budget=draft["budget"],
+            connection_max_concurrency=connection[1],
+        )
+    except InvalidRequest:
+        raise api_error(400) from None
+    try:
+        tokenized = validate_sql(
+            draft["sql_text"],
+            {item["name"]: item["pg_type"] for item in draft["parameters"]},
+        )
+    except SQLRejected as error:
+        return error_envelope(
+            request,
+            status_code=422,
+            error_class="sql_rejected",
+            message="SQL отклонён",
+            details=error.details.as_dict(),
+        )
+    try:
+        prepared = prepare_parameter_hash(body.parameters, draft["parameters"])
+        normalized_sort = normalize_sort(
+            [], draft["columns"], draft["sort_contract"] or []
+        )
+    except InvalidParameter as error:
+        return _parameter_error(request, error)
+    supervisor = request.app.state.run_supervisor
+    if not await supervisor.reserve():
+        raise service_unavailable()
+    reserved = True
+    try:
+        try:
+            async with assist_connection(request.app.state.assist_pool) as conn:
+                run = await create_run_async(
+                    conn,
+                    RunCreate(
+                        user_id=principal.user_id,
+                        kind="preview",
+                        revision_id=None,
+                        draft_id=int(draft["report_id"]),
+                        connection_id=connection_id,
+                        params_hash=prepared.params_hash,
+                        budget=budget,
+                        sql_text=draft["sql_text"],
+                        trace_id=UUID(request.state.trace_id),
+                    ),
+                    recovery_connection=lambda: assist_connection(
+                        request.app.state.assist_pool
+                    ),
+                )
+        except AssistUnavailable:
+            raise service_unavailable() from None
+        committed_monotonic = monotonic()
+        watcher = RunWatcher(
+            supervisor=supervisor,
+            run=run,
+            committed_monotonic=committed_monotonic,
+            admission=request.app.state.admission,
+            assist_pool=request.app.state.assist_pool,
+            receive=request.receive,
+        )
+        accepting = await supervisor.register(watcher)
+        reserved = False
+    finally:
+        if reserved:
+            await supervisor.release_reservation()
+    if not accepting:
+        await watcher.reject_shutdown()
+        raise service_unavailable()
+    try:
+        bound_values = adapt_prepared(prepared, draft["parameters"])
+    except InvalidParameter as error:
+        async with assist_connection(request.app.state.assist_pool) as conn:
+            await finish_run_async(
+                conn, run.trace_id, TerminalOutcome("failed", None, "invalid_parameter")
+            )
+        await watcher.close()
+        return _parameter_error(request, error)
+
+    async def load_row() -> dict[str, object] | None:
+        return await _load_target_row(request, connection_id)
+
+    capture = PreviewCapture(
+        draft,
+        expected_version=body.version,
+        user_id=principal.user_id,
+        assist_pool=request.app.state.assist_pool,
+    )
+    try:
+        stream = await open_run_stream(
+            run=run,
+            committed_monotonic=committed_monotonic,
+            user_id=principal.user_id,
+            connection_id=connection_id,
+            registry=request.app.state.target_pools,
+            load_row=load_row,
+            admission=request.app.state.admission,
+            assist_pool=request.app.state.assist_pool,
+            bind_sql=tokenized.bind_sql,
+            bound_values=bound_values,
+            expected_fingerprint=None,
+            output_columns=[],
+            normalized_sort=normalized_sort,
+            budget=budget,
+            can_view_pii=bool(connection[2]),
+            watcher=watcher,
+            preview_handler=capture,
+        )
+    except StreamError as error:
+        await watcher.close()
+        details = {"message_key": error.message_key, "retryable": error.retryable}
+        if error.error_class == "sql_rejected":
+            details["position"] = None
+        if isinstance(error, PreviewAliasRejected):
+            details["column_name"] = error.column_name
+        return error_envelope(
+            request,
+            status_code=error.http_status,
+            error_class=error.error_class,
+            message="Ошибка выполнения отчёта",
+            details=details,
+        )
+    except BaseException:
+        await watcher.close()
+        raise
+
+    async def records() -> AsyncIterator[bytes]:
+        watcher.bind_operation()
+        async with stream:
+            async for record in stream:
+                yield record
+
+    return _WatchedStreamingResponse(records(), watcher, stream)
+
+
 router = stub_router(
     "authoring",
     [
@@ -414,5 +612,6 @@ router = stub_router(
     handlers={
         ("GET", f"{REPORT}/draft"): get_draft,
         ("PUT", f"{REPORT}/draft"): put_draft,
+        ("POST", f"{REPORT}/preview"): preview_report,
     },
 )

@@ -187,13 +187,16 @@ async def finish_run_async(
     connection: psycopg.AsyncConnection[object],
     trace_id: UUID,
     outcome: TerminalOutcome,
+    *,
+    commit: bool = True,
 ) -> tuple[UUID, str, str | None] | None:
     """Async counterpart of the same conditional terminal write."""
     _validate_outcome(outcome)
     row = await (
         await connection.execute(_FINISH_SQL, _finish_params(outcome, trace_id))
     ).fetchone()
-    await connection.commit()
+    if commit:
+        await connection.commit()
     if row is None:
         return None
     return UUID(str(row[0])), str(row[1]), None if row[2] is None else str(row[2])

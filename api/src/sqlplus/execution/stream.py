@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from time import monotonic
-from typing import Self
+from typing import Protocol, Self
 from uuid import UUID
 
 import psycopg
@@ -28,6 +28,7 @@ from sqlplus.execution.runs import (
 )
 from sqlplus.execution.sorting import RunSortItem
 from sqlplus.execution.target import (
+    CanonicalDescriptor,
     OutputColumn,
     ResultColumn,
     TargetExecutionError,
@@ -45,6 +46,21 @@ _MARKER = "…[truncated]"
 _MARKER_BYTES = len(_MARKER.encode("utf-8"))
 _REASONS = ("page_size", "row_cap", "byte_cap", "cell_cap")
 _NO_TRAILER = object()
+
+
+class PreviewHandler(Protocol):
+    async def before_header(
+        self, descriptor: CanonicalDescriptor
+    ) -> tuple[Sequence[OutputColumn], Mapping[str, tuple[str, object]]]: ...
+
+    async def finish_success(
+        self,
+        connection: psycopg.AsyncConnection[object],
+        trace_id: UUID,
+        outcome: TerminalOutcome,
+    ) -> tuple[tuple[UUID, str, str | None] | None, StreamError | None]: ...
+
+
 _WIRE = {
     "smallint": "integer",
     "integer": "integer",
@@ -303,6 +319,7 @@ class RunStream:
         deadline: float,
         started: float,
         watcher: RunWatcher | None = None,
+        preview_handler: PreviewHandler | None = None,
     ) -> None:
         self.run = run
         self.budget = budget
@@ -315,6 +332,7 @@ class RunStream:
         self.deadline = deadline
         self.started = started
         self.watcher = watcher
+        self.preview_handler = preview_handler
         self._iterator = self._records()
         self._closed = False
         self._terminal = False
@@ -398,7 +416,14 @@ class RunStream:
         )
         try:
             async with self.assist_pool.connection() as connection:
-                result = await finish_run_async(connection, self.run.trace_id, outcome)
+                if error is None and self.preview_handler is not None:
+                    result, error = await self.preview_handler.finish_success(
+                        connection, self.run.trace_id, outcome
+                    )
+                else:
+                    result = await finish_run_async(
+                        connection, self.run.trace_id, outcome
+                    )
                 if result is None:
                     stored = await read_terminal_async(connection, self.run.trace_id)
                     if stored is None or stored[1] is None:
@@ -547,13 +572,14 @@ async def open_run_stream(
     assist_pool: object,
     bind_sql: str,
     bound_values: Mapping[str, object],
-    expected_fingerprint: str,
+    expected_fingerprint: str | None,
     output_columns: Sequence[OutputColumn],
     normalized_sort: Sequence[RunSortItem],
     budget: EffectiveBudget,
     can_view_pii: bool = False,
     labels: Mapping[str, tuple[str, object]] | None = None,
     watcher: RunWatcher | None = None,
+    preview_handler: PreviewHandler | None = None,
 ) -> RunStream:
     started = committed_monotonic
     deadline = started + (run.deadline_at - run.started_at).total_seconds()
@@ -586,10 +612,13 @@ async def open_run_stream(
             )
         )
         descriptor = await describe_query_async(target, bind_sql, bound_values)
-        comparison = compare_schema_fingerprint(descriptor, expected_fingerprint)
-        if not comparison.matches:
-            seen = comparison.fingerprint
-            raise StreamError("schema_drift")
+        if preview_handler is not None:
+            output_columns, labels = await preview_handler.before_header(descriptor)
+        else:
+            comparison = compare_schema_fingerprint(descriptor, expected_fingerprint)
+            if not comparison.matches:
+                seen = comparison.fingerprint
+                raise StreamError("schema_drift")
         wrapper = build_data_wrapper(
             bind_sql,
             descriptor,
@@ -645,6 +674,7 @@ async def open_run_stream(
             deadline=deadline,
             started=started,
             watcher=watcher,
+            preview_handler=preview_handler,
         )
         if watcher is not None:
             watcher.bind_stream(stream)
