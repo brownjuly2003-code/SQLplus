@@ -50,6 +50,7 @@ from sqlplus.execution.target import BUILTIN_TYPES
 from sqlplus.execution.watch import RunWatcher
 from sqlplus.report_drafts import editable_draft
 from sqlplus.report_preview import PreviewAliasRejected, PreviewCapture
+from sqlplus.report_seal import seal_draft
 from sqlplus.routes.base import BIGINT_REGEX, Op, stub_router
 from sqlplus.routes.run import (
     EXECUTION_ERRORS,
@@ -232,6 +233,11 @@ class PutDraftRequest(_Input):
 class PreviewRequest(_Input):
     version: StrictInt = Field(ge=1, le=2_147_483_646)
     parameters: dict[str, object]
+
+
+class SealRequest(_Input):
+    version: StrictInt = Field(ge=1, le=2_147_483_646)
+    note: StrictStr | None = None
 
 
 async def _draft_stage(request: Request, principal: Principal) -> None:
@@ -587,6 +593,41 @@ async def preview_report(
     return _WatchedStreamingResponse(records(), watcher, stream)
 
 
+async def seal_report(
+    request: Request,
+    principal: Annotated[Principal, Depends(_SAVE_GUARD)],
+) -> Response:
+    if request.query_params:
+        raise api_error(400)
+    key = request.headers.get("idempotency-key")
+    if key is None or not key.isascii() or not 1 <= len(key) <= 256:
+        raise api_error(400)
+    body = await read_strict_body(request, SealRequest)
+    try:
+        async with (
+            assist_connection(request.app.state.assist_pool) as conn,
+            conn.transaction(),
+        ):
+            revision = await seal_draft(
+                conn,
+                request.path_params["slug"],
+                principal,
+                int(request.state.editable_draft["report_id"]),
+                body.version,
+                key,
+                body.note,
+            )
+    except SQLRejected as error:
+        return error_envelope(
+            request,
+            status_code=422,
+            error_class="sql_rejected",
+            message="SQL отклонён",
+            details=error.details.as_dict(),
+        )
+    return UTF8JSONResponse(revision, status_code=201)
+
+
 router = stub_router(
     "authoring",
     [
@@ -613,5 +654,6 @@ router = stub_router(
         ("GET", f"{REPORT}/draft"): get_draft,
         ("PUT", f"{REPORT}/draft"): put_draft,
         ("POST", f"{REPORT}/preview"): preview_report,
+        ("POST", f"{REPORT}/seal"): seal_report,
     },
 )
