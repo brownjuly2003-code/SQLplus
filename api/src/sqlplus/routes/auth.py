@@ -15,6 +15,7 @@ from sqlplus.db import assist_connection
 from sqlplus.keys import decode_master_key
 from sqlplus.passwords import MAX_PASSWORD_CHARS, run_argon2, violates_password_policy
 from sqlplus.routes.base import Op, stub_router
+from sqlplus.schemas import AuthSession, CsrfToken, UserSelf
 from sqlplus.sessions import (
     ABSOLUTE_TTL,
     Principal,
@@ -422,13 +423,33 @@ async def reset_password(request: Request) -> Response:
 router = stub_router(
     "auth",
     [
-        Op("POST", "/api/v1/auth/login", 200, (400, 401, 423, 503)),
+        Op(
+            "POST",
+            "/api/v1/auth/login",
+            200,
+            (400, 401, 423, 503),
+            request_model=LoginRequest,
+            success_model=AuthSession,
+        ),
         Op("POST", "/api/v1/auth/logout", 204, (401, 403, 503)),
         Op("POST", "/api/v1/auth/logout-all", 204, (401, 403, 503)),
-        Op("GET", "/api/v1/auth/me", 200, (401, 503)),
-        Op("GET", "/api/v1/auth/csrf", 200, (401, 503)),
-        Op("PUT", "/api/v1/auth/password", 200, (400, 401, 403, 503)),
-        Op("POST", "/api/v1/auth/password/reset", 204, (400, 503)),
+        Op("GET", "/api/v1/auth/me", 200, (401, 503), success_model=UserSelf),
+        Op("GET", "/api/v1/auth/csrf", 200, (401, 503), success_model=CsrfToken),
+        Op(
+            "PUT",
+            "/api/v1/auth/password",
+            200,
+            (400, 401, 403, 503),
+            request_model=PasswordChangeRequest,
+            success_model=AuthSession,
+        ),
+        Op(
+            "POST",
+            "/api/v1/auth/password/reset",
+            204,
+            (400, 503),
+            request_model=PasswordResetRequest,
+        ),
     ],
     handlers={
         ("POST", "/api/v1/auth/login"): login,

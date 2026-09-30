@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from fastapi import APIRouter, Request, Response
+from pydantic import BaseModel
 from starlette.convertors import Convertor, register_url_convertor
 
 from sqlplus.app import error_envelope
@@ -85,6 +86,8 @@ class Op:
     path: str
     success: int
     errors: tuple[int, ...]
+    request_model: type[BaseModel] | None = None
+    success_model: type[BaseModel] | None = None
 
 
 async def not_implemented(request: Request) -> Response:
@@ -129,15 +132,26 @@ def stub_router(
         raise ValueError(f"handlers for rows outside the router: {sorted(unknown)}")
     router = APIRouter(tags=[tag])
     for op in operations:
+        extra: dict[str, Any] = {}
+        if "{" in op.path:
+            extra["parameters"] = _path_parameters(op.path)
+        if op.request_model is not None:
+            extra["requestBody"] = {
+                "required": True,
+                "content": {
+                    "application/json": {"schema": op.request_model.model_json_schema()}
+                },
+            }
+        responses = error_responses(op.errors)
+        if op.success_model is not None:
+            responses[op.success] = {"model": op.success_model}
         router.add_api_route(
             _PARAM_RE.sub(lambda m: f"{{{m[1]}:{PARAM_CONVERTORS[m[1]]}}}", op.path),
             handlers.get((op.method, op.path), not_implemented),
             methods=[op.method],
             status_code=op.success,
             response_model=None,
-            responses=error_responses(op.errors),
-            openapi_extra={"parameters": _path_parameters(op.path)}
-            if "{" in op.path
-            else None,
+            responses=responses,
+            openapi_extra=extra or None,
         )
     return router

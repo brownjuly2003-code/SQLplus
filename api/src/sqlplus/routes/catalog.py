@@ -24,6 +24,7 @@ from sqlplus.db import assist_connection
 from sqlplus.keys import decode_master_key
 from sqlplus.report_drafts import editable_draft
 from sqlplus.routes.base import BIGINT_REGEX, SLUG_REGEX, Op, stub_router
+from sqlplus.schemas import ReportPage
 from sqlplus.sessions import Principal, require_guard, require_role
 from sqlplus.strict_json import is_contract_text, read_strict_body
 
@@ -545,7 +546,7 @@ async def create_report(
 router = stub_router(
     "catalog",
     [
-        Op("GET", "/api/v1/reports", 200, (400, 401, 503)),
+        Op("GET", "/api/v1/reports", 200, (400, 401, 503), success_model=ReportPage),
         Op("POST", "/api/v1/reports", 201, (400, 401, 403, 404, 409, 503)),
         Op("GET", "/api/v1/reports/{slug}", 200, (401, 403, 404, 503)),
         Op("GET", "/api/v1/connections", 200, (400, 401, 403, 503)),
