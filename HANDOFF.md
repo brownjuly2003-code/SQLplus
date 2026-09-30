@@ -1,19 +1,18 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-09-28. S3b3 завершён; кодовый коммит `77e804e` отправлен в `origin/main`. MyFlow находится в фазе `READY`: 31 задача закрыта, открыты S3b4 и S3b5.
+Обновлено 2026-09-30. S5a завершён локально. Актуальная передача — [docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md); архив ниже описывает прежние этапы.
 
 ## Проверенное состояние
 
-- S3b3 добавил `AdmissionQueue`, асинхронный target transaction, NDJSON `RunStream`, ограничения строк/ячеек/байтов и освобождение ресурсов при повторной отмене.
-- Быстрый гейт: 234 focused tests passed. Полный локальный гейт на дереве `7f9e542393`: 160 root tests и 1056 API tests passed; все остальные обязательные шаги прошли.
-- Регрессионный тест F-S3b3-11 проверил реальный именованный курсор PostgreSQL: после повторной отмены курсора нет на том же backend, lease и слоты возвращены. Независимая проверка Codex записана через `review --self-verified`.
-- `attach-commit S3b3` привязал `77e804e`. Дополнения S3b3 внесены в detail S3b4 и S3b5; `plan-validate` прошёл для 33 задач.
+- Backend после S3b3 получил run HTTP API, watcher, каталог и draft API, seal/publication, историю, ACL и экспорт/импорт ревизий. База перед S5a — `6013826`.
+- `web/`: React/TypeScript strict, Router/Query, auth/CSRF в памяти, темы, Ctrl+K по настоящему ACL API, мобильная навигация, 403/404.
+- Свежие проверки S5a: build/typecheck, 29 Playwright tests, 109 API-контрактных тестов, api:check, Prettier и scoped Ruff. Доказательства и ограничения — в актуальной передаче.
 
 ## Следующий слайс
 
-Начать S3b4 из нового сеанса: `python C:/Users/uedom/.claude/skills/myflow_new/scripts/myflow_new.py continue`, затем перечитать detail S3b4 и выполнить `next --new-turn`. S3b4 создаёт async run и HTTP route поверх `open_run_stream`; S3b5 добавляет watcher и причину отмены. Подробные решения находятся в detail этих задач и в `.myflow/orchestrator/S3b4-addendum-s3b3.md` и `S3b5-addendum-s3b3.md`.
+S5b по `plan.md`: полный каталог с папками/поиском/статусами и reset success/expired/replay. Отчёт пока показывает реальные metadata и заглушку; грид — S6a.
 
-Локальный PostgreSQL 16 обязателен для API тестов. Перед полным гейтом поставить `C:\Program Files\Git\bin` первым в PATH для корневых probe-тестов. GitHub Actions недоступен до октября: доказательство — локальный `gate --full`. WSL и Docker на Windows не запускать. `plan-validate` предупредил, что роль reviewer2, добавленная после старта предыдущего сеанса, разрешится только после перезапуска сеанса.
+Локальный PostgreSQL 16 обязателен для API/браузерных тестов. Node 24 используется из `.tools/`, системный Node 22 сохранён. Push и production deployment для S5a не выполнялись. Состояние старого MyFlow не является текущей очередью.
 
 ## S3b3: результат
 

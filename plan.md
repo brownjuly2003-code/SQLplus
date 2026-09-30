@@ -148,8 +148,8 @@ graph TD
 - DoD: сценарий API-тестом: author создаёт draft → preview → seal → publish → viewer видит и запускает → новый draft → seal → publish → r1 retired, `publication_event` содержит 3 записи; повторный publish с тем же `idempotency_key` → тот же результат без второго события; `can_edit` без `can_publish` → 403 на publish; экспорт → импорт на чистой базе даёт тот же `sql_hash`.
 - Зависимости: S4a.
 
-### S5a — Frontend foundation · M
-- `web/`: Vite 8.3.0 + React 19.2.8 + TypeScript **6.0.3** strict, Tailwind 4.3.3 + shadcn/ui, TanStack Router 1.170.35 + Query 5.102.8, `openapi-typescript` из `/openapi.json`, темы light/dark/system, командная палитра `Ctrl+K`, layout, login, 404/403.
+### S5a — Frontend foundation · M · **завершён 2026-09-30**
+- `web/`: Vite 8.3.0 + React 19.2.8 + TypeScript **6.0.3** strict, Tailwind 4.3.3 + shadcn/ui, TanStack Router 1.170.35 + Query 5.102.8, `openapi-typescript` из офлайн-экспорта `create_app().openapi()` (HTTP `/openapi.json` отключён), темы light/dark/system, командная палитра `Ctrl+K`, layout, login, 404/403.
 - DoD: `npm run build` без ошибок и предупреждений типов; Playwright «login → shell»; axe без критичных нарушений; скриншоты обеих тем в `docs/img/`.
 - Зависимости: S2b.
 

@@ -64,6 +64,11 @@ class ReportPage(BaseModel):
     next_cursor: str | None
 
 
+class ReportView(BaseModel):
+    report: ReportCard
+    revision: dict[str, Any] | None
+
+
 def error_responses(statuses: Iterable[int]) -> dict[int | str, dict[str, Any]]:
     """OpenAPI `responses` entries: every error status uses ErrorEnvelope."""
     return {

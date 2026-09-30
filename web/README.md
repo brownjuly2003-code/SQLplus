@@ -1,0 +1,83 @@
+# SQLplus web
+
+Основа интерфейса S5a: вход, оболочка, темы light/dark/system, поиск отчётов
+через Ctrl+K, мобильная навигация, подтверждение выхода и страницы 403/404.
+Поиск и маршрут отчёта используют настоящий API и его ACL.
+
+Стек закреплён в `package.json` и `package-lock.json`: Node 24.21+, Vite 8.3.0,
+React 19.2.8, TypeScript 6.0.3 strict, Tailwind 4.3.3, shadcn/ui,
+TanStack Router 1.170.35 и Query 5.102.8. Шрифт Golos Text поставляется локально.
+
+## Подготовка
+
+Нужны Node 24.x и Python-окружение backend из [api/README.md](../api/README.md).
+Системный Node 22 на Windows заменять не требуется:
+
+```powershell
+cd D:\SQLplus\web
+$env:Path = 'D:\SQLplus\.tools\node-v24.21.0-win-x64;' + $env:Path
+npm ci
+npm exec playwright install chromium
+```
+
+Если Python находится вне `api/.venv`, задайте `SQLPLUS_PYTHON` полным путём
+к исполняемому файлу этого окружения.
+
+## Запуск
+
+Запустите backend по его README, затем настройте адрес прокси:
+
+```powershell
+$env:SQLPLUS_API_ORIGIN = 'http://127.0.0.1:8000'
+npm run dev
+```
+
+Интерфейс доступен на `http://localhost:5173`. Все API-запросы проходят через
+прокси `/api`; браузер получает cookie в том же origin. Без переменной прокси
+использует `http://127.0.0.1:8765`, адрес тестовой fixture.
+
+## Контракт и проверки
+
+```powershell
+npm run api:generate
+npm run api:check
+npm run build
+npm run format:check
+npm test
+```
+
+Генератор вызывает `create_app().openapi()` офлайн через
+`tools/export_openapi.py`: без startup, базы и HTTP `/openapi.json`.
+Сгенерированный `src/api/generated.ts` хранится в Git. Узкий override позволяет
+`openapi-typescript` использовать закреплённый TypeScript 6 вместо его peer 5.x;
+совместимость проверяют генерация и typecheck.
+
+Playwright открывает видимый Chromium, запускает настоящий API на 8765 и
+собранный интерфейс на 4173. Нужен настроенный локальный PostgreSQL 16, как
+для API-тестов. Fixture создаёт отдельную базу с проверяемым именем
+`sqlplus_test_*` и удаляет её после прогона; целевой источник не открывается.
+Порты 8765 и 4173 должны быть доступны. Рабочий preview на 4173 переиспользуется.
+При аварийном завершении fixture остаток можно убрать командой
+`node scripts/e2e-api.mjs --cleanup`.
+
+Тесты проверяют настоящие сессии и cookie, CSRF после reload, logout-all,
+безопасные redirect, очистку cache при 401, ACL-поиск, темы и клавиатуру.
+Axe проверяет все WCAG 2.2 A/AA нарушения и сохраняет полный JSON аудита
+в `web/test-results/` и attachments Playwright. Для `aria-hidden-focus` / `focusable-modal-open`
+тест явно проверяет Tab/Shift+Tab и попытку фокусировки каждого найденного
+фонового элемента, включая focus guards Radix: фокус остаётся внутри видимой
+модалки. Прочие результаты `incomplete` считаются ошибкой.
+Скриншоты оболочки сохраняются в `docs/img/s5a-shell-{light,dark,mobile}.png`.
+
+## Границы S5a
+
+Главная страница пока предлагает поиск. Список, папки и статусы каталога,
+а также полный reset flow относятся к S5b. Сейчас проверены очистка reset
+fragment и локальная валидация пароля. Отчёт показывает реальные metadata,
+его содержимое появится в S6a; редактор и администрирование пока заглушки.
+Раздел `/ask` скрыт до реализации опционального NL-трека.
+
+CSRF и reset token хранятся только в памяти; в localStorage записывается тема.
+Vite preview отправляет CSP без `unsafe-inline`, HSTS и защитные заголовки.
+Production-развёртывание ещё не настроено: при публикации нужны HTTPS,
+SPA fallback, прокси API и тот же профиль заголовков.

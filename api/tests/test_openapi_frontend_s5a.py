@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+
 from sqlplus.app import JSON_MEDIA_TYPE, create_app
 
 
@@ -14,6 +15,7 @@ from sqlplus.app import JSON_MEDIA_TYPE, create_app
         ("/api/v1/auth/csrf", "get", "CsrfToken"),
         ("/api/v1/auth/password", "put", "AuthSession"),
         ("/api/v1/reports", "get", "ReportPage"),
+        ("/api/v1/reports/{slug}", "get", "ReportView"),
     ],
 )
 def test_frontend_success_responses_have_named_schemas(
