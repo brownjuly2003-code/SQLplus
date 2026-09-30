@@ -9,6 +9,7 @@ import {
   Outlet,
   redirect,
   useRouter,
+  useRouterState,
 } from '@tanstack/react-router'
 import { api, ApiError, clearSession, onUnauthenticated } from '@/api/client'
 import {
@@ -45,12 +46,15 @@ const me = queryOptions({
 
 function RootFrame() {
   const { user } = rootRoute.useRouteContext()
+  const login = useRouterState({
+    select: (state) => state.location.pathname === '/login',
+  })
   return (
     <ThemeProvider>
       <a className="skip-link" href="#main">
         Перейти к содержимому
       </a>
-      {user ? (
+      {user && !login ? (
         <Shell user={user}>
           <Outlet />
         </Shell>
@@ -156,7 +160,12 @@ const homeRoute = createRoute({
   getParentRoute: () => authenticated,
   path: '/',
   validateSearch: catalogSearch,
-  component: HomePage,
+  component: () => (
+    <HomePage
+      user={homeRoute.useRouteContext().user}
+      filters={homeRoute.useSearch()}
+    />
+  ),
 })
 const forbiddenRoute = createRoute({
   getParentRoute: () => authenticated,

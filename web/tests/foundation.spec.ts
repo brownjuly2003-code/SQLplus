@@ -17,6 +17,10 @@ async function login(page: Page, role = 'viewer', url = '/login') {
   await expect(
     page.getByRole('button', { name: 'Найти отчёт — Ctrl+K', exact: true }),
   ).toBeVisible()
+  if (new URL(page.url()).pathname === '/')
+    await expect(
+      page.getByRole('table', { name: 'Доступные отчёты' }),
+    ).toBeVisible()
 }
 
 async function accessible(page: Page, info: TestInfo, name: string) {
@@ -377,7 +381,7 @@ test('narrow shell uses a keyboard-accessible navigation sheet', async ({
   await mkdir(images, { recursive: true })
   await page.evaluate(() => document.fonts.ready)
   await page.screenshot({
-    path: `${images}/s5a-shell-mobile.png`,
+    path: `${images}/s5b-catalog-mobile.png`,
     fullPage: true,
   })
 })
@@ -505,7 +509,7 @@ for (const theme of ['light', 'dark']) {
         )
         await mkdir(images, { recursive: true })
         await page.screenshot({
-          path: `${images}/s5a-shell-${theme}.png`,
+          path: `${images}/s5b-catalog-${theme}.png`,
           fullPage: true,
         })
       }

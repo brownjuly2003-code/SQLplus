@@ -53,7 +53,7 @@ type PathFrame = {
 | Path | Search schema | Default и ограничение |
 |---|---|---|
 | `/login` | `{redirect?: string}` | Только same-origin path, начинающийся с `/`; иначе `/`. Fragment `reset_token` включает reset-mode (§3) |
-| `/` | `{folder?: string, status?: 'published'|'draft'|'retired', search?: string, cursor?: string}` | Пустые строки и первый cursor опускаются |
+| `/` | `{folder?: string, status?: 'published'|'draft'|'retired', search?: string, cursor?: string}` | Первый cursor и пустой search опускаются. Нет folder = все папки; `folder=` = «Без папки», как в API |
 | `/r/$slug` | `{params?: UrlParams, sort?: UrlSort, offset?: number, path?: PathFrame[]}` | `params={}`, sealed sort, `offset=0`, `path=[]`; `offset` — integer ≥ 0, `path.length ≤ 5` |
 | `/authoring/new` | `{connection_id?: id}` | ID остаётся decimal string; SQL/secret никогда не входят в URL |
 | `/authoring/$slug` | `{tab?: 'design'|'columns'|'visualization'|'links'|'acl', params?: UrlParams}` | `tab='design'`, `params={}`; params относятся только к Preview |

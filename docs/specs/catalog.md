@@ -12,3 +12,24 @@
 - **GIVEN** viewer имеет ACL только к published report; рядом unpublished draft
 - **WHEN** открывают catalog list и прямой draft endpoint
 - **THEN** catalog даёт HTTP 200 без draft item; direct draft даёт HTTP 403 и `error_class=denied`; SQL/metadata draft не раскрыты
+
+## Requirement: каталог сохраняет фильтры и пагинацию в URL
+Каталог SHALL использовать ACL-filtered `GET /api/v1/reports` для folder/status/search и opaque cursor. Search SHALL обновляться с debounce; изменение любого filter SHALL удалять cursor. «Показать ещё» SHALL дополнять список без дублей. Папки SHALL собираться из всех страниц доступного каталога, включая папки за пределами первой страницы; target connection SHALL NOT открываться (`docs/SCREENS.md` §4; `plan.md` S5b).
+
+### Scenario: S5b — filters, reload, Back и следующая страница
+- **GIVEN** доступных reports больше одной страницы, есть published/draft/retired и папка за пределами первой страницы
+- **WHEN** выбирают folder/status, ищут по title/slug/description, загружают следующую страницу и меняют filter; затем выполняют reload и Back
+- **THEN** URL отражает filters/cursor, следующая страница добавляет rows, filter удаляет cursor, reload/Back восстанавливают filters; viewer не видит draft/retired, author с can_edit видит их
+
+### Scenario: S5b — продолжение пагинации после reload с cursor
+- **GIVEN** URL содержит cursor, после reload в cache есть только запрошенная страница
+- **WHEN** дважды нажимают «Показать ещё», затем возвращаются Back
+- **THEN** каждая загрузка сохраняет предыдущие видимые rows без дублей; Back убирает последнюю добавленную страницу
+
+## Requirement: каталог показывает честные состояния и работает на узком экране
+Catalog SHALL различать `catalog.empty` и `catalog.no_matches`, отображать `catalog.schema_drift` у соответствующего report и давать accessible error с ручным retry. Narrow layout SHALL использовать folder select и прокрутку таблицы без переполнения страницы; report links SHALL открываться Enter (`docs/SCREENS.md` §4).
+
+### Scenario: S5b — empty, no matches, invalid cursor и mobile drift
+- **GIVEN** principal без reports либо published report со schema_drift и narrow viewport
+- **WHEN** открывают каталог, применяют search, передают invalid cursor и выбирают folder
+- **THEN** empty/no_matches имеют разные message keys; invalid cursor даёт focused alert и retry/reset; drift остаётся видимым, страница не переполняется; Enter на report link открывает маршрут отчёта

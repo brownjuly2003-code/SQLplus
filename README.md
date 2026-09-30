@@ -2,7 +2,7 @@
 
 Metadata-driven интерфейс аналитических отчётов над PostgreSQL. SQL-авторы описывают отчёты в интерфейсе (SQL с параметрами, колонки, связи drill-down), остальные пользователи открывают каталог, фильтруют, проваливаются по связям и выгружают CSV. Backend — FastAPI, frontend — React, метаданные — в собственной базе `assist`. Внешний NL-сервис подключается как опция.
 
-Статус (2026-09-30): фаза 0 завершена, R1 PASS. Backend реализует auth и сессии, подключения и ACL, валидацию SQL и выполнение отчётов, каталог и draft API, seal, publish/retire, историю и ACL отчётов, экспорт/импорт ревизий. Завершён S5a: интерфейс в `web/` с входом, оболочкой, темами light/dark/system, ACL-поиском Ctrl+K, мобильной навигацией и страницами 403/404. Проверены 29 браузерных сценариев и 109 API-контрактных тестов; сборка и TypeScript strict проходят. Следующий этап — S5b: полный каталог и reset flow. Грид относится к S6a; точная chart schema остаётся гейтом S6b. Актуальное состояние и доказательства — [docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md).
+Статус (2026-09-30): фаза 0 завершена, R1 PASS. Backend реализует auth и сессии, подключения и ACL, валидацию SQL и выполнение отчётов, каталог и draft API, seal, publish/retire, историю и ACL отчётов, экспорт/импорт ревизий. Завершены S5a/S5b: интерфейс в `web/` с входом, темами light/dark/system, ACL-поиском Ctrl+K, мобильной навигацией, каталогом с папками/поиском/статусами и курсорной пагинацией, полным reset flow и страницами 403/404. Проверены 41 браузерный сценарий и 122 контрактных/spec-теста; сборка и TypeScript strict проходят. Следующий этап — S6a: форма параметров, грид и URL отчёта; точная chart schema остаётся гейтом S6b. Актуальное состояние и доказательства — [docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md).
 
 На Windows не разворачивать WSL, Docker и подобное окружение: для этого использовать Mac. Системный Node 22 не заменять; параметры Mac и ограничения — в `HANDOFF.md`.
 
@@ -25,11 +25,11 @@ Metadata-driven интерфейс аналитических отчётов н�
 | `env/` | Среда: установщики PostgreSQL 16 (Windows — EDB, iMac — Postgres.app), роли и гранты, сборка Northwind ×1/×100k/×1M, `verify_env.py`; реальный вывод обеих машин — в `env/README.md` |
 | `spikes/` | Одноразовые пробы S1b до кода продукта; S1b1 подтвердил toolchain и рекомендует TypeScript 6.0.3, S1b2 доказал tokenizer/pglast на 121 SQL, S1b3 — execution/cancellation, S1b4 — bounded serialization, S1b5 — NDJSON datasource и AG Grid |
 | `api/` | FastAPI/Python 3.13, `uv`, PostgreSQL 16: auth/CSRF, подключения и секреты, run/NDJSON, каталог/draft, seal/publication, история, ACL, Git-экспорт/импорт ревизий. Синхронизация, миграции, тесты и запуск — [api/README.md](api/README.md) |
-| `web/` | React/TypeScript frontend S5a: вход, оболочка, темы, Ctrl+K, сессии/CSRF, клавиатура, WCAG A/AA и скриншоты. Запуск и проверки — [web/README.md](web/README.md) |
+| `web/` | React/TypeScript frontend S5a/S5b: вход/reset, каталог, темы, Ctrl+K, сессии/CSRF, клавиатура, WCAG A/AA и скриншоты. Запуск и проверки — [web/README.md](web/README.md) |
 | `tests/` | pytest-проверки слайсов фазы 0, статическая сверка миграции S2a2 с `docs/DATA_MODEL.md` и покрытие спек; живую базу и сеть не трогают |
 | `docs/reviews/` | Независимые ревью: codex sol (три прохода, третий — по v2 с разбором решений), grok-4.6 |
 | `archive/` | Исходная идея (`task.txt`), ресёрч готовых решений (`astra.md`), ответы владельца, архитектура и план v1/v2, промпты ревью |
-| `docs/SESSION_HANDOFF.md` | Текущее состояние S5a, команды проверок, разбор axe incomplete и следующий этап S5b |
+| `docs/SESSION_HANDOFF.md` | Текущее состояние S5b, команды проверок, разбор axe incomplete и следующий этап S6a |
 | `HANDOFF.md` | Указатель на актуальную передачу и архив прежних этапов |
 
-Запуск backend — [api/README.md](api/README.md), интерфейса — [web/README.md](web/README.md). Продолжение S5b и границы реализованного — [docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md).
+Запуск backend — [api/README.md](api/README.md), интерфейса — [web/README.md](web/README.md). Продолжение S6a и границы реализованного — [docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md).

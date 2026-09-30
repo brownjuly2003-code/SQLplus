@@ -1,7 +1,7 @@
 # SQLplus — текущая передача
 
-Обновлено 2026-09-30. Атомарный этап S5a завершён. База перед этапом —
-`6013826`; эта передача входит в локальный коммит frontend foundation.
+Обновлено 2026-09-30. Атомарный этап S5b завершён. База перед этапом —
+`500d97d`; эта передача входит в локальный коммит каталога и reset flow.
 
 ## Реализовано
 
@@ -11,8 +11,12 @@
   reload; logout с подтверждением и logout-all; очистка cache при защищённом 401.
 - Безопасный redirect/deep link, 403/404 с фокусом, явная ошибка URL search,
   темы light/dark/system, Ctrl+K с ACL-поиском, мобильная навигация Sheet.
-- Reset fragment очищается сразу; token только в памяти. Ошибки несовпадения
-  и Unicode-длины пароля имеют свои message keys и не отправляют POST.
+- Каталог: папки из всех ACL-страниц, debounced поиск, статусы, URL-фильтры,
+  пагинация без дублей, empty/no_matches, error/retry, schema drift и mobile.
+  После reload с cursor загрузка следующих страниц сохраняет видимые строки.
+- Reset: fragment сразу очищается, token только в памяти; success возвращает
+  guest login с сообщением и фокусом, в том числе при active session другого principal.
+  Expiry/replay и локальная Unicode-валидация дают accessible ошибки.
 - Типы API генерируются офлайн через `tools/export_openapi.py` и
   `create_app().openapi()` без startup/БД/HTTP OpenAPI. `ReportView` описывает
   ответ GET report; revision остаётся metadata object.
@@ -29,31 +33,33 @@ node node_modules/@playwright/test/cli.js test --global-timeout 180000 --max-fai
 ```
 
 - Build/typecheck: exit 0, без ошибок и предупреждений типов.
-- Playwright: 29 passed, 0 failed; Chromium headed, настоящие API и PostgreSQL 16.
+- Playwright: 41 passed, 0 failed (2,0 мин); Chromium headed, настоящие API/PostgreSQL 16.
 - API types соответствуют текущему OpenAPI; Prettier проходит.
-- Тесты из корня: 109 passed (один upstream Starlette/AnyIO deprecation warning).
+- Тесты из корня: 122 passed (один upstream Starlette/AnyIO deprecation warning).
+- Red-green: reset/catalog до реализации; pagination после cold reload —
+  20 отчётов вместо 40 до исправления, новый тест и полный набор проходят после.
 
 ```powershell
-& '.\api\.venv\Scripts\python.exe' -m pytest -q api/tests/test_openapi_frontend_s5a.py api/tests/test_openapi_diff.py api/tests/test_endpoint_stubs.py --tb=short
+& '.\api\.venv\Scripts\python.exe' -m pytest -q api/tests/test_openapi_frontend_s5a.py api/tests/test_openapi_diff.py api/tests/test_endpoint_stubs.py tests/test_specs_coverage.py --tb=short
 ```
 
 Scoped `python -m ruff check` и `ruff format --check` проходят для
-`tools/export_openapi.py`, `web/tests/api_fixture.py`, `api/src/sqlplus/schemas.py`,
-`api/src/sqlplus/routes/catalog.py`, `api/tests/test_openapi_frontend_s5a.py`.
-Полный backend/regression gate всех подсистем в S5a не запускался.
+`web/tests/api_fixture.py`. Полный backend/regression gate в S5b не запускался.
 
-| Требование S5a | Свежие доказательства |
+| Требование S5a/S5b | Свежие доказательства |
 |---|---|
-| Foundation / strict / API types | build/typecheck, api:check, 109 контрактных тестов |
+| Foundation / strict / API types/specs | build/typecheck, api:check, 122 контрактных/spec-теста |
+| S5b: каталог и viewer ACL | 8 catalog tests: filters, late folders, Enter, Back, cold reload pagination, состояния/mobile |
+| S5b: reset success/expiry/replay | 4 reset tests: HTTP 204/400, возврат к login, active same/other principal, focus и отсутствие token leaks |
 | Login → shell и auth boundaries | Playwright login, cookie flags, CSRF/reload, logout-all, 401 cache isolation |
 | UI-3: темы оболочки | Playwright light/dark/system + reload; визуально проверены три скриншота |
 | UI-4: Ctrl+K | Настоящий ACL API; viewer не видит draft, author видит; Enter открывает slug |
 | Shell accessibility | 7 тестов, 8 axe-аудитов; 0 WCAG 2.2 A/AA violations; incomplete разобраны ниже |
 | CSP/HSTS profile | Preview responses на viewer/report/author/admin paths; inline script/style блокируются |
 
-Скриншоты: `docs/img/s5a-shell-light.png`, `s5a-shell-dark.png`,
-`s5a-shell-mobile.png`. Проверены обе темы и мобильный размер 390×844;
-слитный текст после скрытого `<br>` исправлен и повторно просмотрен.
+Скриншоты: `docs/img/s5b-catalog-{light,dark,mobile}.png`. Визуально проверены
+обе темы и размер 390×844; mobile table прокручивается без overflow страницы.
+Скриншоты `s5a-shell-*` сохранены как артефакты предыдущего этапа.
 
 ## Журнал axe incomplete
 
@@ -63,7 +69,7 @@ axe-core 4.13.0, теги `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`,
 
 | Сцена | Результат incomplete | Разбор |
 |---|---|---|
-| Login/shell light/dark; mobile shell dark | Пусто | Pass |
+| Login/catalog light/dark; mobile catalog dark | Пусто | Pass |
 | Palette light/dark; mobile Sheet dark | `aria-hidden-focus` / `focusable-modal-open` | Pass после явной проверки ниже |
 
 При открытой модалке axe не проверяет event-driven удержание фокуса и
@@ -75,10 +81,9 @@ incomplete, новые checks или выход фокуса делают тес
 
 ## Следующий атомарный этап
 
-S5b из `plan.md`: список, папки, поиск, статусы; полный reset success,
-expired/replayed token и active-session сценарий из SCREENS §3.
-Главная сейчас предлагает поиск; отчёт показывает реальные metadata и
-заглушку. Грид — S6a, авторство/admin — следующие слайсы, `/ask` скрыт.
+S6a из `plan.md`: форма параметров, грид и URL отчёта. Каталог готов;
+отчёт показывает реальные metadata и заглушку. Chart schema — гейт S6b,
+авторство/admin — следующие слайсы, `/ask` скрыт.
 Production deployment не настроен: CSP/HSTS доказаны на Vite preview;
 проверка реального HTTPS входит в последующие deployment/security гейты.
 

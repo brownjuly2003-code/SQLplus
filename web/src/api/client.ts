@@ -3,6 +3,14 @@ import type { components, paths } from './generated'
 export type User = components['schemas']['UserSelf']
 export type ReportCard = components['schemas']['ReportCard']
 export type ReportView = components['schemas']['ReportView']
+export type ReportPage = components['schemas']['ReportPage']
+export type ReportFilters = {
+  folder?: string
+  status?: ReportCard['status']
+  search?: string
+  cursor?: string
+  limit?: number
+}
 type Envelope = components['schemas']['ErrorEnvelope']
 type LoginBody =
   paths['/api/v1/auth/login']['post']['requestBody']['content']['application/json']
@@ -115,10 +123,16 @@ export const api = {
       body,
       public: true,
     }),
-  reports: (search: string, signal?: AbortSignal) => {
-    const query = new URLSearchParams({ limit: '20' })
-    if (search) query.set('search', search)
-    return request<components['schemas']['ReportPage']>(`/reports?${query}`, {
+  reports: (filters: string | ReportFilters, signal?: AbortSignal) => {
+    const values: ReportFilters =
+      typeof filters === 'string' ? { search: filters } : filters
+    const query = new URLSearchParams({ limit: String(values.limit ?? 20) })
+    for (const key of ['folder', 'status', 'search', 'cursor'] as const) {
+      const value = values[key]
+      if (value !== undefined && (value !== '' || key === 'folder'))
+        query.set(key, value)
+    }
+    return request<ReportPage>(`/reports?${query}`, {
       signal,
     })
   },

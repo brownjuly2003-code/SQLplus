@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { ArrowRight, KeyRound } from 'lucide-react'
@@ -19,6 +19,9 @@ export function LoginPage() {
   const [error, setError] = useState<unknown>(null)
   const [success, setSuccess] = useState(false)
   const token = getResetToken()
+  useEffect(() => {
+    if (success) loginRef.current?.focus()
+  }, [success])
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const fields = new FormData(event.currentTarget)
@@ -39,6 +42,7 @@ export function LoginPage() {
         clearResetToken()
         clearSession()
         queryClient.clear()
+        queryClient.setQueryData(['auth', 'me'], null)
         setSuccess(true)
         await router.invalidate()
       } else {

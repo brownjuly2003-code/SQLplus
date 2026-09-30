@@ -7,7 +7,9 @@ import json
 import os
 import secrets
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
@@ -24,12 +26,14 @@ from pgutil import (
 )
 from sqlplus.cli import run_serve
 from sqlplus.passwords import Passwords
+from sqlplus.reset_tokens import issue, unix_micros
 
 STATE = ROOT / ".tmp" / "frontend-e2e.json"
+RESET_LINKS = ROOT / ".tmp" / "frontend-reset-links.json"
 PASSWORD = "SQLplus-browser-fixture-2026"
 
 
-def seed(url: str) -> None:
+def seed(url: str, master: bytes) -> None:
     passwords = Passwords()
     with psycopg.connect(url) as conn:
         users = {}
@@ -41,6 +45,20 @@ def seed(url: str) -> None:
             ).fetchone()
             assert row is not None
             users[role] = row[0]
+        links = {}
+        for name in ("success", "active", "other", "expired", "empty"):
+            row = conn.execute(
+                "INSERT INTO app_user (login, display_name, role, password_hash) "
+                "VALUES (%s, %s, 'viewer', %s) "
+                "RETURNING id, password_changed_at, password_hash",
+                (f"acc_reset_{name}", f"Reset {name}", passwords.hash(PASSWORD)),
+            ).fetchone()
+            assert row is not None
+            expiry = int(datetime.now(timezone.utc).timestamp())
+            expiry += -60 if name == "expired" else 3600
+            token = issue(master, row[0], expiry, unix_micros(row[1]), row[2])
+            links[name] = f"/login#reset_token={token}"
+        RESET_LINKS.write_text(json.dumps(links), encoding="utf-8", newline="\n")
         row = conn.execute(
             "INSERT INTO connection (name, host, dbname, username, secret_provider, "
             "secret_payload) VALUES ('fixture', 'unreachable.invalid', 'fixture', "
@@ -48,14 +66,28 @@ def seed(url: str) -> None:
             (Jsonb({"env_var": "SQLPLUS_E2E_UNUSED_TARGET"}),),
         ).fetchone()
         assert row is not None
-        for slug, title, published in (
-            ("sales_by_month_category", "Продажи по месяцам и категориям", True),
-            ("private_draft", "Закрытый черновик", False),
-        ):
+        reports = [
+            (
+                "sales_by_month_category",
+                "Продажи по месяцам и категориям",
+                "Продажи",
+                "published",
+            ),
+            ("private_draft", "Закрытый черновик", "Продажи", "draft"),
+            ("retired_report", "Снятый отчёт", "Продажи", "retired"),
+            ("orders", "Заказы в работе", "Операции", "published"),
+            ("unfiled", "Обзор без папки", "", "published"),
+            ("last_folder", "План на январь", "Январь", "published"),
+        ]
+        reports.extend(
+            (f"summary_{number:03}", f"Сводка {number:03}", "Сводки", "published")
+            for number in range(1, 102)
+        )
+        for slug, title, folder, status in reports:
             report = conn.execute(
-                "INSERT INTO report (connection_id, slug, title, folder, owner_id) "
-                "VALUES (%s, %s, %s, 'Продажи', %s) RETURNING id",
-                (row[0], slug, title, users["author"]),
+                "INSERT INTO report (connection_id, slug, title, folder, owner_id, description) "
+                "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+                (row[0], slug, title, folder, users["author"], f"Описание: {title}"),
             ).fetchone()
             assert report is not None
             conn.execute(
@@ -71,7 +103,7 @@ def seed(url: str) -> None:
                 "VALUES (%s, %s, true, true)",
                 (report[0], users["author"]),
             )
-            if published:
+            if status != "draft":
                 revision = conn.execute(
                     "INSERT INTO report_revision (report_id, revision_no, "
                     "seal_idempotency_key, source_draft_version, sql_text, sql_hash, "
@@ -99,10 +131,33 @@ def seed(url: str) -> None:
                     ),
                 ).fetchone()
                 assert revision is not None
-                conn.execute(
-                    "UPDATE report SET published_revision_id = %s WHERE id = %s",
-                    (revision[0], report[0]),
-                )
+                if status == "published":
+                    conn.execute(
+                        "UPDATE report SET published_revision_id = %s WHERE id = %s",
+                        (revision[0], report[0]),
+                    )
+                else:
+                    conn.execute(
+                        "INSERT INTO publication_event (report_id, revision_id, action, "
+                        "actor_id, idempotency_key) VALUES (%s, %s, 'retire', %s, 'fixture-retire')",
+                        (report[0], revision[0], users["author"]),
+                    )
+                if slug == "orders":
+                    conn.execute(
+                        "INSERT INTO run (trace_id, user_id, revision_id, connection_id, "
+                        "kind, params_hash, budget, status, started_at, deadline_at, finished_at, "
+                        "error_class, sql_hash) VALUES (%s, %s, %s, %s, 'view', %s, '{}', "
+                        "'failed', current_timestamp, current_timestamp + interval '1 minute', current_timestamp, "
+                        "'schema_drift', %s)",
+                        (
+                            uuid4(),
+                            users["viewer"],
+                            revision[0],
+                            row[0],
+                            "d" * 64,
+                            "b" * 64,
+                        ),
+                    )
 
 
 if "--cleanup" in sys.argv:
@@ -113,15 +168,17 @@ if "--cleanup" in sys.argv:
         with psycopg.connect(state["admin_url"], autocommit=True) as conn:
             _drop_database(conn, state["name"])
         STATE.unlink()
+        RESET_LINKS.unlink(missing_ok=True)
 else:
     admin_url = require_postgres()
     with throwaway_database(admin_url) as url:
         os.environ["SQLPLUS_DATABASE_URL"] = url
+        master = secrets.token_bytes(32)
         os.environ["SQLPLUS_SECRET_KEY"] = (
-            base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("=")
+            base64.urlsafe_b64encode(master).decode().rstrip("=")
         )
         upgrade_head()
-        seed(url)
+        seed(url, master)
         STATE.parent.mkdir(exist_ok=True)
         STATE.write_text(
             json.dumps(

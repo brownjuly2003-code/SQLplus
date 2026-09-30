@@ -1,18 +1,18 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-09-30. S5a завершён локально. Актуальная передача — [docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md); архив ниже описывает прежние этапы.
+Обновлено 2026-09-30. S5b завершён локально. Актуальная передача — [docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md); архив ниже описывает прежние этапы.
 
 ## Проверенное состояние
 
-- Backend после S3b3 получил run HTTP API, watcher, каталог и draft API, seal/publication, историю, ACL и экспорт/импорт ревизий. База перед S5a — `6013826`.
-- `web/`: React/TypeScript strict, Router/Query, auth/CSRF в памяти, темы, Ctrl+K по настоящему ACL API, мобильная навигация, 403/404.
-- Свежие проверки S5a: build/typecheck, 29 Playwright tests, 109 API-контрактных тестов, api:check, Prettier и scoped Ruff. Доказательства и ограничения — в актуальной передаче.
+- Backend после S3b3 получил run HTTP API, watcher, каталог и draft API, seal/publication, историю, ACL и экспорт/импорт ревизий. База перед S5b — `500d97d`.
+- `web/`: React/TypeScript strict, Router/Query, auth/CSRF в памяти, темы, Ctrl+K по настоящему ACL API, мобильная навигация, 403/404; каталог с папками, поиском, статусами и пагинацией; полный reset flow.
+- Свежие проверки S5b: build/typecheck, 41 Playwright test, 122 контрактных/spec-теста, api:check, Prettier и scoped Ruff. Доказательства и ограничения — в актуальной передаче.
 
 ## Следующий слайс
 
-S5b по `plan.md`: полный каталог с папками/поиском/статусами и reset success/expired/replay. Отчёт пока показывает реальные metadata и заглушку; грид — S6a.
+S6a по `plan.md`: форма параметров, грид и URL отчёта. Отчёт пока показывает реальные metadata и заглушку; chart schema — отдельный гейт S6b.
 
-Локальный PostgreSQL 16 обязателен для API/браузерных тестов. Node 24 используется из `.tools/`, системный Node 22 сохранён. Push и production deployment для S5a не выполнялись. Состояние старого MyFlow не является текущей очередью.
+Локальный PostgreSQL 16 обязателен для API/браузерных тестов. Node 24 используется из `.tools/`, системный Node 22 сохранён. Push и production deployment для S5b не выполнялись. Состояние старого MyFlow не является текущей очередью.
 
 ## S3b3: результат
 

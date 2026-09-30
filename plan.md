@@ -153,10 +153,11 @@ graph TD
 - DoD: `npm run build` без ошибок и предупреждений типов; Playwright «login → shell»; axe без критичных нарушений; скриншоты обеих тем в `docs/img/`.
 - Зависимости: S2b.
 
-### S5b — Каталог UI · S · `opus-high`
+### S5b — Каталог UI · S · `opus-high` · **завершён 2026-09-30**
 - R1-A06: reset-mode `/login` по SCREENS §3: success, expired/replayed token, active-session case; fragment очищается, token не логируется.
 - Список, папки, поиск, статусы; палитра открывает отчёт по названию.
 - DoD: Playwright «login → каталог → открыть отчёт по палитре» (отчёт пока заглушка); viewer не видит неопубликованные.
+- Проверка: 41 Playwright test, включая URL-фильтры, папки за первой страницей, пагинацию после reload и полный reset flow; 122 контрактных/spec-теста, build/typecheck, api:check, Prettier и scoped Ruff. Скриншоты — `docs/img/s5b-catalog-{light,dark,mobile}.png`; границы — `docs/SESSION_HANDOFF.md`.
 - Зависимости: S5a, S4a.
 
 ### S6a — Экран отчёта: форма, грид, URL · L
