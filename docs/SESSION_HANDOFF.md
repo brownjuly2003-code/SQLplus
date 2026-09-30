@@ -1,25 +1,23 @@
 # SQLplus — текущая передача
 
-Обновлено 2026-09-30. Атомарный этап S5b завершён. База перед этапом —
-`500d97d`; эта передача входит в локальный коммит каталога и reset flow.
+Обновлено 2026-09-30. S6a прошёл приёмку. Исходная база этапа —
+`390c4c2`, ветка `main`; до начала этапа дерево было чистым.
 
 ## Реализовано
 
-- `web/`: Vite 8.3.0, React 19.2.8, TypeScript 6.0.3 strict, Tailwind 4.3.3,
-  shadcn/ui, TanStack Router 1.170.35 и Query 5.102.8; pins и lockfile.
-- Вход с настоящей серверной сессией; CSRF только в памяти, получение после
-  reload; logout с подтверждением и logout-all; очистка cache при защищённом 401.
-- Безопасный redirect/deep link, 403/404 с фокусом, явная ошибка URL search,
-  темы light/dark/system, Ctrl+K с ACL-поиском, мобильная навигация Sheet.
-- Каталог: папки из всех ACL-страниц, debounced поиск, статусы, URL-фильтры,
-  пагинация без дублей, empty/no_matches, error/retry, schema drift и mobile.
-  После reload с cursor загрузка следующих страниц сохраняет видимые строки.
-- Reset: fragment сразу очищается, token только в памяти; success возвращает
-  guest login с сообщением и фокусом, в том числе при active session другого principal.
-  Expiry/replay и локальная Unicode-валидация дают accessible ошибки.
-- Типы API генерируются офлайн через `tools/export_openapi.py` и
-  `create_app().openapi()` без startup/БД/HTTP OpenAPI. `ReportView` описывает
-  ответ GET report; revision остаётся metadata object.
+- S5a/S5b foundation: React/TypeScript strict, Router/Query, auth/CSRF в памяти,
+  темы, Ctrl+K, каталог с URL-фильтрами и пагинацией, reset flow.
+- S6a: единый `/r/$slug`, форма по metadata и wire bounds;
+  bigint/numeric остаются строками, поддержаны Unicode/enum/boolean/date/uuid.
+- Canonical JSON/base64url `params/sort/offset/path`: ≤64 KiB, path ≤5,
+  metadata validation до запуска; new tab, reload и Back сохраняют состояние.
+- AG Grid Community/React 36.1.0, Infinite Row Model; sort reset и abort.
+  Дефолтный view cap 500, меньший бюджет ревизии учитывается. Short byte-pages
+  добираются по row count; row cap и cell-only truncation terminal.
+- NDJSON принимается только после trailer и EOF; terminal error дочитывается.
+  Footer считает уникальные row indices; empty/invalid/timeout/denied различны.
+- Golos Text и AG Grid icon font локальны, CSP без `data:`/`unsafe-inline`.
+  Theme vars задаются на внутреннем `.ag-theme-quartz`; лицензия в assets.
 
 ## Свежая проверка и границы доказательств
 
@@ -27,39 +25,44 @@
 
 ```powershell
 npm run build
-npm run api:check
 npm run format:check
-node node_modules/@playwright/test/cli.js test --global-timeout 180000 --max-failures 1
+npm run api:check
+node node_modules/@playwright/test/cli.js test --global-timeout 360000
 ```
 
-- Build/typecheck: exit 0, без ошибок и предупреждений типов.
-- Playwright: 41 passed, 0 failed (2,0 мин); Chromium headed, настоящие API/PostgreSQL 16.
-- API types соответствуют текущему OpenAPI; Prettier проходит.
-- Тесты из корня: 122 passed (один upstream Starlette/AnyIO deprecation warning).
-- Red-green: reset/catalog до реализации; pagination после cold reload —
-  20 отчётов вместо 40 до исправления, новый тест и полный набор проходят после.
+- Build/typecheck: exit 0; Vite warning — report chunk 1121,18 kB (gzip 313,01 kB).
+- Полный Playwright: **63 passed**, exit 0, 145 с; все 63 выполнены.
+  Все 22 проверки отчёта прошли: 14 integration, 3 codec, 4 stream, 1 screen.
+- Draft status проверяется в строке «Закрытый черновик», независимо от других draft.
+- Logout red-green: удаление cache до перехода создавало два GET каталога без
+  сессии, чьи 401 перезаписывали `/login`. Теперь principal сбрасывается перед
+  переходом, cache очищается после него; явный выход и protected 401 проверены.
+- `format:check`, `api:check`, scoped Ruff: exit 0. Pytest ниже: 122 passed,
+  exit 0; одно стороннее предупреждение Starlette/AnyIO о deprecated alias.
+- На этом хосте PowerShell reads зависали; native cmd/Node выполнили проверки.
+  Причина host delay не установлена. Пользователь снял прежний лимит 5/5.
+- Перед коммитом проверяются scoped diff, LF и размер активных handoff docs.
+- Red-green до compact: базовый экран, byte-cap footer и drain error trailer.
 
 ```powershell
 & '.\api\.venv\Scripts\python.exe' -m pytest -q api/tests/test_openapi_frontend_s5a.py api/tests/test_openapi_diff.py api/tests/test_endpoint_stubs.py tests/test_specs_coverage.py --tb=short
+& '.\api\.venv\Scripts\python.exe' -m ruff check web/tests/api_fixture.py web/tests/report_fixture.py
 ```
 
-Scoped `python -m ruff check` и `ruff format --check` проходят для
-`web/tests/api_fixture.py`. Полный backend/regression gate в S5b не запускался.
+Полный backend/regression gate в S6a не запускался.
 
-| Требование S5a/S5b | Свежие доказательства |
+| Требование S6a | Свежие доказательства |
 |---|---|
-| Foundation / strict / API types/specs | build/typecheck, api:check, 122 контрактных/spec-теста |
-| S5b: каталог и viewer ACL | 8 catalog tests: filters, late folders, Enter, Back, cold reload pagination, состояния/mobile |
-| S5b: reset success/expiry/replay | 4 reset tests: HTTP 204/400, возврат к login, active same/other principal, focus и отсутствие token leaks |
-| Login → shell и auth boundaries | Playwright login, cookie flags, CSRF/reload, logout-all, 401 cache isolation |
-| UI-3: темы оболочки | Playwright light/dark/system + reload; визуально проверены три скриншота |
-| UI-4: Ctrl+K | Настоящий ACL API; viewer не видит draft, author видит; Enter открывает slug |
-| Shell accessibility | 7 тестов, 8 axe-аудитов; 0 WCAG 2.2 A/AA violations; incomplete разобраны ниже |
-| CSP/HSTS profile | Preview responses на viewer/report/author/admin paths; inline script/style блокируются |
+| Metadata / wire types / третий отчёт | screen + metadata/parameters integration; 3 канона, PII masked в DOM/network |
+| UI-1 / UX-5: grid, caps, abort | byte/cell/100k/sort integration: offsets 0…400, 500 rows, нет запросов ≥cap |
+| UI-2: полный URL round-trip | codec + new tab/Back/reload integration; params/nulls/path/offset, SPA marker |
+| UX-7 / UX-8: исходы и права | empty, HTTP 400 invalid, timeout, HTTP 403 ACL; CSRF отдельно; draft → publish HTTP 200 |
+| UI-5 / темы / CSP | 3 report axe-аудита: violations/incomplete пусты; keyboard, no overflow, local fonts loaded |
+| Общий regression gate | 63/63 browser, 122 contract/spec; build/typecheck, api:check, Prettier, Ruff |
 
-Скриншоты: `docs/img/s5b-catalog-{light,dark,mobile}.png`. Визуально проверены
-обе темы и размер 390×844; mobile table прокручивается без overflow страницы.
-Скриншоты `s5a-shell-*` сохранены как артефакты предыдущего этапа.
+Скриншоты `docs/img/s6a-report-{light,dark,mobile}.png` визуально проверены:
+обе темы, иконки сортировки и 390×844 без page overflow. Снимки S5b, пересозданные
+общим набором, исключаются из scoped коммита S6a.
 
 ## Журнал axe incomplete
 
@@ -81,14 +84,15 @@ incomplete, новые checks или выход фокуса делают тес
 
 ## Следующий атомарный этап
 
-S6a из `plan.md`: форма параметров, грид и URL отчёта. Каталог готов;
-отчёт показывает реальные metadata и заглушку. Chart schema — гейт S6b,
-авторство/admin — следующие слайсы, `/ask` скрыт.
+S6b: сначала закрыть R1-A07 — kinds и точную chart schema, unknown-key policy,
+column/type validation и безопасное отображение ECharts без callbacks/HTML;
+синхронизировать API, SCREENS, CONTRACTS_INDEX и REF-1/2/3 fixtures.
+Затем график, семь состояний и p95. Drill/editor/export/admin позднее, `/ask` скрыт.
 Production deployment не настроен: CSP/HSTS доказаны на Vite preview;
 проверка реального HTTPS входит в последующие deployment/security гейты.
 
 Рабочее окружение: Windows PowerShell 5.1, UTF-8/LF, локальный PostgreSQL 16,
 Node 24.21.0 в `.tools/node-v24.21.0-win-x64`. Fixture создаёт и удаляет только
-guarded `sqlplus_test_*`, не открывает target. При аварии — из `web/`
+guarded `sqlplus_test_*`, Northwind читает через `northwind_ro`. При аварии — из `web/`
 `node scripts/e2e-api.mjs --cleanup`. API и браузерные тесты запускать
 последовательно. В этом этапе Grok, MyFlow, агенты, push и deploy не использовались.

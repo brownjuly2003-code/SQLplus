@@ -13,6 +13,11 @@
 - **WHEN** `acc_viewer` запускает view и перехватывает NDJSON/CSV тела первого и последующих блоков
 - **THEN** ни один ответ не содержит больше `row_cap` строк; браузер не получает весь набор; `run.completeness=truncated` при исчерпании `row_cap`
 
+### Scenario: S6a — short pages fill one grid block without gaps
+- **GIVEN** real NDJSON pages end with `page_size` or `byte_cap` and positive progress
+- **WHEN** the datasource fills an Infinite Row Model block
+- **THEN** subsequent POST offsets advance by `stats.row_count`; only a complete block or terminal result reaches the grid; `row_cap` and cell-only truncation terminate without another request
+
 ## Requirement: params, sort и offset живут в canonical URL
 Открытие ссылки в новой вкладке SHALL давать семантически тот же экран. Codec SHALL быть canonical JSON/base64url, включая `nulls` (`docs/ACCEPTANCE.md` UI-2; `docs/SCREENS.md` §1.1; `docs/EVIDENCE.md` S1b5-2).
 
@@ -20,6 +25,11 @@
 - **GIVEN** `acc_viewer` на `REF-1` задал даты, сортировку и прокрутил блок
 - **WHEN** копируют URL и открывают новую вкладку той же сессии
 - **THEN** видимые параметры формы, порядок строк и первый ключ грида совпадают; полной перезагрузки SPA нет; URL содержит `params`/`sort`/`offset`
+
+### Scenario: S6a — production codec preserves nulls and path and rejects invalid state
+- **GIVEN** canonical JSON/base64url params, sort with explicit nulls and up to five typed path frames
+- **WHEN** a new tab decodes the URL or receives malformed, oversized or unknown state
+- **THEN** valid state round-trips without loss; invalid state shows `route.invalid_search` and does not call execution; revision parameter names and sensitivity are checked before run
 
 ## Requirement: форма и грид навигируются с клавиатуры
 Tab SHALL доходить до полей параметров и кнопки запуска; стрелки SHALL двигать фокус ячейки; ловушки фокуса SHALL NOT быть (`docs/ACCEPTANCE.md` UI-5; `docs/SCREENS.md` Report).

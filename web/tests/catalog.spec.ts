@@ -61,7 +61,9 @@ test('S5b: debounced search uses title, slug and description and resets paginati
   const search = page.getByRole('textbox', { name: 'Поиск в каталоге' })
   for (const query of ['sales_by_month_category', 'Описание: Продажи']) {
     await search.fill(query)
-    await expect(page.getByRole('table').getByRole('row')).toHaveCount(2)
+    await expect(page.getByRole('table').getByRole('row')).toHaveCount(
+      query === 'sales_by_month_category' ? 3 : 2,
+    )
     await expect(
       page
         .getByRole('table')
@@ -108,7 +110,13 @@ test('S5b: author sees draft and retired status; filters and Back restore result
     page.getByRole('table').getByRole('link', { name: 'Закрытый черновик' }),
   ).toBeVisible()
   await expect(
-    page.getByRole('table').getByText('Черновик', { exact: true }),
+    page
+      .getByRole('table')
+      .getByRole('row')
+      .filter({
+        has: page.getByRole('link', { name: 'Закрытый черновик', exact: true }),
+      })
+      .getByText('Черновик', { exact: true }),
   ).toBeVisible()
   await status.selectOption('retired')
   await expect(

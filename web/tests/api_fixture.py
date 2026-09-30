@@ -24,6 +24,7 @@ from pgutil import (
     throwaway_database,
     upgrade_head,
 )
+from report_fixture import seed_reports
 from sqlplus.cli import run_serve
 from sqlplus.passwords import Passwords
 from sqlplus.reset_tokens import issue, unix_micros
@@ -84,6 +85,8 @@ def seed(url: str, master: bytes) -> None:
             for number in range(1, 102)
         )
         for slug, title, folder, status in reports:
+            if slug == "sales_by_month_category":
+                continue
             report = conn.execute(
                 "INSERT INTO report (connection_id, slug, title, folder, owner_id, description) "
                 "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
@@ -179,6 +182,7 @@ else:
         )
         upgrade_head()
         seed(url, master)
+        seed_reports(url)
         STATE.parent.mkdir(exist_ok=True)
         STATE.write_text(
             json.dumps(

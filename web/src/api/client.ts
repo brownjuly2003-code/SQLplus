@@ -1,8 +1,12 @@
 import type { components, paths } from './generated'
+import type { Revision, RunBody } from './report-types'
 
 export type User = components['schemas']['UserSelf']
 export type ReportCard = components['schemas']['ReportCard']
-export type ReportView = components['schemas']['ReportView']
+export type ReportView = Omit<
+  components['schemas']['ReportView'],
+  'revision'
+> & { revision: Revision | null }
 export type ReportPage = components['schemas']['ReportPage']
 export type ReportFilters = {
   folder?: string
@@ -52,16 +56,17 @@ async function csrf(): Promise<string> {
   return csrfRequest
 }
 
-async function request<T>(
+async function requestResponse(
   path: string,
   options: {
     method?: 'GET' | 'POST'
     body?: unknown
     public?: boolean
     signal?: AbortSignal
+    accept?: string
   } = {},
-): Promise<T> {
-  const headers = new Headers({ Accept: 'application/json' })
+): Promise<Response> {
+  const headers = new Headers({ Accept: options.accept ?? 'application/json' })
   if (options.body !== undefined)
     headers.set('Content-Type', 'application/json')
   if (options.method === 'POST' && !options.public)
@@ -97,6 +102,14 @@ async function request<T>(
       csrfToken = null
     throw new ApiError(response.status, envelope)
   }
+  return response
+}
+
+async function request<T>(
+  path: string,
+  options: Parameters<typeof requestResponse>[1] = {},
+): Promise<T> {
+  const response = await requestResponse(path, options)
   return response.status === 204
     ? (undefined as T)
     : ((await response.json()) as T)
@@ -138,4 +151,11 @@ export const api = {
   },
   report: (slug: string, signal?: AbortSignal) =>
     request<ReportView>(`/reports/${encodeURIComponent(slug)}`, { signal }),
+  run: (slug: string, body: RunBody, signal: AbortSignal) =>
+    requestResponse(`/reports/${encodeURIComponent(slug)}/run`, {
+      method: 'POST',
+      body,
+      signal,
+      accept: 'application/x-ndjson',
+    }),
 }

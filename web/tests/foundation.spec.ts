@@ -191,7 +191,10 @@ test('a safe deep link survives login and cold reload', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     'Продажи по месяцам и категориям',
   )
-  await expect(page.getByText('Экран отчёта ещё не реализован.')).toBeVisible()
+  await expect(page.getByRole('grid', { name: 'Данные отчёта' })).toBeVisible()
+  await expect(page.locator('[row-id="0"] [col-id="month"]')).not.toHaveText(
+    '—',
+  )
 })
 
 test('Ctrl+K searches the real ACL-filtered catalog and restores focus', async ({

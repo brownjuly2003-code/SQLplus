@@ -160,9 +160,10 @@ graph TD
 - Проверка: 41 Playwright test, включая URL-фильтры, папки за первой страницей, пагинацию после reload и полный reset flow; 122 контрактных/spec-теста, build/typecheck, api:check, Prettier и scoped Ruff. Скриншоты — `docs/img/s5b-catalog-{light,dark,mobile}.png`; границы — `docs/SESSION_HANDOFF.md`.
 - Зависимости: S5a, S4a.
 
-### S6a — Экран отчёта: форма, грид, URL · L
+### S6a — Экран отчёта: форма, грид, URL · L · **завершён 2026-09-30**
 - Маршрут `/r/$slug`: форма параметров из `revision_parameter`, `ReportGrid` на AG Grid Community Infinite Row Model по паттерну из S1b (`POST run` с `offset/sort`), состояние `params/sort/offset` в canonical JSON/base64url URL, пользовательская сортировка только по `sortable` с tie-breaker. `row_cap` и cell-only truncation terminal; `page_size`/`byte_cap` продолжают datasource при progress.
 - DoD: `ACCEPTANCE.md` п.1, 2, 7, 8 и критерии 1, 2, 5 на эталонном отчёте; смена сортировки сбрасывает кэш блоков и отменяет устаревшие запросы (Playwright с перехватом сети); production codec round-trip включает `nulls` и полный `params/sort/offset/path`; открытие URL в новой вкладке даёт тот же экран; запросов с `offset >= row_cap` нет.
+- Проверка: 63 Playwright test, включая 22 проверки отчёта и light/dark/mobile axe/CSP/font checks; 122 контрактных/spec-теста, build/typecheck, api:check, Prettier и scoped Ruff. Исправлены неоднозначный draft selector и гонка очистки cache при logout; auth assertions сохранены. Доказательства и границы — `docs/SESSION_HANDOFF.md`.
 - Зависимости: S3b, S4b, S5b.
 
 ### S6b — График, честные состояния, доступность · M

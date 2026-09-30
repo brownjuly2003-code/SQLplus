@@ -1,0 +1,340 @@
+"""Publish acceptance reports through the real S4b API, without row links."""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import timedelta
+
+import psycopg
+from fastapi.testclient import TestClient
+from pgutil import require_postgres
+from psycopg.conninfo import conninfo_to_dict
+from psycopg.types.json import Jsonb
+from sqlplus.app import create_app
+from sqlplus.loop import loop_factory
+from test_targets_s2c2 import _northwind_password
+
+SALES = """SELECT date_trunc('month', o.order_date)::date AS month,
+c.category_id AS category_id, c.category_name AS category_name,
+SUM(od.quantity)::integer AS units,
+SUM(od.unit_price * od.quantity * (1 - od.discount))::numeric(14,2) AS sales_amount,
+COUNT(DISTINCT o.order_id)::integer AS order_count
+FROM orders AS o JOIN order_details AS od ON od.order_id = o.order_id
+JOIN products AS p ON p.product_id = od.product_id
+JOIN categories AS c ON c.category_id = p.category_id
+WHERE o.order_date >= :from_date AND o.order_date < :to_date GROUP BY 1, 2, 3"""
+ORDERS = """SELECT o.order_id AS order_id, o.order_date AS order_date,
+o.customer_id AS customer_id, o.ship_name AS ship_name,
+o.ship_country AS ship_country, o.freight AS freight,
+SUM(od.unit_price * od.quantity * (1 - od.discount))::numeric(14,2) AS order_sales
+FROM orders AS o JOIN order_details AS od ON od.order_id = o.order_id
+JOIN products AS p ON p.product_id = od.product_id
+WHERE date_trunc('month', o.order_date)::date = :month AND p.category_id = :category_id
+GROUP BY o.order_id, o.order_date, o.customer_id, o.ship_name, o.ship_country, o.freight"""
+LINES = """SELECT od.order_id AS order_id, od.product_id AS product_id,
+p.product_name AS product_name, c.category_name AS category_name,
+od.unit_price AS unit_price, od.quantity AS quantity, od.discount AS discount,
+(od.unit_price * od.quantity * (1 - od.discount))::numeric(14,2) AS line_amount
+FROM order_details AS od JOIN products AS p ON p.product_id = od.product_id
+JOIN categories AS c ON c.category_id = p.category_id
+WHERE od.order_id = COALESCE(:order_id, od.order_id)"""
+
+
+def parameter(name, pg_type, ui_type, default, position, required=True):
+    return {
+        "name": name,
+        "pg_type": pg_type,
+        "ui_type": ui_type,
+        "required": required,
+        "default_value": default,
+        "allowed_values": None,
+        "sensitivity": "none",
+        "position": position,
+    }
+
+
+def seed_reports(url: str) -> None:
+    admin = conninfo_to_dict(require_postgres())
+    os.environ["SQLPLUS_E2E_TARGET_PASSWORD"] = _northwind_password()
+    with psycopg.connect(url) as conn:
+        users = dict(conn.execute("SELECT login, id FROM app_user").fetchall())
+        connections = {}
+        for database in ("northwind", "northwind_100k"):
+            row = conn.execute(
+                "INSERT INTO connection (name, host, port, dbname, username, "
+                "secret_provider, secret_payload) VALUES (%s, %s, %s, %s, "
+                "'northwind_ro', 'env', %s) RETURNING id",
+                (
+                    database,
+                    admin.get("host", "localhost"),
+                    int(admin.get("port", "5432")),
+                    database,
+                    Jsonb({"env_var": "SQLPLUS_E2E_TARGET_PASSWORD"}),
+                ),
+            ).fetchone()
+            connections[database] = str(row[0])
+            conn.execute(
+                "INSERT INTO connection_acl (connection_id, user_id, can_use) "
+                "VALUES (%s, %s, true)",
+                (row[0], users["acc_author"]),
+            )
+
+    with TestClient(
+        create_app(),
+        base_url="https://testserver",
+        backend_options={"loop_factory": loop_factory},
+    ) as client:
+        login = client.post(
+            "/api/v1/auth/login",
+            json={"login": "acc_author", "password": "SQLplus-browser-fixture-2026"},
+        )
+        assert login.status_code == 200, login.text
+        headers = {"X-CSRF-Token": login.json()["csrf_token"]}
+
+        def publish(
+            slug,
+            title,
+            database,
+            sql,
+            parameters,
+            keys,
+            labels,
+            budget=None,
+            publish_revision=True,
+        ):
+            created = client.post(
+                "/api/v1/reports",
+                json={
+                    "connection_id": connections[database],
+                    "slug": slug,
+                    "title": title,
+                    "folder": "Продажи"
+                    if slug == "sales_by_month_category"
+                    else "Эталоны",
+                    "description": f"Описание: {title}",
+                },
+                headers=headers,
+            )
+            assert created.status_code == 201, created.text
+            path = f"/api/v1/reports/{slug}"
+            draft = client.get(path + "/draft").json()
+            body = {
+                "version": draft["version"],
+                "sql_text": sql,
+                "visualization": "table",
+                "chart_config": None,
+                "sort_contract": None,
+                "budget": budget or {},
+                "export_budget": {},
+                "export_allowed": False,
+                "parameters": parameters,
+                "columns": [],
+                "links": [],
+            }
+            saved = client.put(path + "/draft", json=body, headers=headers)
+            assert saved.status_code == 200, saved.text
+            preview = client.post(
+                path + "/preview",
+                json={
+                    "version": saved.json()["version"],
+                    "parameters": {
+                        item["name"]: item["default_value"] for item in parameters
+                    },
+                },
+                headers=headers,
+            )
+            assert preview.status_code == 200, preview.text
+            trailer = json.loads(preview.text.splitlines()[-1])
+            assert trailer["error"] is None, trailer
+            captured = client.get(path + "/draft").json()
+            body["version"] = captured["version"]
+            body["columns"] = [
+                dict(
+                    column,
+                    label=labels.get(column["name"], column["name"]),
+                    sortable=column["name"] != "ship_name",
+                    is_key=column["name"] in keys,
+                    sensitivity="pii" if column["name"] == "ship_name" else "none",
+                )
+                for column in captured["columns"]
+            ]
+            body["sort_contract"] = [
+                {
+                    "column": key,
+                    "direction": "asc",
+                    "nulls": "last",
+                    "tie_breaker": True,
+                }
+                for key in keys
+            ]
+            saved = client.put(path + "/draft", json=body, headers=headers)
+            assert saved.status_code == 200, saved.text
+            sealed = client.post(
+                path + "/seal",
+                json={"version": saved.json()["version"]},
+                headers=dict(headers, **{"Idempotency-Key": f"seal-{slug}"}),
+            )
+            assert sealed.status_code == 201, sealed.text
+            if publish_revision:
+                published = client.post(
+                    path + "/publish",
+                    json={"revision_id": sealed.json()["revision_id"]},
+                    headers=dict(headers, **{"Idempotency-Key": f"publish-{slug}"}),
+                )
+                assert published.status_code == 200, published.text
+            entries = client.get(path + "/acl").json()["entries"]
+            entries.append(
+                {
+                    "role": None,
+                    "user_id": str(users["acc_viewer"]),
+                    "can_view": True,
+                    "can_view_pii": False,
+                    "can_export": False,
+                    "can_edit": False,
+                    "can_publish": False,
+                    "can_manage_acl": False,
+                }
+            )
+            granted = client.put(
+                path + "/acl", json={"entries": entries}, headers=headers
+            )
+            assert granted.status_code == 200, granted.text
+
+        for database, suffix in (("northwind", ""), ("northwind_100k", "_100k")):
+            to_date = "1998-06-01"
+            if suffix:
+                with psycopg.connect(
+                    host=admin.get("host", "localhost"),
+                    port=admin.get("port", "5432"),
+                    user="northwind_ro",
+                    dbname=database,
+                    password=os.environ["SQLPLUS_E2E_TARGET_PASSWORD"],
+                ) as target:
+                    target.execute("SET TRANSACTION READ ONLY")
+                    maximum = target.execute(
+                        "SELECT max(order_date) FROM orders"
+                    ).fetchone()[0]
+                    to_date = (maximum + timedelta(days=1)).isoformat()
+            publish(
+                "sales_by_month_category" + suffix,
+                "Агрегат · ×100k" if suffix else "Продажи по месяцам и категориям",
+                database,
+                SALES,
+                [
+                    parameter("from_date", "date", "date", "1996-07-01", 0),
+                    parameter("to_date", "date", "date", to_date, 1),
+                ],
+                ["month", "category_id"],
+                {
+                    "month": "Месяц",
+                    "category_id": "Код категории",
+                    "category_name": "Категория",
+                    "units": "Штук",
+                    "sales_amount": "Сумма продаж",
+                    "order_count": "Заказов",
+                },
+            )
+            publish(
+                "orders_by_month_category" + suffix,
+                "Заказы за месяц по категории" + (" · ×100k" if suffix else ""),
+                database,
+                ORDERS,
+                [
+                    parameter("month", "date", "date", "1997-07-01", 0),
+                    parameter("category_id", "smallint", "number", 1, 1),
+                ],
+                ["order_id"],
+                {
+                    "order_id": "Заказ",
+                    "order_date": "Дата",
+                    "ship_name": "Грузополучатель",
+                },
+            )
+            publish(
+                "order_lines" + suffix,
+                "Строки заказа" + (" · ×100k" if suffix else ""),
+                database,
+                LINES,
+                [parameter("order_id", "integer", "number", None, 0, required=False)],
+                ["order_id", "product_id"],
+                {
+                    "order_id": "Заказ",
+                    "product_id": "Товар",
+                    "product_name": "Название",
+                    "category_name": "Категория",
+                    "unit_price": "Цена",
+                    "quantity": "Количество",
+                    "discount": "Скидка",
+                    "line_amount": "Сумма",
+                },
+            )
+        publish(
+            "byte_lines",
+            "Короткие страницы",
+            "northwind",
+            LINES,
+            [parameter("order_id", "integer", "number", None, 0, required=False)],
+            ["order_id", "product_id"],
+            {},
+            {"byte_cap": 4096, "row_cap": 150},
+        )
+        publish(
+            "cell_only",
+            "Длинная ячейка",
+            "northwind",
+            "SELECT 1::integer AS id, repeat('x', 1000)::text AS note",
+            [],
+            ["id"],
+            {},
+            {"cell_cap": 128},
+        )
+        publish(
+            "slow_query",
+            "Таймаут запроса",
+            "northwind",
+            "SELECT 1::integer AS id FROM (SELECT pg_sleep(:delay)) AS delay",
+            [parameter("delay", "numeric", "number", "0", 0)],
+            ["id"],
+            {},
+            {"timeout_ms": 100},
+        )
+        publish(
+            "parameter_types",
+            "Типы параметров",
+            "northwind",
+            "SELECT 1::integer AS id, CAST(:text AS text) AS text_value, "
+            "CAST(:enabled AS boolean) AS enabled, CAST(:amount AS numeric) AS amount, "
+            "CAST(:large AS bigint) AS large, CAST(:at AS timestamptz) AS at, "
+            "CAST(:identifier AS uuid) AS identifier, CAST(:choice AS text) AS choice",
+            [
+                parameter("text", "text", "text", "Продажи", 0, required=False),
+                parameter("enabled", "boolean", "boolean", True, 1, required=False),
+                parameter("amount", "numeric", "number", "1.25", 2, required=False),
+                parameter("large", "bigint", "number", "9223372036854775807", 3),
+                parameter("at", "timestamptz", "datetime", "2026-09-30T12:00:00Z", 4),
+                parameter(
+                    "identifier",
+                    "uuid",
+                    "text",
+                    "abcdef00-0000-0000-0000-000000000000",
+                    5,
+                ),
+                dict(
+                    parameter("choice", "text", "text", "é", 6),
+                    allowed_values=["é", "東京"],
+                ),
+            ],
+            ["id"],
+            {},
+        )
+        publish(
+            "draft_control",
+            "Контроль публикации",
+            "northwind",
+            "SELECT 1::integer AS id",
+            [],
+            ["id"],
+            {},
+            publish_revision=False,
+        )

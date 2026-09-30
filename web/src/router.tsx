@@ -1,10 +1,9 @@
-import { useEffect, useRef } from 'react'
+import { lazy, Suspense } from 'react'
 import { QueryClient, queryOptions } from '@tanstack/react-query'
 import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
-  Link,
   notFound,
   Outlet,
   redirect,
@@ -30,6 +29,16 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { HomePage } from '@/pages/home'
 import { LoginPage } from '@/pages/login'
 import { ResultPage } from '@/pages/result'
+import {
+  parseSearch,
+  reportSearch,
+  stringifySearch,
+  validateRevisionSearch,
+} from '@/lib/report-state'
+
+const ReportPage = lazy(() =>
+  import('@/pages/report').then((module) => ({ default: module.ReportPage })),
+)
 
 captureResetToken()
 export const queryClient = new QueryClient({
@@ -176,13 +185,14 @@ const forbiddenRoute = createRoute({
 const reportRoute = createRoute({
   getParentRoute: () => authenticated,
   path: '/r/$slug',
-  validateSearch: noSearch,
+  validateSearch: reportSearch,
+  staleTime: Infinity,
   beforeLoad: ({ params }) => {
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(params.slug)) throw notFound()
   },
-  loader: async ({ params, context, abortController }) => {
+  loader: async ({ params, context, abortController, location }) => {
     try {
-      return await context.queryClient.fetchQuery({
+      const view = await context.queryClient.fetchQuery({
         queryKey: ['report', context.user.user_id, params.slug],
         queryFn: ({ signal }) =>
           api.report(
@@ -190,6 +200,9 @@ const reportRoute = createRoute({
             AbortSignal.any([signal, abortController.signal]),
           ),
       })
+      if (view.revision)
+        validateRevisionSearch(reportSearch(location.search), view.revision)
+      return view
     } catch (error) {
       if (
         error instanceof ApiError &&
@@ -201,26 +214,24 @@ const reportRoute = createRoute({
       throw error
     }
   },
-  component: ReportPlaceholder,
+  component: ReportScreen,
 })
 
-function ReportPlaceholder() {
+function ReportScreen() {
   const view = reportRoute.useLoaderData()
-  const ref = useRef<HTMLHeadingElement>(null)
-  useEffect(() => {
-    ref.current?.focus()
-  }, [view.report.report_id])
+  const search = reportRoute.useSearch()
+  const navigate = reportRoute.useNavigate()
+  if (view.revision) validateRevisionSearch(search, view.revision)
   return (
-    <div className="page-heading">
-      <span className="eyebrow">{view.report.folder || 'ОТЧЁТ'}</span>
-      <h1 ref={ref} tabIndex={-1}>
-        {view.report.title}
-      </h1>
-      <p className="muted">Экран отчёта ещё не реализован.</p>
-      <Button asChild variant="outline">
-        <Link to="/">В каталог</Link>
-      </Button>
-    </div>
+    <Suspense fallback={<Pending />}>
+      <ReportPage
+        view={view}
+        search={search}
+        onNavigate={(next, replace) => {
+          void navigate({ search: next, replace })
+        }}
+      />
+    </Suspense>
   )
 }
 
@@ -256,6 +267,8 @@ const adminRoute = createRoute({
 })
 
 export const router = createRouter({
+  parseSearch,
+  stringifySearch,
   routeTree: rootRoute.addChildren([
     loginRoute,
     authenticated.addChildren([

@@ -42,9 +42,10 @@ export function UserMenu({ user }: { user: User }) {
     try {
       await api.logout(confirm === 'all')
       clearSession()
+      queryClient.setQueryData(['auth', 'me'], null)
+      await router.navigate({ to: '/login', replace: true })
       queryClient.clear()
       setConfirm(null)
-      await router.navigate({ to: '/login', replace: true })
     } catch (caught) {
       setError(caught)
     } finally {
