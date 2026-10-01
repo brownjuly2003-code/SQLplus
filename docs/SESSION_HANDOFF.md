@@ -1,7 +1,41 @@
 # SQLplus — текущая передача
 
 Обновлено 2026-10-01. S6b принят: график, семь состояний, WCAG и M-FIRST Windows.
-База S6b — `a0fb8f9`, ветка `main`; до начала gate дерево было чистым.
+S7a (редактор автора) идёт через MyFlow: S7a0 закоммичен, S7a1 прошёл ревью
+и ждёт зелёного полного gate. Ветка `main`; база S6b — `a0fb8f9`.
+
+## S7a: состояние и продолжение
+
+- S7a0 — `90fc167`. Playwright в gate не пишет tracked-файлы: скриншоты и
+  M-FIRST JSON только с `SQLPLUS_UPDATE_SCREENSHOTS=1` /
+  `SQLPLUS_UPDATE_EVIDENCE=1`. Таймауты 15/90/180 с, queue-тест держит запрос
+  через `page.route` и берёт CSRF страницы.
+- `f40ead8`: `tools/web_gate.py e2e` сначала собирает `web/dist`; раньше
+  focused-спеки быстрого gate шли на устаревшем бандле.
+- S7a1 — в рабочем дереве, не закоммичен: `/authoring/new`, `/authoring/$slug`,
+  CodeMirror 6 в open shadow root (CSP `style-src 'self'`), Save/Ctrl+S,
+  диалог конфликта версий, подтверждение ухода с несохранёнными изменениями,
+  вкладки в URL. Slug `new` в любом регистре зарезервирован: API 400,
+  [API](API.md), [authoring spec](specs/authoring.md). Ревью Codex: 4 находки
+  исправлены, второй проход — 0 новых. Быстрый gate зелёный.
+- Полный gate S7a1 дважды красный только из-за нагрузки машины (свободно
+  меньше 3 ГБ RAM): в каждой попытке падали разные timing-тесты — Argon2-логин
+  503, statement timeout 5 с на 101k-target, p95 M-FIRST. Зелёными были
+  1412–1413 тестов. Бюджет перезапуска шагов поднят: `gate.rerun_failed=2`.
+
+Продолжение из корня репозитория,
+`MF = python C:/Users/uedom/.claude/skills/myflow_new/scripts/myflow_new.py`:
+
+1. Освободить машину (от 6 ГБ свободной RAM, без чужих тяжёлых прогонов),
+   затем `$MF gate --full --detach` и дождаться результата `$MF job wait <id>`.
+2. Gate зелёный → закоммитить файлы S7a1 из `git status` с текстом
+   `.myflow/orchestrator/S7a1-commit.txt`; заменить строку evidence в
+   `.myflow/summary-S7a1.md`; `$MF attach-commit S7a1 --summary-file
+   .myflow/summary-S7a1.md`; `git push`.
+3. `$MF next` → S7a2 (параметры и Preview), писатель `sol-high`:
+   `$MF writer --task S7a2 --prompt .myflow/writer/S7a2.md --detach`.
+   Detail S7a2 уже содержит уроки S7a0/S7a1 и `false_reject_risk`;
+   scope для двух общих fixtures выдан заранее.
 
 ## Реализовано
 
@@ -92,7 +126,7 @@ incomplete, новые checks или выход фокуса делают тес
 
 ## Следующий атомарный этап
 
-Следующий слайс — S7a (редактор автора); в этом продолжении он не начат.
+Следующий шаг — полный gate и коммит S7a1, затем S7a2–S7a5 (раздел выше).
 ×1M и iMac остаются S13/S15, их показатели не проверены. Cap 500; пользователь
 снял прежний лимит 5/5 проверок. Drill/export/admin позднее, `/ask` скрыт.
 Production deployment не настроен: CSP/HSTS доказаны на Vite preview;
@@ -102,4 +136,5 @@ Production deployment не настроен: CSP/HSTS доказаны на Vite
 Node 24.21.0 в `.tools/node-v24.21.0-win-x64`. Fixture создаёт и удаляет только
 guarded `sqlplus_test_*`, Northwind читает через `northwind_ro`. При аварии — из `web/`
 `node scripts/e2e-api.mjs --cleanup`. API и браузерные тесты запускать
-последовательно. В этом этапе Grok, MyFlow, агенты, push и deploy не использовались.
+последовательно. В S6b Grok, MyFlow, агенты, push и deploy не использовались;
+S7a идёт через MyFlow с писателем sol (Codex), коммиты пушатся.
