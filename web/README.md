@@ -1,13 +1,15 @@
 # SQLplus web
 
-Интерфейс S5a/S5b и экран отчёта S6a: вход, оболочка, темы light/dark/system, поиск отчётов
+Интерфейс S5a/S5b и экран отчёта S6a/S6b: вход, оболочка, темы light/dark/system, поиск отчётов
 через Ctrl+K, мобильная навигация, подтверждение выхода и страницы 403/404.
 Каталог включает папки, debounced поиск, статусы и курсорную пагинацию;
 фильтры сохраняются в URL. Reset flow проверен для anonymous и active session,
 истёкшей и повторной ссылки. Каталог и маршрут отчёта используют настоящий API и его ACL.
 Отчёт строит форму по metadata, загружает NDJSON в AG Grid Community Infinite
 Row Model и сохраняет параметры, сортировку и позицию в canonical URL.
-Приёмка S6a ещё открыта: актуальный результат — в [передаче](../docs/SESSION_HANDOFF.md).
+ECharts строит bar/line-график по уже загруженным строкам; таблица доступна
+при ошибке графика. Форматирование сохраняет точность bigint/numeric.
+S6b принят: актуальные доказательства — в [передаче](../docs/SESSION_HANDOFF.md).
 
 Стек закреплён в `package.json` и `package-lock.json`: Node 24.21+, Vite 8.3.0,
 React 19.2.8, TypeScript 6.0.3 strict, Tailwind 4.3.3, shadcn/ui,
@@ -62,8 +64,9 @@ npm test
 
 Playwright открывает видимый Chromium, запускает настоящий API на 8765 и
 собранный интерфейс на 4173. Нужен настроенный локальный PostgreSQL 16, как
-для API-тестов. Fixture создаёт отдельную базу с проверяемым именем
-`sqlplus_test_*` и удаляет её после прогона. Отчётные fixtures читают
+для API-тестов. Fixture создаёт две базы с проверяемыми именами `sqlplus_test_*`
+и удаляет обе после прогона: метаданные и изолированный target для drift/queue.
+Отчётные fixtures читают
 `northwind` и `northwind_100k` через `northwind_ro`; эти источники не изменяются.
 Нужны их локальные подключения из backend acceptance-окружения.
 Порты 8765 и 4173 должны быть доступны. Рабочий preview на 4173 переиспользуется.
@@ -72,12 +75,13 @@ Playwright открывает видимый Chromium, запускает нас
 
 Тесты проверяют настоящие сессии и cookie, CSRF после reload, logout-all,
 безопасные redirect, очистку cache при 401, ACL-поиск, темы и клавиатуру.
-Набор включает 63 теста: в том числе папки за первой страницей, фильтры и Back,
+Набор включает 81 тест: в том числе папки за первой страницей, фильтры и Back,
 сохранение видимых строк при пагинации после cold reload, пустые состояния,
 schema drift и reset success/expiry/replay с очисткой fragment/cache/CSRF.
-22 проверки отчёта покрывают metadata, wire types, URL/new tab/reload/Back,
+40 проверок отчёта покрывают metadata, wire types, URL/new tab/reload/Back,
 сортировку и abort, короткие byte-pages, row/cell caps, NDJSON trailer,
-PII masking, ACL/CSRF, draft/publication и доступность в трёх layouts.
+PII masking, ACL/CSRF, draft/publication, графики/formats, семь отдельных
+состояний, M-FIRST и доступность в трёх layouts.
 Axe проверяет все WCAG 2.2 A/AA нарушения и сохраняет полный JSON аудита
 в `web/test-results/` и attachments Playwright. Для `aria-hidden-focus` / `focusable-modal-open`
 тест явно проверяет Tab/Shift+Tab и попытку фокусировки каждого найденного
@@ -86,8 +90,17 @@ Axe проверяет все WCAG 2.2 A/AA нарушения и сохраня
 Текущие скриншоты каталога сохраняются в `docs/img/s5b-catalog-{light,dark,mobile}.png`;
 скриншоты S5a остаются в `docs/img/s5a-shell-{light,dark,mobile}.png`.
 Экран отчёта — `docs/img/s6a-report-{light,dark,mobile}.png`.
+График — `docs/img/s6b-report-{light,dark,mobile}.png`.
 
-## Границы S6a
+M-FIRST ×100k можно повторить отдельно: `npm test -- tests/report-performance.spec.ts`.
+Логин выполнен до таймера; 3 прогрева отбрасываются, затем берутся 20 замеров.
+Клиент: `performance.now()` от `page.goto` до видимой data cell;
+сервер: terminal `run.duration_ms` первого view с offset=0. Между прогонами
+проверяется отсутствие running/queued run. Windows p95: 622 мс ≤1000 у клиента,
+35 мс ≤300 у сервера. Выборка, железо, версии и hashes исходников —
+[JSON evidence](../docs/evidence/s6b-m-first-windows-100k.json).
+
+## Границы S6a/S6b
 
 Главная страница показывает доступный каталог. После reload URL с cursor
 начинает с указанной страницы; «Показать ещё» сохраняет её и добавляет следующие.
@@ -95,8 +108,9 @@ Axe проверяет все WCAG 2.2 A/AA нарушения и сохраня
 меньший бюджет ревизии учитывается. Короткие страницы добираются без пропусков;
 row cap и cell-only truncation завершают подгрузку. Пустая выборка, неверный
 параметр, таймаут и отсутствие прав имеют отдельные состояния.
-Chart schema, семь состояний и p95 относятся к S6b; drill, редактор,
-экспорт и администрирование — к последующим этапам.
+Закрытая chart schema, семь состояний и p95 ×100k Windows проверены в S6b.
+Drill, редактор, экспорт и администрирование — последующие этапы;
+×1M и iMac проверяются в S13/S15.
 Раздел `/ask` скрыт до реализации опционального NL-трека.
 
 CSRF и reset token хранятся только в памяти; в localStorage записывается тема.

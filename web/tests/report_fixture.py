@@ -8,7 +8,7 @@ from datetime import timedelta
 
 import psycopg
 from fastapi.testclient import TestClient
-from pgutil import require_postgres
+from pgutil import NAME_RE, require_postgres
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.types.json import Jsonb
 from sqlplus.app import create_app
@@ -54,9 +54,16 @@ def parameter(name, pg_type, ui_type, default, position, required=True):
     }
 
 
-def seed_reports(url: str) -> None:
+def seed_reports(url: str, target_url: str) -> None:
     admin = conninfo_to_dict(require_postgres())
     os.environ["SQLPLUS_E2E_TARGET_PASSWORD"] = _northwind_password()
+    target_name = conninfo_to_dict(target_url)["dbname"]
+    if not NAME_RE.fullmatch(target_name):
+        raise RuntimeError("refusing target setup outside sqlplus_test_* guard")
+    with psycopg.connect(target_url) as target:
+        target.execute("CREATE TABLE s6b_drift (id integer PRIMARY KEY, value text)")
+        target.execute("INSERT INTO s6b_drift VALUES (1, '1')")
+        target.execute("GRANT SELECT ON s6b_drift TO northwind_ro")
     with psycopg.connect(url) as conn:
         users = dict(conn.execute("SELECT login, id FROM app_user").fetchall())
         connections = {}
@@ -79,6 +86,25 @@ def seed_reports(url: str) -> None:
                 "VALUES (%s, %s, true)",
                 (row[0], users["acc_author"]),
             )
+        row = conn.execute(
+            "INSERT INTO connection (name, host, port, dbname, username, "
+            "secret_provider, secret_payload, max_concurrency, default_budget) "
+            "VALUES ('s6b_states', %s, %s, %s, 'northwind_ro', 'env', %s, 1, %s) "
+            "RETURNING id",
+            (
+                admin.get("host", "localhost"),
+                int(admin.get("port", "5432")),
+                target_name,
+                Jsonb({"env_var": "SQLPLUS_E2E_TARGET_PASSWORD"}),
+                Jsonb({"queue_timeout_ms": 100}),
+            ),
+        ).fetchone()
+        connections["s6b_states"] = str(row[0])
+        conn.execute(
+            "INSERT INTO connection_acl (connection_id, user_id, can_use) "
+            "VALUES (%s, %s, true)",
+            (row[0], users["acc_author"]),
+        )
 
     with TestClient(
         create_app(),
@@ -383,6 +409,33 @@ def seed_reports(url: str) -> None:
                 "enabled": {"kind": "boolean"},
                 "at": {"kind": "datetime"},
             },
+        )
+        publish(
+            "state_drift",
+            "Изменение схемы",
+            "s6b_states",
+            "SELECT id, value FROM s6b_drift",
+            [],
+            ["id"],
+            {},
+        )
+        publish(
+            "state_queue",
+            "Занятая очередь",
+            "s6b_states",
+            "SELECT 1::integer AS id FROM (SELECT pg_sleep(:delay)) AS delay",
+            [parameter("delay", "numeric", "number", "0", 0)],
+            ["id"],
+            {},
+        )
+        publish(
+            "state_acl",
+            "Проверка доступа",
+            "northwind",
+            "SELECT 1::integer AS id",
+            [],
+            ["id"],
+            {},
         )
         publish(
             "draft_control",

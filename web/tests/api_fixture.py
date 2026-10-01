@@ -166,15 +166,20 @@ def seed(url: str, master: bytes) -> None:
 if "--cleanup" in sys.argv:
     if STATE.exists():
         state = json.loads(STATE.read_text(encoding="utf-8"))
-        if not NAME_RE.fullmatch(state["name"]):
+        names = [state["name"], *([state["target_name"]] if "target_name" in state else [])]
+        if not all(NAME_RE.fullmatch(name) for name in names):
             raise RuntimeError("refusing cleanup outside sqlplus_test_* guard")
         with psycopg.connect(state["admin_url"], autocommit=True) as conn:
-            _drop_database(conn, state["name"])
+            for name in names:
+                _drop_database(conn, name)
         STATE.unlink()
         RESET_LINKS.unlink(missing_ok=True)
 else:
     admin_url = require_postgres()
-    with throwaway_database(admin_url) as url:
+    with (
+        throwaway_database(admin_url) as url,
+        throwaway_database(admin_url) as target_url,
+    ):
         os.environ["SQLPLUS_DATABASE_URL"] = url
         master = secrets.token_bytes(32)
         os.environ["SQLPLUS_SECRET_KEY"] = (
@@ -182,11 +187,15 @@ else:
         )
         upgrade_head()
         seed(url, master)
-        seed_reports(url)
+        seed_reports(url, target_url)
         STATE.parent.mkdir(exist_ok=True)
         STATE.write_text(
             json.dumps(
-                {"name": conninfo_to_dict(url)["dbname"], "admin_url": admin_url}
+                {
+                    "name": conninfo_to_dict(url)["dbname"],
+                    "target_name": conninfo_to_dict(target_url)["dbname"],
+                    "admin_url": admin_url,
+                }
             ),
             encoding="utf-8",
             newline="\n",

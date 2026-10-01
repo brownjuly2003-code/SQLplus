@@ -1,6 +1,6 @@
 # SQLplus — текущая передача
 
-Обновлено 2026-10-01. S6a принят; schema gate и график/formats S6b проверены.
+Обновлено 2026-10-01. S6b принят: график, семь состояний, WCAG и M-FIRST Windows.
 База S6b — `a0fb8f9`, ветка `main`; до начала gate дерево было чистым.
 
 ## Реализовано
@@ -25,17 +25,15 @@
   type/x/y/series/stacked, bar/line; explicit format kinds и type compatibility.
   PUT, seal и Git import запрещают unknown keys, hidden/sensitive columns
   и nonnumeric y. Seal: 422 sql_rejected / seal.invalid_presentation.
-- PUT requestBody описан в OpenAPI; вложенные definitions перенесены в
-  components/schemas. Все refs/discriminator mappings разрешимы.
-- API, SCREENS, CONTRACTS_INDEX, authoring spec и REF fixtures согласованы.
-  REF-1 и _100k имеют canonical bar config; REF-2/3 и их копии — null.
+- OpenAPI requestBody/refs/discriminators, SCREENS, API, authoring spec
+  и fixtures согласованы. REF-1/_100k: bar config; REF-2/3 и копии: null.
 
 - 85 draft/seal/Git, 24 create/preview, 124 contract/spec, 3 metadata browser
   checks прошли; behavioral red: 62 failed / 15 passed. Build, api:check и
   Prettier прошли. Старый BLE001 `app.py` подтверждён на HEAD; scoped Ruff
   использовал per-file ignore. Полный backend gate не запускался.
 
-## График/formats S6b — свежая проверка
+## График/formats S6b — локальный коммит `bce9c5f`
 
 - ECharts 6.1.0 lazy chunk; bar/line и stacking только по закрытому mapping.
   Canvas/richText tooltip сохраняет wire text; callbacks/HTML из metadata нет.
@@ -55,16 +53,24 @@
   legend сверху без overlap; sticky header наверху; 390×844 без page overflow.
   Три chart axe audits: violations/incomplete пусты; CSP/keyboard checks pass.
 
-## Ранее принятый S6a
+## Приёмка S6b — свежая проверка
 
-S6a: 63/63 Playwright (22 report checks) и 122 contract/spec tests;
-build/typecheck, api:check, Prettier, scoped Ruff. Проверены wire types,
-PII masking, caps/abort, URL new tab/Back/reload, четыре исхода и ACL/CSRF,
-keyboard и три axe-аудита отчёта. Полный backend gate не запускался.
-
-Скриншоты `docs/img/s6a-report-{light,dark,mobile}.png` визуально проверены:
-обе темы, иконки сортировки и 390×844 без page overflow. Снимки S5b, пересозданные
-общим набором, исключаются из scoped коммита S6a.
+- `npm test -- --global-timeout 420000`: **81 passed**, exit 0, 242,83 с.
+  Каталог, auth/reset, URL/grid, charts, keyboard и все WCAG A/AA audits pass.
+- `report-results.spec.ts`: семь отдельных состояний — empty, truncated,
+  timeout, denied, invalid_parameter, schema_drift, queue_timeout.
+  Drift/queue используют второй guarded `sqlplus_test_*`; ACL восстанавливается.
+  Исправлен текст `run.queue_timeout` по SCREENS после красного browser test.
+- `report-performance.spec.ts`: M-FIRST ×100k Windows, `acc_viewer` до таймера,
+  пустой order_id, default PK sort; 3 прогрева +20, nearest-rank 19-е значение.
+  Baseline: **101 285** order_details, PostgreSQL 16.15, `northwind_ro`, read-only.
+  **Клиент p95 621,8212 мс ≤1000; сервер p95 35 мс ≤300.** Сервер — terminal
+  `GET run.duration_ms` первого view offset=0; между прогонами active_runs=0.
+  Выборка/железо/версии/SHA256 — [JSON](evidence/s6b-m-first-windows-100k.json).
+- Build/typecheck, `format:check`, `api:check`, Ruff трёх fixtures прошли.
+  Новые light/dark/mobile captures просмотрены; overlap/page overflow нет.
+  Служебные пересозданные PNG исключаются из коммита. Полный backend gate
+  в этом продолжении не запускался; старые backend evidence — выше и в архиве.
 
 ## Журнал axe incomplete
 
@@ -86,12 +92,9 @@ incomplete, новые checks или выход фокуса делают тес
 
 ## Следующий атомарный этап
 
-S6b: семь отдельных state tests (`ACCEPTANCE.md` UI-6), затем M-FIRST
-×100k Windows (§7.6: 3 warmups + 20, nearest-rank p95 ≤1000/300 мс).
-Для drift/queue использовать guarded fixture target и отдельный connection,
-не менять Northwind/канонические connections. Весь S6b ещё открыт. Cap 500;
-пользователь снял прежний лимит 5/5 проверок. Drill/editor/export/admin
-позднее, `/ask` скрыт.
+Следующий слайс — S7a (редактор автора); в этом продолжении он не начат.
+×1M и iMac остаются S13/S15, их показатели не проверены. Cap 500; пользователь
+снял прежний лимит 5/5 проверок. Drill/export/admin позднее, `/ask` скрыт.
 Production deployment не настроен: CSP/HSTS доказаны на Vite preview;
 проверка реального HTTPS входит в последующие deployment/security гейты.
 

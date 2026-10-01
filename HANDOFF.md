@@ -1,18 +1,19 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-10-01. S6a принят; schema gate и график/formats S6b проверены. Актуальная передача — [docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md); архив ниже описывает прежние этапы.
+Обновлено 2026-10-01. S6b принят: график, семь состояний, WCAG и M-FIRST ×100k Windows. Актуальная передача — [docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md); архив ниже описывает прежние этапы.
 
 ## Проверенное состояние
 
 - База S6b — `a0fb8f9`, ветка `main`. До schema gate рабочее дерево было чистым.
 - `web/`: metadata-driven форма, AG Grid Infinite Row Model, canonical URL, sort/abort, caps и состояния; S5a/S5b foundation сохранён.
-- Build/typecheck, api:check, Prettier и scoped Ruff прошли. Полный Playwright: 63 passed; контрактные/spec-тесты: 122 passed. Скриншоты light/dark/mobile визуально проверены.
+- Build/typecheck, api:check, Prettier и scoped Ruff прошли. Полный Playwright: 81 passed, exit 0, 242,83 с. Скриншоты light/dark/mobile визуально проверены.
 - S6b gate: closed presentation при PUT/seal/Git import; OpenAPI refs и generated types согласованы. Свежие проверки: 85 draft/seal/Git, 124 contract/spec, 24 create/preview, 3 browser metadata; exit 0. Ruff имеет старый BLE001 в app.py, scoped check выполнен с per-file ignore.
-- График/formats S6b: 32 scoped Playwright tests, build/typecheck, api:check, Prettier и Ruff fixture прошли. Light/dark/mobile screenshots проверены; chart axe violations/incomplete пусты.
+- График/formats, keyboard и семь отдельных состояний проверены общим набором; chart axe violations/incomplete пусты. Drift/queue используют отдельный guarded target.
+- M-FIRST ×100k: 101 285 строк, 3 прогрева +20, nearest-rank p95 клиента 622 мс ≤1000 и сервера 35 мс ≤300. Выборка и provenance — `docs/evidence/s6b-m-first-windows-100k.json`.
 
 ## Следующий слайс
 
-S6b: семь отдельных state tests, включая schema drift и очередь на изолированной fixture, затем p95 ×100k Windows. Весь S6b ещё открыт. Пользователь снял прежний лимит 5/5; cap 500 и остальные scoped/verification правила действуют.
+Следующий слайс по плану — S7a; в этом продолжении он не начат. ×1M и iMac относятся к S13/S15. Пользователь снял прежний лимит 5/5; cap 500 и остальные scoped/verification правила действуют.
 
 Локальный PostgreSQL 16 и read-only Northwind обязательны для отчётных тестов. Node 24 используется из `.tools/`, системный Node 22 сохранён. Push и deployment не выполнялись. Состояние старого MyFlow не является текущей очередью.
 
