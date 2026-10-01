@@ -27,7 +27,7 @@ export type Column = {
   name: string
   pg_type: string
   label: string
-  format: Record<string, unknown> | null
+  format: ColumnFormat | null
   visible: boolean
   sortable: boolean
   is_key: boolean
@@ -37,6 +37,8 @@ export type Column = {
 export type Revision = {
   revision_id: string
   revision_no: number
+  visualization: 'table' | 'chart'
+  chart_config: ChartConfig | null
   parameters: Parameter[]
   columns: Column[]
   sort_contract: (Sort & { tie_breaker: boolean })[]
@@ -48,3 +50,9 @@ export type RunBody = {
   offset: number
   page_size: number
 }
+import type { components } from './generated'
+
+export type ChartConfig = components['schemas']['ChartConfig']
+export type ColumnFormat =
+  | components['schemas']['PlainFormat']
+  | components['schemas']['NumericFormat']

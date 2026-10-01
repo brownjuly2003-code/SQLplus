@@ -16,6 +16,7 @@ import {
   type GridResult,
 } from '@/lib/report-data'
 import type { ReportSearch } from '@/lib/report-state'
+import { formatCell } from '@/lib/report-presentation'
 
 ModuleRegistry.registerModules([AllCommunityModule])
 const rowHeight = 34
@@ -79,11 +80,10 @@ export function ReportGrid({
           column.pg_type === 'text' || column.pg_type === 'varchar' ? 200 : 150,
         valueGetter: (params) => params.data?.values[index],
         valueFormatter: (params) =>
-          params.value === null || params.value === undefined
-            ? '—'
-            : typeof params.value === 'object'
-              ? JSON.stringify(params.value)
-              : String(params.value),
+          formatCell(
+            params.value,
+            params.data?.truncated_cells.includes(index) ? null : column.format,
+          ),
         cellRenderer: (params: { data?: DataRow; valueFormatted?: string }) => (
           <span
             className={

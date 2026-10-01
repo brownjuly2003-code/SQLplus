@@ -1,16 +1,30 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react'
 import { Link } from '@tanstack/react-router'
-import { ArrowLeft, Play, Table2 } from 'lucide-react'
+import { ArrowLeft, ChartColumn, Play, Table2 } from 'lucide-react'
 import type { ReportView } from '@/api/client'
 import type { Parameter, Scalar } from '@/api/report-types'
 import { encodeState, wireValid, type ReportSearch } from '@/lib/report-state'
 import { FormError } from '@/lib/messages'
-import type { GridResult } from '@/lib/report-data'
+import type { DataRow, GridResult } from '@/lib/report-data'
 import { ReportGrid } from '@/components/report-grid'
 import { StatusMessage } from '@/components/status-message'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+
+const ReportChart = lazy(() =>
+  import('@/components/report-chart').then((module) => ({
+    default: module.ReportChart,
+  })),
+)
 
 function display(parameter: Parameter, value: Scalar) {
   return value === null
@@ -52,10 +66,22 @@ export function ReportPage({
   const [formError, setFormError] = useState<unknown>(null)
   const [runError, setRunError] = useState<unknown>(null)
   const [result, setResult] = useState<GridResult | null>(null)
+  const [chartRows, setChartRows] = useState<DataRow[]>([])
+  const [showChart, setShowChart] = useState(
+    revision?.visualization === 'chart',
+  )
+  const columns = useMemo(
+    () =>
+      (revision?.columns ?? [])
+        .filter((column) => column.visible)
+        .sort((a, b) => a.position - b.position),
+    [revision],
+  )
   const [execution, setExecution] = useState(0)
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     heading.current?.focus()
+    setShowChart(revision?.visualization === 'chart')
   }, [report.report_id])
   useEffect(() => {
     setDraft(fields())
@@ -64,6 +90,7 @@ export function ReportPage({
   useEffect(() => {
     setRunError(null)
     setResult(null)
+    setChartRows([])
   }, [identity])
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -97,6 +124,7 @@ export function ReportPage({
     setFormError(null)
     setRunError(null)
     setResult(null)
+    setChartRows([])
     if (encodeState(params) === paramsKey && !(search.offset ?? 0))
       setExecution((value) => value + 1)
     onNavigate({
@@ -226,6 +254,51 @@ export function ReportPage({
             </Button>
           </form>
           {formError !== null && <StatusMessage error={formError} />}
+          {revision.chart_config && (
+            <div
+              className="report-view-switch"
+              role="group"
+              aria-label="Вид отчёта"
+            >
+              <Button
+                type="button"
+                variant={showChart ? 'outline' : 'secondary'}
+                aria-pressed={!showChart}
+                onClick={() => setShowChart(false)}
+              >
+                <Table2 size={15} aria-hidden="true" />
+                Таблица
+              </Button>
+              <Button
+                type="button"
+                variant={showChart ? 'secondary' : 'outline'}
+                aria-pressed={showChart}
+                onClick={() => setShowChart(true)}
+              >
+                <ChartColumn size={15} aria-hidden="true" />
+                График
+              </Button>
+            </div>
+          )}
+          {showChart &&
+            revision.chart_config &&
+            ready &&
+            runError === null &&
+            result && (
+              <Suspense fallback={<p role="status">Подготовка графика…</p>}>
+                <ReportChart
+                  config={revision.chart_config}
+                  columns={columns}
+                  rows={chartRows}
+                  partial={
+                    !result.terminal ||
+                    result.completeness === 'truncated' ||
+                    (search.offset ?? 0) > 0 ||
+                    chartRows.some((row) => row.truncated_cells.length > 0)
+                  }
+                />
+              </Suspense>
+            )}
           <div className="report-table-heading">
             <h2>
               <Table2 size={17} aria-hidden="true" />
@@ -241,6 +314,7 @@ export function ReportPage({
                 onClick={() => {
                   setRunError(null)
                   setResult(null)
+                  setChartRows([])
                   setExecution((value) => value + 1)
                 }}
               >
@@ -260,6 +334,7 @@ export function ReportPage({
               onSort={(sort) => {
                 setRunError(null)
                 setResult(null)
+                setChartRows([])
                 onNavigate({
                   ...search,
                   sort: sort.length ? sort : undefined,
@@ -269,13 +344,23 @@ export function ReportPage({
               onOffset={(offset) =>
                 onNavigate({ ...search, offset: offset || undefined }, true)
               }
-              onResult={(value) =>
+              onResult={(value) => {
+                if (revision.chart_config)
+                  setChartRows((current) => {
+                    const loaded = new Map(
+                      current.map((row) => [row.index, row]),
+                    )
+                    for (const row of value.rows) loaded.set(row.index, row)
+                    return [...loaded.values()].sort(
+                      (a, b) => a.index - b.index,
+                    )
+                  })
                 setResult((current) =>
                   !current || value.end >= current.end
                     ? value
                     : { ...current, loadedCount: value.loadedCount },
                 )
-              }
+              }}
               onError={setRunError}
             />
           )}

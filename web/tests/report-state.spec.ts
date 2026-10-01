@@ -54,6 +54,8 @@ test('S6a codec: revision budget rejects offsets at the real view cap', () => {
   const revision: Revision = {
     revision_id: 'test',
     revision_no: 1,
+    visualization: 'table',
+    chart_config: null,
     parameters: [],
     columns: [],
     sort_contract: [],

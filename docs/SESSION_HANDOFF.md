@@ -1,6 +1,6 @@
 # SQLplus — текущая передача
 
-Обновлено 2026-10-01. S6a прошёл приёмку; schema gate R1-A07 S6b проверен.
+Обновлено 2026-10-01. S6a принят; schema gate и график/formats S6b проверены.
 База S6b — `a0fb8f9`, ветка `main`; до начала gate дерево было чистым.
 
 ## Реализовано
@@ -19,7 +19,7 @@
 - Golos Text и AG Grid icon font локальны, CSP без `data:`/`unsafe-inline`.
   Theme vars задаются на внутреннем `.ag-theme-quartz`; лицензия в assets.
 
-## Schema gate S6b: реализация и свежие доказательства
+## Schema gate S6b — локальный коммит `75529e0`
 
 - Общий `presentation.py`: visualization table/chart; закрытый config
   type/x/y/series/stacked, bar/line; explicit format kinds и type compatibility.
@@ -30,21 +30,30 @@
 - API, SCREENS, CONTRACTS_INDEX, authoring spec и REF fixtures согласованы.
   REF-1 и _100k имеют canonical bar config; REF-2/3 и их копии — null.
 
-```powershell
-api/.venv/Scripts/python.exe -m pytest -q api/tests/test_presentation_s6b.py api/tests/test_authoring_s4b_seal.py api/tests/test_cli_revision_git_s4b.py --tb=short
-```
+- 85 draft/seal/Git, 24 create/preview, 124 contract/spec, 3 metadata browser
+  checks прошли; behavioral red: 62 failed / 15 passed. Build, api:check и
+  Prettier прошли. Старый BLE001 `app.py` подтверждён на HEAD; scoped Ruff
+  использовал per-file ignore. Полный backend gate не запускался.
 
-- **85 passed**, exit 0, 21,62 с после окончательной OpenAPI-правки.
-  Behavioral red до реализации: 62 failed / 15 passed.
-- Create/preview regression: 24 passed; OpenAPI/frontend/spec subset:
-  124 passed (включая оба новых contract tests); exit 0.
-- Playwright metadata subset: **3 passed**, exit 0; проверены шесть fixtures,
-  invalid URL и прежний PII masking. Frontend chart пока не реализован.
-- Из `web/`: `npm run build`, `npm run format:check`, `npm run api:check`
-  прошли; report chunk warning прежний: 1121,18 kB / gzip 313,01 kB.
-- Scoped Ruff прошёл с per-file ignore старого BLE001 в `app.py`;
-  эта ошибка подтверждена и на HEAD. Lint config и middleware не менялись.
-  Pytest имеет сторонний Starlette/AnyIO DeprecationWarning.
+## График/formats S6b — свежая проверка
+
+- ECharts 6.1.0 lazy chunk; bar/line и stacking только по закрытому mapping.
+  Canvas/richText tooltip сохраняет wire text; callbacks/HTML из metadata нет.
+- Toggle доступен с клавиатуры; таблица остаётся доступной. График использует
+  загруженные строки без дополнительных run; gaps выравниваются по категориям.
+  Duplicate pairs, unsafe/nonfinite numbers и truncated fields дают пояснение.
+- BigInt decimal/percent formatter не теряет bigint/numeric precision;
+  masked/null = `—`, date/datetime сохраняют ISO/offset.
+- Red: неверный decimal rendering и отсутствие default-chart canvas;
+  green после реализации. Затем **32 passed**, exit 0, 92,33 с:
+  `report-chart-data`, `report-presentation`, `report`, `report-integration`,
+  `report-state`, `report-stream` через Playwright CLI.
+- `npm run build`, `format:check`, `api:check` и Ruff `report_fixture.py`
+  прошли. Vite warnings: report 1125,47 kB / gzip 314,93 kB;
+  chart 536,81 kB / gzip 181,72 kB. Threshold не менялся.
+- `docs/img/s6b-report-{light,dark,mobile}.png` визуально проверены:
+  legend сверху без overlap; sticky header наверху; 390×844 без page overflow.
+  Три chart axe audits: violations/incomplete пусты; CSP/keyboard checks pass.
 
 ## Ранее принятый S6a
 
@@ -77,9 +86,10 @@ incomplete, новые checks или выход фокуса делают тес
 
 ## Следующий атомарный этап
 
-S6b: `ReportChart` по safe mapping SCREENS §5; format rendering,
-семь состояний, keyboard/axe AA и p95 первой страницы ×100k Windows.
-Schema gate не означает завершение S6b. Продуктовый cap 500 сохраняется;
+S6b: семь отдельных state tests (`ACCEPTANCE.md` UI-6), затем M-FIRST
+×100k Windows (§7.6: 3 warmups + 20, nearest-rank p95 ≤1000/300 мс).
+Для drift/queue использовать guarded fixture target и отдельный connection,
+не менять Northwind/канонические connections. Весь S6b ещё открыт. Cap 500;
 пользователь снял прежний лимит 5/5 проверок. Drill/editor/export/admin
 позднее, `/ask` скрыт.
 Production deployment не настроен: CSP/HSTS доказаны на Vite preview;

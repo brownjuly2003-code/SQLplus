@@ -103,6 +103,8 @@ def seed_reports(url: str) -> None:
             budget=None,
             publish_revision=True,
             chart_config=None,
+            visualization="table",
+            formats=None,
         ):
             created = client.post(
                 "/api/v1/reports",
@@ -151,12 +153,15 @@ def seed_reports(url: str) -> None:
             captured = client.get(path + "/draft").json()
             body["version"] = captured["version"]
             body["chart_config"] = chart_config
+            body["visualization"] = visualization
             body["columns"] = [
                 dict(
                     column,
                     label=labels.get(column["name"], column["name"]),
                     format=(
-                        {"kind": "date"}
+                        formats[column["name"]]
+                        if formats and column["name"] in formats
+                        else {"kind": "date"}
                         if chart_config is not None and column["name"] == "month"
                         else {"kind": "number", "decimals": 2}
                         if chart_config is not None and column["name"] == "sales_amount"
@@ -343,6 +348,41 @@ def seed_reports(url: str) -> None:
             ],
             ["id"],
             {},
+        )
+        publish(
+            "chart_values",
+            "Точные значения графика",
+            "northwind",
+            "SELECT n::integer AS id, "
+            "CASE WHEN :duplicate THEN 'A' ELSE n::text END AS bucket, "
+            "CASE WHEN :gap AND n = 2 THEN NULL ELSE CAST(:amount AS numeric) END "
+            "AS amount, CAST(:series_name AS text) AS series, "
+            "9223372036854775807::bigint AS large, 0.12345::numeric AS ratio, "
+            "true AS enabled, '2026-09-30 12:34:56'::timestamp AS at "
+            "FROM generate_series(1, 2) AS n",
+            [
+                parameter("amount", "numeric", "number", "1.250000000000001", 0),
+                parameter("duplicate", "boolean", "boolean", False, 1),
+                parameter("gap", "boolean", "boolean", False, 2),
+                parameter("series_name", "text", "text", "series", 3),
+            ],
+            ["id"],
+            {"bucket": "Категория", "amount": "Значение"},
+            visualization="chart",
+            chart_config={
+                "type": "line",
+                "x": "bucket",
+                "y": "amount",
+                "series": "series",
+                "stacked": True,
+            },
+            formats={
+                "amount": {"kind": "number", "decimals": 2},
+                "large": {"kind": "number", "decimals": 0},
+                "ratio": {"kind": "percent", "decimals": 2},
+                "enabled": {"kind": "boolean"},
+                "at": {"kind": "datetime"},
+            },
         )
         publish(
             "draft_control",

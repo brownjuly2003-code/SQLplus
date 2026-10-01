@@ -170,6 +170,7 @@ graph TD
 - **R1-A07 (severity 5), schema gate.** Закрытая schema API/SCREENS: Visualization table/chart; ChartConfig ровно type/x/y/series/stacked, bar/line; ColumnFormat с explicit kinds. Unknown fields запрещены; PUT, seal и Git import проверяют column/type/visibility/sensitivity и format compatibility. REF-1 и масштабная копия имеют canonical bar config, REF-2/3 — null. Safe ECharts mapping задан без metadata callbacks/HTML. Этот gate предшествует chart/editor implementation; реализация chart и приёмка S6b ниже остаются отдельной работой.
 - `ReportChart` (ECharts по `chart_config`); семь состояний: пусто, обрезано, таймаут, нет прав, неверный параметр, schema drift, очередь переполнена; клавиатурная навигация; axe AA.
 - DoD: по одному Playwright-тесту на состояние; критерии 3, 6, 8 `ACCEPTANCE.md`; p95 первой страницы на ×100k по протоколу S0a.
+- График и formats проверены 2026-10-01: ECharts 6.1.0, safe bar/line mapping по загруженным строкам, точное decimal/percent rendering, таблица доступна при ошибке графика. 32 scoped Playwright tests, build/typecheck, api:check, Prettier и Ruff fixture прошли; light/dark/mobile screenshots проверены, axe violations/incomplete пусты. Семь отдельных state tests и M-FIRST ×100k ещё открыты.
 - Зависимости: S6a.
 
 ### S7a — Редактор автора · L · **R2: `/cxkm` ревью diff**
