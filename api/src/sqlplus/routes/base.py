@@ -139,7 +139,11 @@ def stub_router(
             extra["requestBody"] = {
                 "required": True,
                 "content": {
-                    "application/json": {"schema": op.request_model.model_json_schema()}
+                    "application/json": {
+                        "schema": op.request_model.model_json_schema(
+                            ref_template="#/components/schemas/{model}"
+                        )
+                    }
                 },
             }
         responses = error_responses(op.errors)

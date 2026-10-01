@@ -6,6 +6,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import Any
 
 import anyio
 from fastapi import FastAPI, Request, Response
@@ -338,4 +339,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     from sqlplus.routes import include_routers
 
     include_routers(app)
+    default_openapi = app.openapi
+
+    def contract_openapi() -> dict[str, Any]:
+        document = default_openapi()
+        for path in document["paths"].values():
+            for operation in path.values():
+                for media in (
+                    operation.get("requestBody", {}).get("content", {}).values()
+                ):
+                    document["components"]["schemas"].update(
+                        media["schema"].pop("$defs", {})
+                    )
+        return document
+
+    app.openapi = contract_openapi
     return app

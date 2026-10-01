@@ -102,6 +102,7 @@ def seed_reports(url: str) -> None:
             labels,
             budget=None,
             publish_revision=True,
+            chart_config=None,
         ):
             created = client.post(
                 "/api/v1/reports",
@@ -149,10 +150,18 @@ def seed_reports(url: str) -> None:
             assert trailer["error"] is None, trailer
             captured = client.get(path + "/draft").json()
             body["version"] = captured["version"]
+            body["chart_config"] = chart_config
             body["columns"] = [
                 dict(
                     column,
                     label=labels.get(column["name"], column["name"]),
+                    format=(
+                        {"kind": "date"}
+                        if chart_config is not None and column["name"] == "month"
+                        else {"kind": "number", "decimals": 2}
+                        if chart_config is not None and column["name"] == "sales_amount"
+                        else column["format"]
+                    ),
                     sortable=column["name"] != "ship_name",
                     is_key=column["name"] in keys,
                     sensitivity="pii" if column["name"] == "ship_name" else "none",
@@ -233,6 +242,13 @@ def seed_reports(url: str) -> None:
                     "units": "Штук",
                     "sales_amount": "Сумма продаж",
                     "order_count": "Заказов",
+                },
+                chart_config={
+                    "type": "bar",
+                    "x": "month",
+                    "y": "sales_amount",
+                    "series": "category_name",
+                    "stacked": False,
                 },
             )
             publish(

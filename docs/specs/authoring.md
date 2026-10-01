@@ -1,5 +1,18 @@
 # Capability: authoring
 
+## Requirement: presentation имеет закрытую схему и типизированные ссылки
+`visualization` SHALL быть `table|chart`. `chart` SHALL требовать `chart_config`; `table` MAY иметь config для переключения вида. Config SHALL иметь ровно `type`, `x`, `y`, `series`, `stacked`: `type=bar|line`, `x/y` — имена колонок, `series` — имя либо null, `stacked` — boolean (true только с series). Ссылки SHALL указывать на visible nonsensitive scalar columns; `y` SHALL быть numeric; `x/series` SHALL быть text/varchar/uuid/boolean, numeric или date/timestamp/timestamptz. Unknown fields, callbacks, HTML и произвольные ECharts options SHALL отклоняться. `format` SHALL быть null либо закрытым object: `plain`, `text`, `number`, `percent`, `date`, `datetime`, `boolean`; только number/percent имеют обязательный strict integer `decimals=0..6`. Совместимость типов — `docs/API.md` Presentation.
+
+### Scenario: R1-A07 — REF-1 config сохраняется и переносится в revision
+- **GIVEN** preview захватил `month:date`, `sales_amount:numeric`, `category_name:varchar`, все visible с sensitivity none
+- **WHEN** сохраняют canonical REF-1 bar config из `docs/ACCEPTANCE.md`, затем seal и Git round-trip; отдельно проверяют line и series null
+- **THEN** PUT HTTP 200 и seal HTTP 201; chart config и допустимые formats переносятся без изменения; legacy plain/text сохраняют совместимость
+
+### Scenario: R1-A07 — malformed presentation не изменяет draft или revision
+- **GIVEN** config с unknown key/type, несуществующей/hidden/sensitive колонкой, nonnumeric y либо несовместимым format
+- **WHEN** выполняют PUT; отдельно inject metadata перед seal и импортируют canonical Git JSON
+- **THEN** PUT HTTP 400 invalid_request и draft не изменён; seal HTTP 422 sql_rejected с seal.invalid_presentation без revision; CLI import завершается ненулевым кодом без новых report/draft/revision
+
 ## Requirement: draft save с optimistic version, проигравший не пишет
 `PUT` draft SHALL требовать expected `version`. Два PUT с одной version SHALL давать ровно один HTTP 200; второй SHALL давать HTTP 409 и `error_class=conflict` без изменения body (`docs/DATA_MODEL.md` draft; `docs/API.md` Authoring).
 

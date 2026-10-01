@@ -331,9 +331,29 @@ Datasource завершается при `complete`, `complete_empty`, terminal
 `truncated/row_cap`, terminal cell-only truncation либо error
 trailer/transport failure.
 
-R1-A07: exact visualization/chart_config/column format schema ещё не задана;
-blocking DoD plan S6b требует закрыть её до реализации chart и формы S7a.
-Прямое исполнение произвольного ECharts config этим контрактом не разрешено.
+R1-A07: закрытая schema — API «Budget, sort и presentation»:
+`visualization=table|chart`, config ровно `{type,x,y,series,stacked}`,
+`type=bar|line`; nullable series, strict boolean stacked; chart требует config.
+Ссылки указывают только на visible scalar columns с sensitivity none;
+y — numeric, x/series — category types из API. Format kinds:
+plain/text/number/percent/date/datetime/boolean, unknown fields запрещены.
+
+`ReportChart` собирает ECharts options явным отображением полей:
+type → локальный bar/line renderer; x → category axis; y → value axis;
+series → отдельные datasets по значению колонки, null → одна серия;
+stacked → локальный постоянный stack key либо отсутствие stack.
+Labels берутся из column label; names/values остаются text.
+Используется canvas и `tooltip.renderMode=richText`, без HTML renderer,
+`eval`, передачи callbacks, templates или spread config в options.
+Из metadata не исполняются функции. Таблица остаётся доступной с клавиатуры.
+
+График использует только строки текущего view и его cap; дополнительных
+неограниченных запросов нет. NULL y даёт gap. Нечисловой/нефинитный y,
+unsafe integer либо повторная пара (x, series) отключает график с объяснением,
+а таблица остаётся доступной; клиент не суммирует дубликаты и не скрывает
+ошибку преобразования. Bigint/numeric сохраняются строками в table/tooltip;
+числовая ось использует finite Number, safe integer проверяется отдельно.
+Любая неполнота view отражается рядом с графиком.
 
 Focus: breadcrumb → fields в `position` order → Выполнить → view tabs → grid →
 export. AG Grid использует стандартные arrows/Home/End/PageUp/PageDown.

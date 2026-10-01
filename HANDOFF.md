@@ -1,16 +1,17 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-09-30. S6a прошёл приёмку. Актуальная передача — [docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md); архив ниже описывает прежние этапы.
+Обновлено 2026-10-01. S6a прошёл приёмку, schema gate R1-A07 S6b проверен. Актуальная передача — [docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md); архив ниже описывает прежние этапы.
 
 ## Проверенное состояние
 
-- Исходная база S6a — `390c4c2`, ветка `main`. До этапа рабочее дерево было чистым.
+- База S6b — `a0fb8f9`, ветка `main`. До schema gate рабочее дерево было чистым.
 - `web/`: metadata-driven форма, AG Grid Infinite Row Model, canonical URL, sort/abort, caps и состояния; S5a/S5b foundation сохранён.
 - Build/typecheck, api:check, Prettier и scoped Ruff прошли. Полный Playwright: 63 passed; контрактные/spec-тесты: 122 passed. Скриншоты light/dark/mobile визуально проверены.
+- S6b gate: closed presentation при PUT/seal/Git import; OpenAPI refs и generated types согласованы. Свежие проверки: 85 draft/seal/Git, 124 contract/spec, 24 create/preview, 3 browser metadata; exit 0. Ruff имеет старый BLE001 в app.py, scoped check выполнен с per-file ignore.
 
 ## Следующий слайс
 
-S6b: до реализации графика закрыть R1-A07 — точную chart schema и валидацию, синхронизировать контракты и эталонные fixtures. Пользователь снял прежний лимит 5/5; остальные scoped/verification правила действуют.
+S6b: ReportChart и format rendering, семь состояний, keyboard/axe AA и p95 ×100k Windows. Schema gate завершён; весь S6b ещё открыт. Пользователь снял прежний лимит 5/5; cap 500 и остальные scoped/verification правила действуют.
 
 Локальный PostgreSQL 16 и read-only Northwind обязательны для отчётных тестов. Node 24 используется из `.tools/`, системный Node 22 сохранён. Push и deployment не выполнялись. Состояние старого MyFlow не является текущей очередью.
 

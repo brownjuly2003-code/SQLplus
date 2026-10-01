@@ -1,6 +1,6 @@
 # SQLplus v1 — индекс контрактов
 
-Статус: S1c, evidence gate и целевой R1b PASS с отложенным R1-A07. Все 17
+Статус: S1c, evidence gate и целевой R1b PASS; R1-A07 закрыт schema gate S6b. Все 17
 расхождений проб и их disposition записаны в [EVIDENCE.md](EVIDENCE.md);
 ADR-C2=4, ADR-C5=5, Custom axis B=114, дан GO на S2a. Индекс предназначен для
 реализации S2a–S10 и проверки трассируемости. Он не заменяет
@@ -345,8 +345,11 @@ SEC-S2C-06/08 → operator → ACCEPTANCE S11/S14a. UI-3/UI-5/UI-8 относя�
 
 Typed parameter renderer — EXEC §§2/4 (canonical CAST); reset fragment и
 форма — API ResetLink / SCREENS §3; ext t0/decrypt — EXTENSIONS §§6–8.
-R1-A07: exact visualization/chart_config/format schema отложена до начала
-S6b и блокирует chart/editor реализацию; причина и DoD — plan.md S6b.
+R1-A07: schema gate S6b — API Presentation и SCREENS §5:
+Visualization table/chart, ChartConfig ровно type/x/y/series/stacked,
+bar/line; ColumnFormat plain/text/number/percent/date/datetime/boolean.
+Unknown keys запрещены; numeric/category, visible/sensitivity и format/type
+проверяются при PUT, seal и Git import. Safe ECharts mapping — SCREENS §5.
 Полный журнал 14 независимых findings и их disposition —
 [REVIEW_astra_R1.md](reviews/REVIEW_astra_R1.md).
 

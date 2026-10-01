@@ -167,7 +167,7 @@ graph TD
 - Зависимости: S3b, S4b, S5b.
 
 ### S6b — График, честные состояния, доступность · M
-- **R1-A07 (severity 5), отложено до начала реализации S6b и до формы S7a.** API пока задаёт только storage shape `visualization/chart_config/format`; точная schema не закрыта. Причина: supported chart kinds и отображение колонок должны быть согласованы с результатами UI spike. До реализации закрыть kinds, schemas полей, unknown-key policy, column/type validation, safe ECharts mapping без callbacks/HTML; синхронизировать API, SCREENS, CONTRACTS_INDEX и REF-1/2/3 fixtures. До этого нельзя считать arbitrary ECharts options поддержанным публичным контрактом; schema gate блокирует chart/editor implementation.
+- **R1-A07 (severity 5), schema gate.** Закрытая schema API/SCREENS: Visualization table/chart; ChartConfig ровно type/x/y/series/stacked, bar/line; ColumnFormat с explicit kinds. Unknown fields запрещены; PUT, seal и Git import проверяют column/type/visibility/sensitivity и format compatibility. REF-1 и масштабная копия имеют canonical bar config, REF-2/3 — null. Safe ECharts mapping задан без metadata callbacks/HTML. Этот gate предшествует chart/editor implementation; реализация chart и приёмка S6b ниже остаются отдельной работой.
 - `ReportChart` (ECharts по `chart_config`); семь состояний: пусто, обрезано, таймаут, нет прав, неверный параметр, schema drift, очередь переполнена; клавиатурная навигация; axe AA.
 - DoD: по одному Playwright-тесту на состояние; критерии 3, 6, 8 `ACCEPTANCE.md`; p95 первой страницы на ×100k по протоколу S0a.
 - Зависимости: S6a.

@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 from sqlplus.app import ApiError, access_denied, api_error
 from sqlplus.clock import rfc3339
 from sqlplus.jcs import sha256_hex
+from sqlplus.presentation import validate_presentation
 from sqlplus.report_drafts import editable_draft
 from sqlplus.sessions import Principal
 from sqlplus.sqlcheck import validate_sql
@@ -45,6 +46,11 @@ def _validate_draft(draft: dict[str, Any]) -> tuple[str, str, str]:
     )
     if schema_hash != draft["schema_fingerprint"]:
         raise _seal_rejected("preview_required")
+
+    try:
+        validate_presentation(draft["visualization"], draft["chart_config"], columns)
+    except ValueError:
+        raise _seal_rejected("invalid_presentation") from None
 
     by_name = {item["name"]: item for item in columns}
     sort = draft["sort_contract"]

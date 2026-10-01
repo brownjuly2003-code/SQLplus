@@ -1,7 +1,7 @@
 # SQLplus — текущая передача
 
-Обновлено 2026-09-30. S6a прошёл приёмку. Исходная база этапа —
-`390c4c2`, ветка `main`; до начала этапа дерево было чистым.
+Обновлено 2026-10-01. S6a прошёл приёмку; schema gate R1-A07 S6b проверен.
+База S6b — `a0fb8f9`, ветка `main`; до начала gate дерево было чистым.
 
 ## Реализовано
 
@@ -19,46 +19,39 @@
 - Golos Text и AG Grid icon font локальны, CSP без `data:`/`unsafe-inline`.
   Theme vars задаются на внутреннем `.ag-theme-quartz`; лицензия в assets.
 
-## Свежая проверка и границы доказательств
+## Schema gate S6b: реализация и свежие доказательства
 
-Команды из `web/` (Node 24 из `.tools/` первым в PATH):
-
-```powershell
-npm run build
-npm run format:check
-npm run api:check
-node node_modules/@playwright/test/cli.js test --global-timeout 360000
-```
-
-- Build/typecheck: exit 0; Vite warning — report chunk 1121,18 kB (gzip 313,01 kB).
-- Полный Playwright: **63 passed**, exit 0, 145 с; все 63 выполнены.
-  Все 22 проверки отчёта прошли: 14 integration, 3 codec, 4 stream, 1 screen.
-- Draft status проверяется в строке «Закрытый черновик», независимо от других draft.
-- Logout red-green: удаление cache до перехода создавало два GET каталога без
-  сессии, чьи 401 перезаписывали `/login`. Теперь principal сбрасывается перед
-  переходом, cache очищается после него; явный выход и protected 401 проверены.
-- `format:check`, `api:check`, scoped Ruff: exit 0. Pytest ниже: 122 passed,
-  exit 0; одно стороннее предупреждение Starlette/AnyIO о deprecated alias.
-- На этом хосте PowerShell reads зависали; native cmd/Node выполнили проверки.
-  Причина host delay не установлена. Пользователь снял прежний лимит 5/5.
-- Перед коммитом проверяются scoped diff, LF и размер активных handoff docs.
-- Red-green до compact: базовый экран, byte-cap footer и drain error trailer.
+- Общий `presentation.py`: visualization table/chart; закрытый config
+  type/x/y/series/stacked, bar/line; explicit format kinds и type compatibility.
+  PUT, seal и Git import запрещают unknown keys, hidden/sensitive columns
+  и nonnumeric y. Seal: 422 sql_rejected / seal.invalid_presentation.
+- PUT requestBody описан в OpenAPI; вложенные definitions перенесены в
+  components/schemas. Все refs/discriminator mappings разрешимы.
+- API, SCREENS, CONTRACTS_INDEX, authoring spec и REF fixtures согласованы.
+  REF-1 и _100k имеют canonical bar config; REF-2/3 и их копии — null.
 
 ```powershell
-& '.\api\.venv\Scripts\python.exe' -m pytest -q api/tests/test_openapi_frontend_s5a.py api/tests/test_openapi_diff.py api/tests/test_endpoint_stubs.py tests/test_specs_coverage.py --tb=short
-& '.\api\.venv\Scripts\python.exe' -m ruff check web/tests/api_fixture.py web/tests/report_fixture.py
+api/.venv/Scripts/python.exe -m pytest -q api/tests/test_presentation_s6b.py api/tests/test_authoring_s4b_seal.py api/tests/test_cli_revision_git_s4b.py --tb=short
 ```
 
-Полный backend/regression gate в S6a не запускался.
+- **85 passed**, exit 0, 21,62 с после окончательной OpenAPI-правки.
+  Behavioral red до реализации: 62 failed / 15 passed.
+- Create/preview regression: 24 passed; OpenAPI/frontend/spec subset:
+  124 passed (включая оба новых contract tests); exit 0.
+- Playwright metadata subset: **3 passed**, exit 0; проверены шесть fixtures,
+  invalid URL и прежний PII masking. Frontend chart пока не реализован.
+- Из `web/`: `npm run build`, `npm run format:check`, `npm run api:check`
+  прошли; report chunk warning прежний: 1121,18 kB / gzip 313,01 kB.
+- Scoped Ruff прошёл с per-file ignore старого BLE001 в `app.py`;
+  эта ошибка подтверждена и на HEAD. Lint config и middleware не менялись.
+  Pytest имеет сторонний Starlette/AnyIO DeprecationWarning.
 
-| Требование S6a | Свежие доказательства |
-|---|---|
-| Metadata / wire types / третий отчёт | screen + metadata/parameters integration; 3 канона, PII masked в DOM/network |
-| UI-1 / UX-5: grid, caps, abort | byte/cell/100k/sort integration: offsets 0…400, 500 rows, нет запросов ≥cap |
-| UI-2: полный URL round-trip | codec + new tab/Back/reload integration; params/nulls/path/offset, SPA marker |
-| UX-7 / UX-8: исходы и права | empty, HTTP 400 invalid, timeout, HTTP 403 ACL; CSRF отдельно; draft → publish HTTP 200 |
-| UI-5 / темы / CSP | 3 report axe-аудита: violations/incomplete пусты; keyboard, no overflow, local fonts loaded |
-| Общий regression gate | 63/63 browser, 122 contract/spec; build/typecheck, api:check, Prettier, Ruff |
+## Ранее принятый S6a
+
+S6a: 63/63 Playwright (22 report checks) и 122 contract/spec tests;
+build/typecheck, api:check, Prettier, scoped Ruff. Проверены wire types,
+PII masking, caps/abort, URL new tab/Back/reload, четыре исхода и ACL/CSRF,
+keyboard и три axe-аудита отчёта. Полный backend gate не запускался.
 
 Скриншоты `docs/img/s6a-report-{light,dark,mobile}.png` визуально проверены:
 обе темы, иконки сортировки и 390×844 без page overflow. Снимки S5b, пересозданные
@@ -84,10 +77,11 @@ incomplete, новые checks или выход фокуса делают тес
 
 ## Следующий атомарный этап
 
-S6b: сначала закрыть R1-A07 — kinds и точную chart schema, unknown-key policy,
-column/type validation и безопасное отображение ECharts без callbacks/HTML;
-синхронизировать API, SCREENS, CONTRACTS_INDEX и REF-1/2/3 fixtures.
-Затем график, семь состояний и p95. Drill/editor/export/admin позднее, `/ask` скрыт.
+S6b: `ReportChart` по safe mapping SCREENS §5; format rendering,
+семь состояний, keyboard/axe AA и p95 первой страницы ×100k Windows.
+Schema gate не означает завершение S6b. Продуктовый cap 500 сохраняется;
+пользователь снял прежний лимит 5/5 проверок. Drill/editor/export/admin
+позднее, `/ask` скрыт.
 Production deployment не настроен: CSP/HSTS доказаны на Vite preview;
 проверка реального HTTPS входит в последующие deployment/security гейты.
 

@@ -52,6 +52,12 @@ from sqlplus.execution.parameters import InvalidParameter, prepare_parameter_has
 from sqlplus.execution.target import BUILTIN_TYPES
 from sqlplus.execution.watch import RunWatcher
 from sqlplus.keys import decode_master_key
+from sqlplus.presentation import (
+    ChartConfig,
+    ColumnFormat,
+    Visualization,
+    validate_presentation,
+)
 from sqlplus.report_diff import revision_diff
 from sqlplus.report_drafts import editable_draft
 from sqlplus.report_preview import PreviewAliasRejected, PreviewCapture
@@ -104,7 +110,7 @@ class _Column(_Input):
     name: StrictStr
     pg_type: StrictStr
     label: StrictStr
-    format: dict[str, object] | None
+    format: ColumnFormat | None
     visible: StrictBool
     sortable: StrictBool
     is_key: StrictBool
@@ -164,8 +170,8 @@ class _Link(_Input):
 class PutDraftRequest(_Input):
     version: StrictInt = Field(ge=1, le=2_147_483_646)
     sql_text: StrictStr
-    visualization: StrictStr
-    chart_config: dict[str, object] | None
+    visualization: Visualization
+    chart_config: ChartConfig | None
     sort_contract: list[_Sort] | None
     budget: dict[str, StrictInt]
     export_budget: dict[str, StrictInt]
@@ -181,15 +187,13 @@ class PutDraftRequest(_Input):
             "NFC", value.replace("\r\n", "\n").replace("\r", "\n")
         )
 
-    @field_validator("visualization")
-    @classmethod
-    def valid_visualization(cls, value: str) -> str:
-        if not 1 <= len(value.strip()) <= 64:
-            raise ValueError("invalid visualization")
-        return value
-
     @model_validator(mode="after")
     def valid_children(self) -> PutDraftRequest:
+        validate_presentation(
+            self.visualization,
+            None if self.chart_config is None else self.chart_config.model_dump(),
+            [item.model_dump() for item in self.columns],
+        )
         if len(self.parameters) > 100:
             raise ValueError("too many parameters")
         if (
@@ -605,7 +609,9 @@ async def put_draft(
         "version": body.version,
         "sql_text": body.sql_text,
         "visualization": body.visualization,
-        "chart_config": None if body.chart_config is None else Jsonb(body.chart_config),
+        "chart_config": (
+            None if body.chart_config is None else Jsonb(body.chart_config.model_dump())
+        ),
         "sort_contract": (
             None
             if body.sort_contract is None
@@ -723,7 +729,9 @@ async def put_draft(
                         item.name,
                         item.pg_type,
                         item.label,
-                        None if item.format is None else Jsonb(item.format),
+                        None
+                        if item.format is None
+                        else Jsonb(item.format.model_dump()),
                         item.visible,
                         item.sortable,
                         item.is_key,
@@ -1232,7 +1240,13 @@ router = stub_router(
     "authoring",
     [
         Op("GET", f"{REPORT}/draft", 200, (401, 403, 404, 503)),
-        Op("PUT", f"{REPORT}/draft", 200, (400, 401, 403, 404, 409, 503)),
+        Op(
+            "PUT",
+            f"{REPORT}/draft",
+            200,
+            (400, 401, 403, 404, 409, 503),
+            request_model=PutDraftRequest,
+        ),
         Op("POST", f"{REPORT}/preview", 200, EXECUTION_ERRORS),
         Op("POST", f"{REPORT}/seal", 201, (400, 401, 403, 404, 409, 422, 503)),
         Op("POST", f"{REPORT}/publish", 200, (400, 401, 403, 404, 409, 503)),

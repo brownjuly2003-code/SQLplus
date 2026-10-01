@@ -779,6 +779,76 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** _Column */
+        _Column: {
+            /** Format */
+            format: (components["schemas"]["PlainFormat"] | components["schemas"]["NumericFormat"]) | null;
+            /** Is Key */
+            is_key: boolean;
+            /** Is Link Trigger */
+            is_link_trigger: boolean;
+            /** Label */
+            label: string;
+            /** Name */
+            name: string;
+            /** Pg Type */
+            pg_type: string;
+            /** Position */
+            position: number;
+            /** Sensitivity */
+            sensitivity: string;
+            /** Sortable */
+            sortable: boolean;
+            /** Visible */
+            visible: boolean;
+        };
+        /** _Link */
+        _Link: {
+            /** Label */
+            label: string;
+            /** Mapping */
+            mapping: {
+                [key: string]: string;
+            };
+            /** Mode */
+            mode: string;
+            /** Target Param Contract Hash */
+            target_param_contract_hash: string;
+            /** Target Report Id */
+            target_report_id: string;
+            /** Trigger Column */
+            trigger_column: string;
+        };
+        /** _Parameter */
+        _Parameter: {
+            /** Allowed Values */
+            allowed_values: unknown[] | null;
+            /** Default Value */
+            default_value: unknown | null;
+            /** Name */
+            name: string;
+            /** Pg Type */
+            pg_type: string;
+            /** Position */
+            position: number;
+            /** Required */
+            required: boolean;
+            /** Sensitivity */
+            sensitivity: string;
+            /** Ui Type */
+            ui_type: string;
+        };
+        /** _Sort */
+        _Sort: {
+            /** Column */
+            column: string;
+            /** Direction */
+            direction: string;
+            /** Nulls */
+            nulls: string;
+            /** Tie Breaker */
+            tie_breaker: boolean;
+        };
         /** AuthSession */
         AuthSession: {
             /** Csrf Token */
@@ -794,6 +864,22 @@ export interface components {
              */
             session_expires_at: string;
             user: components["schemas"]["UserSelf"];
+        };
+        /** ChartConfig */
+        ChartConfig: {
+            /** Series */
+            series: string | null;
+            /** Stacked */
+            stacked: boolean;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "bar" | "line";
+            /** X */
+            x: string;
+            /** Y */
+            y: string;
         };
         /** CsrfToken */
         CsrfToken: {
@@ -815,6 +901,24 @@ export interface components {
             message: string;
             /** Trace Id */
             trace_id: string;
+        };
+        /** NumericFormat */
+        NumericFormat: {
+            /** Decimals */
+            decimals: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "number" | "percent";
+        };
+        /** PlainFormat */
+        PlainFormat: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "boolean" | "date" | "datetime" | "plain" | "text";
         };
         /** ReportCapabilities */
         ReportCapabilities: {
@@ -3085,7 +3189,40 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Budget */
+                    budget: {
+                        [key: string]: number;
+                    };
+                    chart_config: components["schemas"]["ChartConfig"] | null;
+                    /** Columns */
+                    columns: components["schemas"]["_Column"][];
+                    /** Export Allowed */
+                    export_allowed: boolean;
+                    /** Export Budget */
+                    export_budget: {
+                        [key: string]: number;
+                    };
+                    /** Links */
+                    links: components["schemas"]["_Link"][];
+                    /** Parameters */
+                    parameters: components["schemas"]["_Parameter"][];
+                    /** Sort Contract */
+                    sort_contract: components["schemas"]["_Sort"][] | null;
+                    /** Sql Text */
+                    sql_text: string;
+                    /** Version */
+                    version: number;
+                    /**
+                     * Visualization
+                     * @enum {string}
+                     */
+                    visualization: "table" | "chart";
+                };
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

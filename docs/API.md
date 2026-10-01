@@ -267,9 +267,8 @@ JSON object с ключами `K`, а `json` — значение любого J
 
 ### Budget, sort и presentation
 
-R1-A07: точная schema `visualization/chart_config/format` отложена до начала
-S6b (blocking DoD в plan.md); object shape ниже не разрешает произвольные
-ECharts options. Schema будет согласована с SCREENS до chart/editor реализации.
+R1-A07: закрытая presentation schema ниже применяется при PUT draft,
+seal и Git import. Неизвестные поля и произвольные ECharts options запрещены.
 
 `Budget` — object, где допустимы только положительные integer keys
 `row_cap`, `byte_cap`, `cell_cap`, `timeout_ms`, `overall_timeout_ms`.
@@ -291,6 +290,48 @@ Concurrency хранится отдельно: `connection.max_concurrency` и g
 
 `RunSortItem` содержит первые три поля без `tie_breaker`. Backend принимает
 только `sortable=true` и всегда дописывает sealed tie-breakers.
+
+`Visualization` — ровно `table` или `chart`. `table` допускает null config
+либо config для переключения вида; `chart` требует ненулевой `ChartConfig`.
+
+`ChartConfig` содержит ровно пять обязательных полей, без defaults/coercion:
+
+| Поле | Тип | Контракт |
+|---|---|---|
+| `type` | `bar` или `line` | Только эти два вида |
+| `x` | string, 1..128 | Точное имя scalar category column |
+| `y` | string, 1..128 | Точное имя numeric column |
+| `series` | string, 1..128, либо null | Группировка по category column; null — одна серия |
+| `stacked` | boolean | true требует ненулевую series |
+
+Каждая ссылка требует существующую колонку с `visible=true` и
+`sensitivity=none`, независимо от `can_view_pii`. Numeric types: `smallint`,
+`integer`, `bigint`, `numeric`, `real`, `double precision`. Category types:
+numeric types плюс `text`, `varchar`, `uuid`, `boolean`, `date`, `timestamp`,
+`timestamptz`. Arrays, `json/jsonb` и `bytea` не являются chart columns.
+
+`ColumnFormat` — null (wire text) либо один из следующих закрытых objects:
+
+| Object | Совместимый pg_type | Отображение |
+|---|---|---|
+| `{"kind":"plain"}` | Любой canonical output type | Wire text; legacy spelling сохранён |
+| `{"kind":"text"}` | `text`, `varchar`, `uuid` | Plain text, без HTML |
+| `{"kind":"number","decimals":n}` | Numeric types выше | Число с n десятичными знаками |
+| `{"kind":"percent","decimals":n}` | Numeric types выше | Число ×100 с n знаками и % |
+| `{"kind":"date"}` | `date` | ISO date |
+| `{"kind":"datetime"}` | `timestamp`, `timestamptz` | ISO datetime с сохранением offset |
+| `{"kind":"boolean"}` | `boolean` | Локализованное boolean text |
+
+`n` — обязательный strict integer 0..6; boolean, string и дробное значение
+не являются integer. У остальных kinds разрешён только `kind`. Formats
+не меняют wire values или SQL sort; null/masked cells не форматируются.
+
+Неверная presentation при PUT: HTTP 400 `invalid_request`, draft не меняется.
+Seal повторяет проверку текущих metadata: HTTP 422 `sql_rejected`,
+`details.message_key=seal.invalid_presentation`, revision не создаётся.
+Git import использует ту же seal-проверку и атомарно отклоняет файл.
+Безопасное отображение `ChartConfig` в локальные ECharts options —
+`SCREENS.md` §5; API не принимает callbacks, HTML templates или options.
 
 ### Parameter, column и link
 
@@ -314,7 +355,7 @@ Concurrency хранится отдельно: `connection.max_concurrency` и g
 | `name` | string | да | Точный output alias, 1..128 |
 | `pg_type` | string | да | Canonical PostgreSQL output type |
 | `label` | string | да | Непустой label, до 256 characters |
-| `format` | object? | да | Presentation metadata либо null |
+| `format` | ColumnFormat? | да | Закрытый object выше либо null |
 | `visible` | boolean | да | Входит ли колонка в result descriptor |
 | `sortable` | boolean | да | Разрешена ли user sort |
 | `is_key` | boolean | да | Допустима ли колонка как tie-breaker |
@@ -384,8 +425,8 @@ row links приходят только из execution.
 | `slug` | string | да | В v1 после создания не меняется |
 | `version` | integer | да | Текущая optimistic version |
 | `sql_text` | string | да | NFC + LF, без trim |
-| `visualization` | string | да | Непустой kind до 64 characters |
-| `chart_config` | object? | да | Config либо null |
+| `visualization` | Visualization | да | table либо chart; chart требует config |
+| `chart_config` | ChartConfig? | да | Закрытый config выше либо null |
 | `sort_contract` | `SortContractItem[]`? | да | До seal может быть null |
 | `budget`, `export_budget` | `Budget` | да | Report-level caps |
 | `export_allowed` | boolean | да | Дополнительный export gate |

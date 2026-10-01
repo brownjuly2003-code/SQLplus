@@ -178,11 +178,16 @@ GROUP BY 1, 2, 3
 | `mapping` | `{"month": "month", "category_id": "category_id"}` — ключ = имя параметра цели, значение = колонка источника (`API.md`, `LinkSpec`) |
 | `target_param_contract_hash` | hash контракта параметров опубликованной цели на момент seal источника (`ARCHITECTURE.md` §3.2, §5) |
 
-`chart_config` для S6b (API-фикстура) и S7a (форма автора; S1a/SCREENS.md может уточнить ключи, но не состав серии):
+`chart_config` для S6b (API-фикстура) и S7a (форма автора), ровно по закрытой схеме API Presentation:
 
 ```json
 {"type": "bar", "x": "month", "y": "sales_amount", "series": "category_name", "stacked": false}
 ```
+
+REF-1 и его масштабная копия сохраняют этот config при `visualization=table`;
+REF-2/REF-3 и их копии имеют `chart_config=null`. В API-фикстуре REF-1
+`month.format={"kind":"date"}`, `sales_amount.format={"kind":"number","decimals":2}`;
+остальные formats допускают null. Никаких дополнительных ECharts keys.
 
 ### 4.2 REF-2 — `orders_by_month_category`
 
