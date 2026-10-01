@@ -1,4 +1,10 @@
-import { expect, test, type Page, type Response } from '@playwright/test'
+import {
+  expect,
+  test,
+  type Page,
+  type Request,
+  type Response,
+} from '@playwright/test'
 import { stringifySearch } from '../src/lib/report-state'
 import { fixtureControl } from './report-controls'
 
@@ -251,35 +257,55 @@ test('S6b state: queue_timeout differs from timeout while a target slot is occup
   page,
 }) => {
   await login(page)
-  const csrf = (await (await page.request.get('/api/v1/auth/csrf')).json())
-    .csrf_token
-  const pending = page.request.post('/api/v1/reports/state_queue/run', {
-    headers: { 'X-CSRF-Token': csrf },
-    data: { parameters: { delay: '4' }, offset: 0, page_size: 100 },
+  let releaseRequest!: () => void
+  const heldRequest = new Promise<void>((resolve) => {
+    releaseRequest = resolve
+  })
+  let markRequestHeld!: (request: Request) => void
+  const requestHeld = new Promise<Request>((resolve) => {
+    markRequestHeld = resolve
+  })
+  const routePattern = '**/api/v1/reports/state_queue/run'
+  await page.route(routePattern, async (route) => {
+    markRequestHeld(route.request())
+    await heldRequest
+    await route.continue()
   })
   try {
-    await fixtureControl('wait-for-slot')
     const response = page.waitForResponse('**/state_queue/run')
     await page.goto('/r/state_queue')
-    const run = await response
-    expect(run.status()).toBe(503)
-    const { trace, result } = await outcome(run)
-    expect(result).toMatchObject({ error_class: 'queue_timeout' })
-    await expect(page.getByRole('alert')).toHaveAttribute(
-      'data-message-key',
-      'run.queue_timeout',
-    )
-    await expect(page.getByRole('alert')).toContainText('Очередь занята')
-    await expect(page.getByRole('grid')).toHaveCount(0)
-    const status = await page.request.get('/api/v1/runs/' + trace)
-    expect(await status.json()).toMatchObject({
-      status: 'failed',
-      error_class: 'queue_timeout',
+    const request = await requestHeld
+    const csrf = request.headers()['x-csrf-token']!
+    const pending = page.request.post('/api/v1/reports/state_queue/run', {
+      headers: { 'X-CSRF-Token': csrf },
+      data: { parameters: { delay: '4' }, offset: 0, page_size: 100 },
     })
+    try {
+      await fixtureControl('wait-for-slot')
+      releaseRequest()
+      const run = await response
+      expect(run.status()).toBe(503)
+      const { trace, result } = await outcome(run)
+      expect(result).toMatchObject({ error_class: 'queue_timeout' })
+      await expect(page.getByRole('alert')).toHaveAttribute(
+        'data-message-key',
+        'run.queue_timeout',
+      )
+      await expect(page.getByRole('alert')).toContainText('Очередь занята')
+      await expect(page.getByRole('grid')).toHaveCount(0)
+      const status = await page.request.get('/api/v1/runs/' + trace)
+      expect(await status.json()).toMatchObject({
+        status: 'failed',
+        error_class: 'queue_timeout',
+      })
+    } finally {
+      const first = await pending
+      expect(first.status()).toBe(200)
+      expect(await first.text()).toContain('"type":"row"')
+      expect(await fixtureControl('idle')).toEqual({ active_runs: 0 })
+    }
   } finally {
-    const first = await pending
-    expect(first.status()).toBe(200)
-    expect(await first.text()).toContain('"type":"row"')
-    expect(await fixtureControl('idle')).toEqual({ active_runs: 0 })
+    releaseRequest()
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
   }
 })

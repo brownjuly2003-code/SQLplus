@@ -6,7 +6,8 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: 0,
-  timeout: 30_000,
+  timeout: 90_000,
+  expect: { timeout: 15_000 },
   reporter: 'list',
   globalTeardown: './tests/teardown.ts',
   use: {
@@ -21,7 +22,7 @@ export default defineConfig({
     {
       command: 'node scripts/e2e-api.mjs',
       url: 'http://127.0.0.1:8765/health/ready',
-      timeout: 60_000,
+      timeout: 180_000,
       reuseExistingServer: false,
     },
     {

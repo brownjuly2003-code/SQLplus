@@ -87,12 +87,15 @@ Axe проверяет все WCAG 2.2 A/AA нарушения и сохраня
 тест явно проверяет Tab/Shift+Tab и попытку фокусировки каждого найденного
 фонового элемента, включая focus guards Radix: фокус остаётся внутри видимой
 модалки. Прочие результаты `incomplete` считаются ошибкой.
-Текущие скриншоты каталога сохраняются в `docs/img/s5b-catalog-{light,dark,mobile}.png`;
+По умолчанию скриншоты сохраняются в `web/test-results/screenshots/`, не меняя `docs/img/`.
+Переменная `SQLPLUS_UPDATE_SCREENSHOTS=1` обновляет следующие скриншоты, хранящиеся в Git.
+Текущие скриншоты каталога — `docs/img/s5b-catalog-{light,dark,mobile}.png`;
 скриншоты S5a остаются в `docs/img/s5a-shell-{light,dark,mobile}.png`.
 Экран отчёта — `docs/img/s6a-report-{light,dark,mobile}.png`.
 График — `docs/img/s6b-report-{light,dark,mobile}.png`.
 
 M-FIRST ×100k можно повторить отдельно: `npm test -- tests/report-performance.spec.ts`.
+По умолчанию JSON сохраняется только в `web/test-results/`; `SQLPLUS_UPDATE_EVIDENCE=1` обновляет файл evidence, хранящийся в Git.
 Логин выполнен до таймера; 3 прогрева отбрасываются, затем берутся 20 замеров.
 Клиент: `performance.now()` от `page.goto` до видимой data cell;
 сервер: terminal `run.duration_ms` первого view с offset=0. Между прогонами

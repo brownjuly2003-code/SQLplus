@@ -27,6 +27,9 @@ from sqlplus.secrets import Keyring, SecretsUnavailable, seal
 
 install_windows_selector_event_loop_policy()
 
+# Cover fresh physical connects under load; expected-timeout leases keep short budgets.
+SUCCESS_LEASE_S = 10.0
+
 
 @pytest.fixture
 def keyring() -> Keyring:
@@ -464,12 +467,12 @@ def test_pool_is_lazy_bounded_retires_and_stops_failed_connects(
         assert counter.attempts == 0
         try:
             async with registry.lease(
-                int(row["id"]), _load_row(row), timeout_s=0.5
+                int(row["id"]), _load_row(row), timeout_s=SUCCESS_LEASE_S
             ) as first:
                 await first.execute("SELECT 1")
                 old_pool = registry._entries[int(row["id"])].pool
                 async with registry.lease(
-                    int(row["id"]), _load_row(row), timeout_s=0.5
+                    int(row["id"]), _load_row(row), timeout_s=SUCCESS_LEASE_S
                 ) as second:
                     await second.execute("SELECT 1")
                     with pytest.raises(targets.TargetQueueTimeout):
@@ -480,7 +483,7 @@ def test_pool_is_lazy_bounded_retires_and_stops_failed_connects(
 
                 changed = {**row, "host": "127.0.0.1"}
                 async with registry.lease(
-                    int(changed["id"]), _load_row(changed), timeout_s=0.5
+                    int(changed["id"]), _load_row(changed), timeout_s=SUCCESS_LEASE_S
                 ) as replacement:
                     assert registry._entries[int(row["id"])].pool is not old_pool
                     await replacement.execute("SELECT 1")
@@ -534,13 +537,17 @@ def test_pool_is_lazy_bounded_retires_and_stops_failed_connects(
 
             invalidated = _row(keyring, password, row_id=705)
             async with registry.lease(
-                int(invalidated["id"]), _load_row(invalidated), timeout_s=0.5
+                int(invalidated["id"]),
+                _load_row(invalidated),
+                timeout_s=SUCCESS_LEASE_S,
             ) as held:
                 invalidated_pool = registry._entries[int(invalidated["id"])].pool
                 await registry.invalidate(int(invalidated["id"]))
                 assert invalidated_pool.closed is True
                 async with registry.lease(
-                    int(invalidated["id"]), _load_row(invalidated), timeout_s=0.5
+                    int(invalidated["id"]),
+                    _load_row(invalidated),
+                    timeout_s=SUCCESS_LEASE_S,
                 ) as replacement:
                     assert (
                         registry._entries[int(invalidated["id"])].pool

@@ -62,10 +62,14 @@ def web_relative(paths: list[str]) -> list[str]:
 
 
 def e2e(paths: list[str]) -> int:
+    paths = [path for path in paths if not path.startswith("--runner=")]
     specs = web_relative(paths)
     if paths and not specs:
         print("web_gate: no *.spec.ts among %s; nothing to run" % " ".join(paths))
         return 0
+    code = run(["uv", "sync", "--directory", "api", "--frozen", "--inexact"], ROOT)
+    if code:
+        return code
     return run(["npx", "playwright", "test", *specs], WEB, node_env())
 
 
@@ -88,6 +92,9 @@ def main(argv: list[str]) -> int:
         return 2
     command, rest = argv[0], argv[1:]
     if command == "static":
+        code = run(["uv", "sync", "--directory", "api", "--frozen", "--inexact"], ROOT)
+        if code:
+            return code
         return npm("typecheck", "format:check", "api:check")
     if command == "build":
         return npm("build")

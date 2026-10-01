@@ -194,9 +194,14 @@ test('S6b M-FIRST: 100k first-page p95 after three warmups', async ({
     path: artifact,
     contentType: 'application/json',
   })
-  const directory = new URL('../../docs/evidence/', import.meta.url)
-  await mkdir(directory, { recursive: true })
-  await writeFile(new URL(`s6b-m-first-${machine}-100k.json`, directory), text)
+  if (process.env.SQLPLUS_UPDATE_EVIDENCE === '1') {
+    const directory = new URL('../../docs/evidence/', import.meta.url)
+    await mkdir(directory, { recursive: true })
+    await writeFile(
+      new URL(`s6b-m-first-${machine}-100k.json`, directory),
+      text,
+    )
+  }
   console.log(
     JSON.stringify({
       protocol: 'M-FIRST',

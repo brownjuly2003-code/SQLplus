@@ -12,8 +12,8 @@ from psycopg.conninfo import conninfo_to_dict
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "api" / "tests"))
-from pgutil import NAME_RE, database_url
-from test_targets_s2c2 import _northwind_password
+from pgutil import NAME_RE, database_url  # noqa: E402
+from test_targets_s2c2 import _northwind_password  # noqa: E402
 
 state = json.loads((ROOT / ".tmp" / "frontend-e2e.json").read_text(encoding="utf-8"))
 if not all(NAME_RE.fullmatch(state[key]) for key in ("name", "target_name")):
@@ -52,7 +52,9 @@ if action == "baseline":
     )
 elif action == "idle":
     with psycopg.connect(database_url(state["admin_url"], state["name"])) as conn:
-        count = conn.execute("SELECT count(*) FROM run WHERE status = 'running'").fetchone()[0]
+        count = conn.execute(
+            "SELECT count(*) FROM run WHERE status = 'running'"
+        ).fetchone()[0]
     if count:
         raise RuntimeError(f"fixture still has {count} running or queued runs")
     print(json.dumps({"active_runs": count}))
@@ -61,9 +63,13 @@ elif action in {"drift", "restore", "wait-for-slot"}:
         database_url(state["admin_url"], state["target_name"]), autocommit=True
     ) as conn:
         if action == "drift":
-            conn.execute("ALTER TABLE s6b_drift ALTER COLUMN value TYPE integer USING value::integer")
+            conn.execute(
+                "ALTER TABLE s6b_drift ALTER COLUMN value TYPE integer USING value::integer"
+            )
         elif action == "restore":
-            conn.execute("ALTER TABLE s6b_drift ALTER COLUMN value TYPE text USING value::text")
+            conn.execute(
+                "ALTER TABLE s6b_drift ALTER COLUMN value TYPE text USING value::text"
+            )
         else:
             deadline = time.monotonic() + 5
             while not conn.execute(

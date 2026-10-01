@@ -17,17 +17,17 @@ from psycopg.types.json import Jsonb
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "api" / "tests"))
-from pgutil import (
+from pgutil import (  # noqa: E402
     NAME_RE,
     _drop_database,
     require_postgres,
     throwaway_database,
     upgrade_head,
 )
-from report_fixture import seed_reports
-from sqlplus.cli import run_serve
-from sqlplus.passwords import Passwords
-from sqlplus.reset_tokens import issue, unix_micros
+from report_fixture import seed_reports  # noqa: E402
+from sqlplus.cli import run_serve  # noqa: E402
+from sqlplus.passwords import Passwords  # noqa: E402
+from sqlplus.reset_tokens import issue, unix_micros  # noqa: E402
 
 STATE = ROOT / ".tmp" / "frontend-e2e.json"
 RESET_LINKS = ROOT / ".tmp" / "frontend-reset-links.json"
@@ -166,7 +166,10 @@ def seed(url: str, master: bytes) -> None:
 if "--cleanup" in sys.argv:
     if STATE.exists():
         state = json.loads(STATE.read_text(encoding="utf-8"))
-        names = [state["name"], *([state["target_name"]] if "target_name" in state else [])]
+        names = [
+            state["name"],
+            *([state["target_name"]] if "target_name" in state else []),
+        ]
         if not all(NAME_RE.fullmatch(name) for name in names):
             raise RuntimeError("refusing cleanup outside sqlplus_test_* guard")
         with psycopg.connect(state["admin_url"], autocommit=True) as conn:

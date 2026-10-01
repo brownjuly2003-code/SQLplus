@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { screenshotPath } from './screenshots'
 
 async function login(page: Page) {
   await page.goto('/login')
@@ -227,15 +228,12 @@ for (const scene of ['light', 'dark', 'mobile'] as const) {
     await page.evaluate(() => document.fonts.ready)
     await toggle.focus()
     await page.evaluate(() => window.scrollTo(0, 0))
-    const images = fileURLToPath(new URL('../../docs/img/', import.meta.url))
-    await mkdir(images, { recursive: true })
     await page.screenshot({
-      path: images + '/s6b-report-' + scene + '.png',
+      path: screenshotPath(`s6b-report-${scene}.png`),
       fullPage: true,
     })
     expect(await page.pageErrors()).toEqual([])
   })
 }
-import { mkdir, writeFile } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
+import { writeFile } from 'node:fs/promises'
 import AxeBuilder from '@axe-core/playwright'

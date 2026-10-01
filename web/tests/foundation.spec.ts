@@ -1,7 +1,7 @@
-import { mkdir, writeFile } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
+import { writeFile } from 'node:fs/promises'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
+import { screenshotPath } from './screenshots'
 
 const password = 'SQLplus-browser-fixture-2026'
 
@@ -380,11 +380,9 @@ test('narrow shell uses a keyboard-accessible navigation sheet', async ({
   expect(overflow).toBe(false)
   await expect(page.getByRole('main')).toHaveCount(1)
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
-  const images = fileURLToPath(new URL('../../docs/img/', import.meta.url))
-  await mkdir(images, { recursive: true })
   await page.evaluate(() => document.fonts.ready)
   await page.screenshot({
-    path: `${images}/s5b-catalog-mobile.png`,
+    path: screenshotPath('s5b-catalog-mobile.png'),
     fullPage: true,
   })
 })
@@ -507,12 +505,8 @@ for (const theme of ['light', 'dark']) {
       }
       await accessible(page, info, `${scene}-${theme}`)
       if (scene === 'shell') {
-        const images = fileURLToPath(
-          new URL('../../docs/img/', import.meta.url),
-        )
-        await mkdir(images, { recursive: true })
         await page.screenshot({
-          path: `${images}/s5b-catalog-${theme}.png`,
+          path: screenshotPath(`s5b-catalog-${theme}.png`),
           fullPage: true,
         })
       }

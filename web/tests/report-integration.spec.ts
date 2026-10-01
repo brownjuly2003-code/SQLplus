@@ -1,7 +1,7 @@
-import { mkdir, writeFile } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
+import { writeFile } from 'node:fs/promises'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
+import { screenshotPath } from './screenshots'
 import {
   reportSearch,
   parseSearch,
@@ -670,11 +670,9 @@ for (const theme of ['light', 'dark', 'mobile'] as const) {
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     ).toBe(true)
-    const images = fileURLToPath(new URL('../../docs/img/', import.meta.url))
-    await mkdir(images, { recursive: true })
     await page.evaluate(() => document.fonts.ready)
     await page.screenshot({
-      path: `${images}/s6a-report-${theme}.png`,
+      path: screenshotPath(`s6a-report-${theme}.png`),
       fullPage: true,
     })
   })

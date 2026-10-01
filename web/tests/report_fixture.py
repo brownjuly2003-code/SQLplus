@@ -88,15 +88,14 @@ def seed_reports(url: str, target_url: str) -> None:
             )
         row = conn.execute(
             "INSERT INTO connection (name, host, port, dbname, username, "
-            "secret_provider, secret_payload, max_concurrency, default_budget) "
-            "VALUES ('s6b_states', %s, %s, %s, 'northwind_ro', 'env', %s, 1, %s) "
+            "secret_provider, secret_payload, max_concurrency) "
+            "VALUES ('s6b_states', %s, %s, %s, 'northwind_ro', 'env', %s, 1) "
             "RETURNING id",
             (
                 admin.get("host", "localhost"),
                 int(admin.get("port", "5432")),
                 target_name,
                 Jsonb({"env_var": "SQLPLUS_E2E_TARGET_PASSWORD"}),
-                Jsonb({"queue_timeout_ms": 100}),
             ),
         ).fetchone()
         connections["s6b_states"] = str(row[0])
@@ -446,4 +445,10 @@ def seed_reports(url: str, target_url: str) -> None:
             ["id"],
             {},
             publish_revision=False,
+        )
+
+    with psycopg.connect(url) as conn:
+        conn.execute(
+            "UPDATE connection SET default_budget = %s WHERE id = %s",
+            (Jsonb({"queue_timeout_ms": 1500}), connections["s6b_states"]),
         )
