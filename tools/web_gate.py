@@ -6,7 +6,7 @@ used as is.
 
     python tools/web_gate.py static            typecheck, format:check, api:check
     python tools/web_gate.py build             npm run build
-    python tools/web_gate.py e2e [files...]    Playwright: all specs or given *.spec.ts
+    python tools/web_gate.py e2e [files...]    build, then Playwright: all specs or given *.spec.ts
     python tools/web_gate.py pytest [files...] focused API pytest on test_*.py only
 """
 
@@ -68,6 +68,11 @@ def e2e(paths: list[str]) -> int:
         print("web_gate: no *.spec.ts among %s; nothing to run" % " ".join(paths))
         return 0
     code = run(["uv", "sync", "--directory", "api", "--frozen", "--inexact"], ROOT)
+    if code:
+        return code
+    # Playwright serves web/dist through vite preview: rebuild first, or the
+    # specs silently run against whatever bundle was built last.
+    code = npm("build")
     if code:
         return code
     return run(["npx", "playwright", "test", *specs], WEB, node_env())

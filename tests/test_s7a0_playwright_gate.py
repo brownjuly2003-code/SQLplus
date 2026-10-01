@@ -221,6 +221,7 @@ def test_short_queue_budget_is_applied_only_after_report_seeding():
             ["e2e", "--runner=npx", "web/tests/foundation.spec.ts", "--runner=other"],
             [
                 ["uv", "sync", "--directory", "api", "--frozen", "--inexact"],
+                ["npm", "run", "build"],
                 ["npx", "playwright", "test", "tests/foundation.spec.ts"],
             ],
         ),
@@ -228,6 +229,7 @@ def test_short_queue_budget_is_applied_only_after_report_seeding():
             ["e2e", "--runner=npx"],
             [
                 ["uv", "sync", "--directory", "api", "--frozen", "--inexact"],
+                ["npm", "run", "build"],
                 ["npx", "playwright", "test"],
             ],
         ),
@@ -235,6 +237,7 @@ def test_short_queue_budget_is_applied_only_after_report_seeding():
             ["e2e"],
             [
                 ["uv", "sync", "--directory", "api", "--frozen", "--inexact"],
+                ["npm", "run", "build"],
                 ["npx", "playwright", "test"],
             ],
         ),
@@ -260,6 +263,22 @@ def test_gate_commands_sync_api_and_filter_runner_markers(
     ]
     if not expected:
         assert "nothing to run" in capsys.readouterr().out
+
+
+def test_e2e_stops_before_playwright_when_the_build_fails(monkeypatch):
+    calls = []
+
+    def failed_build(cmd, cwd, env=None):
+        calls.append(cmd)
+        return 9 if cmd == ["npm", "run", "build"] else 0
+
+    monkeypatch.setattr(web_gate, "run", failed_build)
+
+    assert web_gate.main(["e2e", "web/tests/foundation.spec.ts"]) == 9
+    assert calls == [
+        ["uv", "sync", "--directory", "api", "--frozen", "--inexact"],
+        ["npm", "run", "build"],
+    ]
 
 
 @pytest.mark.parametrize("command", ["static", "e2e"])
