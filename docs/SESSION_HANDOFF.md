@@ -1,28 +1,33 @@
 # SQLplus — текущая передача
 
-Обновлено 2026-10-02. S7a1 завершён: полный gate GREEN без повторов,
-локальный коммит `47a0837`. Ветка `main`.
+Обновлено 2026-10-02. S7a2 завершён: полный gate GREEN с первой попытки,
+коммит `7ba3d8a`, push в `origin/main`. Ветка `main`.
 
 ## S7a: состояние и продолжение
 
 - S7a0 — `90fc167`; `f40ead8` обеспечивает свежий build перед focused E2E.
-- S7a1: `/authoring/new`, `/authoring/$slug`, CodeMirror 6 PostgreSQL,
-  Save/Ctrl+S с optimistic version, конфликт с локальным и серверным SQL,
-  подтверждение ухода с несохранёнными изменениями, вкладки в URL.
-  Viewer и author без can_edit получают 403; CSP `style-src 'self'` сохранён.
-- Slug `new` в любом регистре зарезервирован: API отвечает 400; контракт
-  уточнён в [API](API.md) и [authoring spec](specs/authoring.md).
-- Свежий полный gate `codex-s7a1-20261002-attempt4`, дерево `cf1784610788`: **190 корневых,
-  1226 API и 90 браузерных тестов прошли**. Включены все
-  9 сценариев редактора; Ruff, format, typecheck, API contract и build прошли.
+- S7a1 — `47a0837`: `/authoring/new`, `/authoring/$slug`, CodeMirror 6
+  PostgreSQL, Save/Ctrl+S с optimistic version, конфликт с локальным и
+  серверным SQL, подтверждение ухода с несохранёнными изменениями, вкладки
+  в URL. Viewer и author без can_edit получают 403; slug `new` зарезервирован.
+- S7a2 — `7ba3d8a`: редактор параметров на Design (тот же full-replacement
+  PUT), Preview и Ctrl+Enter с сохранением, ограниченный NDJSON в AG Grid с
+  маскированием до React state, captured columns и fingerprint из черновика
+  (переживают reload), позиции `sql_rejected` в CodeMirror, ключевые состояния,
+  сброс устаревшего захвата, `params` в URL. Плюс контраст hover-строки отчёта
+  и загрузка компонента отчёта параллельно с metadata.
+- Полный gate S7a2, дерево `0d4968e691`: **190 корневых, 1226 API и 113
+  браузерных тестов прошли** без повторов; Ruff, format, typecheck, API
+  contract, env, DDL и build прошли.
+- Ревью S7a2: opus-cli три прохода, Codex один; новые находки по проходам
+  4 → 0 → 0 → 0, максимум severity 6, исправлено семь с подтверждающими тестами.
 - Playwright запускает preview по `SQLPLUS_WEB_URL`; проверено
   `http://localhost:5173`. Таймауты и пороги сохранены.
 
-Следующая задача — S7a2: параметры и Preview. Перед началом сверить её stale detail
-в `.myflow/tasks.json` с API, SCREENS §6 и authoring spec. Продолжать Codex; writers
-и headless-контроллеры автоматически не запускать. Legacy MyFlow хранит
-завершение S7a1 и checkpoint в `.myflow/`; новый Codex plugin — отдельный flow.
-Push/deploy требуют актуального разрешения пользователя.
+Следующая задача — S7a3: метаданные колонок, sort contract, визуализация и
+бюджеты. Работа идёт через MyFlow (`/myflow_new`, состояние в `.myflow/`):
+писатель glm-5.3 xhigh (решение владельца 2026-10-02), ревьюер Codex
+(gpt-6-astra). Перед `next` сверить stale detail S7a3 с HEAD.
 
 ## Реализовано
 
@@ -88,7 +93,7 @@ incomplete, новые checks или выход фокуса делают тес
 
 ## Следующий атомарный этап
 
-Следующий этап — S7a2, затем S7a3–S7a5 (раздел выше).
+Следующий этап — S7a3, затем S7a4–S7a5 (раздел выше).
 ×1M и iMac остаются S13/S15, их показатели не проверены. Cap 500; пользователь
 задаёт действующий бюджет проверок в AGENTS.md. Drill/export/admin позднее, `/ask` скрыт.
 Production deployment не настроен: CSP/HSTS доказаны на Vite preview;
@@ -99,4 +104,5 @@ Node 24.21.0 в `.tools/node-v24.21.0-win-x64`. Fixture создаёт и уда
 guarded `sqlplus_test_*`, Northwind читает через `northwind_ro`. При аварии — из `web/`
 `node scripts/e2e-api.mjs --cleanup`. API и браузерные тесты запускать
 последовательно. В S6b Grok, MyFlow, агенты, push и deploy не использовались;
-S7a1 завершён Codex через сохранённый legacy gate; push/deploy не выполнялись.
+S7a1 завершён Codex через сохранённый legacy gate. S7a2 прошёл через MyFlow,
+коммиты S7a1 и S7a2 отправлены в `origin/main` 2026-10-02; deploy не выполнялся.

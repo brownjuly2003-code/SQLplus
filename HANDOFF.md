@@ -1,12 +1,19 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-10-02. S7a1 завершён: редактор автора, Save/Ctrl+S, конфликт версий, подтверждение ухода и URL-вкладки. Локальный коммит `47a0837`; полный gate GREEN без повторов: 190 корневых, 1226 API и 90 браузерных тестов. Актуальная передача — [docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md); архив ниже описывает прежние этапы.
+Обновлено 2026-10-02. S7a2 завершён: параметры отчёта и Preview в редакторе автора. Коммит `7ba3d8a`, push сделан; полный gate GREEN с первой попытки: 190 корневых, 1226 API и 113 браузерных тестов. S7a1 — `47a0837`. Актуальная передача — [docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md); архив ниже описывает прежние этапы.
 
 ## Следующий слайс
 
-S7a2 — параметры и Preview. Codex продолжает по detail задачи и текущим AGENTS.md; старые writers автоматически не запускать. Для браузерного gate на этой машине использовать `SQLPLUS_WEB_URL=http://localhost:5173`. ×1M и iMac относятся к S13/S15.
+S7a3 — колонки, sort contract, визуализация и бюджеты. Работа идёт через MyFlow: `/myflow_new продолжи` → `$MF continue` → `$MF next --new-turn --task S7a3` (detail сначала сверить с HEAD — после S7a2 у неё stale hint; заметки оркестратора лежат в `.myflow/orchestrator/S7a3-orch-notes.md`). Писатель glm-5.3 xhigh (владелец 2026-10-02), ревьюер Codex gpt-6-astra, резерв opus-cli. Для браузерного gate на этой машине нужен `SQLPLUS_WEB_URL=http://localhost:5173` (в `.myflow/orchestrator/env.sh`). ×1M и iMac относятся к S13/S15.
 
-Локальный PostgreSQL 16 и read-only Northwind обязательны; API и E2E выполняются последовательно. Node 24 — из `.tools/`, системный Node 22 сохранён. Push/deploy требуют актуального разрешения.
+Локальный PostgreSQL 16 и read-only Northwind обязательны; API и E2E выполняются последовательно. Node 24 — из `.tools/`, системный Node 22 сохранён. Коммиты и push оркестратор делает сам (разрешение владельца 2026-09-10 и 2026-10-02); deploy не выполняется.
+
+## S7a2: результат
+
+Коммит `7ba3d8a` (02.10), push сделан. Реализацию написал Codex вне слайса; MyFlow взял её в слайс целиком (`done` с автостартом), ремонты 1–3 сделал glm-5.3 xhigh.
+- Полный gate с первой попытки: root 190, API 1226 (550 с), Playwright 113 тестов в 15 файлах (403 с).
+- Ревью: opus-cli проходы 1–3, Codex проход 4; новые находки 4 → 0 → 0 → 0, максимум severity 6. Исправлены: Ctrl+Enter в CodeMirror вставлял пустую строку (`defaultKeymap` → `insertBlankLine`), устаревший снимок search откатывал `params`, захват из черновика не показывался после reload, курсор прыгал при `position=null`, конфликт объявлялся дважды, проверка вкладки читала устаревшее замыкание, навигация на тот же href перезапускала loader редактора (`staleTime: 0`).
+- Грабли: `git stash` ломает LF (core.autocrlf); асинхронные потоки обновляют search функционально и читают актуальный search из ref; брокер Codex после `review-run` гасить `broker_teardown.ps1`, если он остался жив.
 
 ## S3b3: результат
 
