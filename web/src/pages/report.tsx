@@ -10,29 +10,24 @@ import {
 import { Link } from '@tanstack/react-router'
 import { ArrowLeft, ChartColumn, Play, Table2 } from 'lucide-react'
 import type { ReportView } from '@/api/client'
-import type { Parameter, Scalar } from '@/api/report-types'
+import type { Scalar } from '@/api/report-types'
 import { encodeState, wireValid, type ReportSearch } from '@/lib/report-state'
 import { FormError } from '@/lib/messages'
 import type { DataRow, GridResult } from '@/lib/report-data'
 import { ReportGrid } from '@/components/report-grid'
 import { StatusMessage } from '@/components/status-message'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import {
+  ParameterFields,
+  displayParameter,
+  parameterWire,
+} from '@/components/parameter-fields'
 
 const ReportChart = lazy(() =>
   import('@/components/report-chart').then((module) => ({
     default: module.ReportChart,
   })),
 )
-
-function display(parameter: Parameter, value: Scalar) {
-  return value === null
-    ? ''
-    : parameter.allowed_values
-      ? JSON.stringify(value)
-      : String(value)
-}
 
 export function ReportPage({
   view,
@@ -53,7 +48,7 @@ export function ReportPage({
     return Object.fromEntries(
       parameters.map((parameter) => [
         parameter.name,
-        display(
+        displayParameter(
           parameter,
           Object.hasOwn(search.params ?? {}, parameter.name)
             ? search.params![parameter.name]!
@@ -98,18 +93,7 @@ export function ReportPage({
     const params: Record<string, Scalar> = {}
     for (const parameter of parameters) {
       const value = draft[parameter.name] ?? ''
-      let wire: Scalar
-      if (value === '' && !parameter.required) wire = null
-      else if (parameter.allowed_values)
-        wire = value === '' ? null : (JSON.parse(value) as Scalar)
-      else if (parameter.pg_type === 'boolean')
-        wire = value === 'true' ? true : value === 'false' ? false : null
-      else if (
-        parameter.pg_type === 'smallint' ||
-        parameter.pg_type === 'integer'
-      )
-        wire = value === '' ? null : Number(value)
-      else wire = value
+      const wire = parameterWire(parameter, value)
       if (
         !wireValid(parameter, wire) ||
         (wire !== null &&
@@ -176,78 +160,13 @@ export function ReportPage({
             noValidate
             aria-label="Параметры отчёта"
           >
-            <div className="report-fields">
-              {parameters.map((parameter) => {
-                const id = `parameter-${parameter.name}`
-                const common = {
-                  id,
-                  name: parameter.name,
-                  value: draft[parameter.name] ?? '',
-                  'aria-required': parameter.required,
-                  onChange: (
-                    event: React.ChangeEvent<
-                      HTMLInputElement | HTMLSelectElement
-                    >,
-                  ) =>
-                    setDraft((current) => ({
-                      ...current,
-                      [parameter.name]: event.target.value,
-                    })),
-                }
-                return (
-                  <div className="report-field" key={parameter.name}>
-                    <Label htmlFor={id}>{parameter.name}</Label>
-                    {parameter.allowed_values ? (
-                      <select {...common}>
-                        <option value="">Не задано</option>
-                        {parameter.allowed_values
-                          .filter((value) => value !== null)
-                          .map((value) => (
-                            <option
-                              key={JSON.stringify(value)}
-                              value={JSON.stringify(value)}
-                            >
-                              {String(value)}
-                            </option>
-                          ))}
-                      </select>
-                    ) : parameter.pg_type === 'boolean' ? (
-                      <select {...common}>
-                        <option value="">Не задано</option>
-                        <option value="true">Да</option>
-                        <option value="false">Нет</option>
-                      </select>
-                    ) : (
-                      <Input
-                        {...common}
-                        type={
-                          parameter.ui_type === 'date'
-                            ? 'date'
-                            : parameter.pg_type === 'integer' ||
-                                parameter.pg_type === 'smallint'
-                              ? 'number'
-                              : 'text'
-                        }
-                        inputMode={
-                          parameter.pg_type === 'numeric' ||
-                          parameter.pg_type === 'bigint'
-                            ? 'decimal'
-                            : undefined
-                        }
-                        placeholder={
-                          parameter.ui_type === 'datetime'
-                            ? '2026-09-30T12:00:00Z'
-                            : undefined
-                        }
-                      />
-                    )}
-                  </div>
-                )
-              })}
-              {!parameters.length && (
-                <p className="muted">Отчёт без параметров</p>
-              )}
-            </div>
+            <ParameterFields
+              parameters={parameters}
+              values={draft}
+              onChange={(name, value) =>
+                setDraft((current) => ({ ...current, [name]: value }))
+              }
+            />
             <Button type="submit">
               <Play size={15} aria-hidden="true" />
               Выполнить

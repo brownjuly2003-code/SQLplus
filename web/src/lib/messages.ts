@@ -33,6 +33,42 @@ const messages: Record<string, string> = {
   'run.schema_drift': 'Схема источника изменилась. Отчёт требует обновления.',
   'run.connection': 'Не удалось получить данные отчёта. Повторите запрос.',
   'run.unsupported_output_type': 'Тип данных источника не поддерживается.',
+  'run.draft_conflict':
+    'Версия черновика изменилась во время предпросмотра. Перезагрузите черновик и повторите.',
+  'run.connection_unavailable': 'Источник данных недоступен. Повторите позже.',
+  'run.driver_error': 'Источник не смог вернуть результат.',
+  'run.byte_cap_too_small': 'Результат не помещается в установленный лимит.',
+  'run.sql_rejected': 'SQL не прошёл проверку.',
+  parse_error: 'Ошибка синтаксиса SQL.',
+  one_select_statement_required: 'Нужен один запрос SELECT.',
+  multiple_statements_not_allowed: 'Допустим только один SQL-запрос.',
+  data_modification_not_allowed:
+    'Изменение данных запрещено, в том числе внутри WITH.',
+  select_into_not_allowed: 'SELECT INTO запрещён.',
+  row_locking_not_allowed: 'Блокировка строк запрещена.',
+  function_not_allowed: 'Запрос использует запрещённую функцию.',
+  nul_character_not_allowed: 'SQL содержит недопустимый нулевой символ.',
+  unpaired_surrogate_not_allowed: 'SQL содержит недопустимый символ Unicode.',
+  unterminated_block_comment: 'Не закрыт блок комментария.',
+  unterminated_escape_string: 'Не закрыта строка с экранированием.',
+  unterminated_unicode_string: 'Не закрыта строка Unicode.',
+  unterminated_quoted_identifier: 'Не закрыты кавычки имени.',
+  unterminated_standard_string: 'Не закрыта строка SQL.',
+  unterminated_dollar_quote: 'Не закрыта строка с dollar-кавычками.',
+  parameter_left_boundary_required: 'Отделите параметр от предыдущего имени.',
+  parameter_name_too_long: 'Имя параметра длиннее 128 символов.',
+  parameter_metadata_missing:
+    'Добавьте определение параметра, используемого в SQL.',
+  parameter_metadata_unused: 'Параметр задан, но не используется в SQL.',
+  parameter_type_not_allowed: 'Тип параметра не поддерживается.',
+  native_placeholder_reserved:
+    'Используйте именованные параметры :name вместо $1.',
+  string_continuation_comment_not_supported:
+    'Комментарий между частями строкового литерала не поддерживается.',
+  duplicate_output_alias: 'Имена колонок результата не должны повторяться.',
+  output_alias_required: 'Задайте явное имя каждой колонки результата.',
+  invalid_sort_contract: 'Сортировка ссылается на отсутствующую колонку.',
+  invalid_link_source: 'Проверьте колонки, используемые в связях.',
 }
 
 export function messageFor(error: unknown, login = false) {
@@ -66,7 +102,8 @@ export function messageFor(error: unknown, login = false) {
     key = 'service.unavailable'
   else if (error.envelope.error_class === 'csrf') key = 'auth.csrf'
   const trace =
-    key === 'common.error' && /^[0-9a-f-]{36}$/.test(error.envelope.trace_id)
+    (key === 'common.error' || key === 'run.driver_error') &&
+    /^[0-9a-f-]{36}$/.test(error.envelope.trace_id)
       ? ` Код: ${error.envelope.trace_id}.`
       : ''
   const name =
@@ -74,5 +111,16 @@ export function messageFor(error: unknown, login = false) {
     typeof error.envelope.details.name === 'string'
       ? ` Параметр: ${error.envelope.details.name}.`
       : ''
-  return { key, text: messages[key]! + name + trace }
+  const position = error.envelope.details.position
+  const location =
+    error.envelope.error_class === 'sql_rejected' &&
+    position &&
+    typeof position === 'object' &&
+    'line' in position &&
+    'column' in position &&
+    Number.isInteger(position.line) &&
+    Number.isInteger(position.column)
+      ? ` строка ${position.line}, столбец ${position.column}.`
+      : ''
+  return { key, text: messages[key]! + name + location + trace }
 }

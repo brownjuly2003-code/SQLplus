@@ -64,6 +64,14 @@ def seed_reports(url: str, target_url: str) -> None:
         target.execute("CREATE TABLE s6b_drift (id integer PRIMARY KEY, value text)")
         target.execute("INSERT INTO s6b_drift VALUES (1, '1')")
         target.execute("GRANT SELECT ON s6b_drift TO northwind_ro")
+        target.execute(
+            "CREATE TABLE s7a2_sensitive (id integer, pii text, secret text)"
+        )
+        target.execute(
+            "INSERT INTO s7a2_sensitive VALUES "
+            "(1, 'S7A2_PII_SENTINEL', 'S7A2_SECRET_SENTINEL')"
+        )
+        target.execute("GRANT SELECT ON s7a2_sensitive TO northwind_ro")
     with psycopg.connect(url) as conn:
         users = dict(conn.execute("SELECT login, id FROM app_user").fetchall())
         connections = {}

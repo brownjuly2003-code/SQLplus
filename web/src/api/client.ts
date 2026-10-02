@@ -1,5 +1,5 @@
 import type { components, paths } from './generated'
-import type { Revision, RunBody } from './report-types'
+import type { Parameter, Revision, RunBody, Scalar } from './report-types'
 
 export type User = components['schemas']['UserSelf']
 export type ReportCard = components['schemas']['ReportCard']
@@ -23,7 +23,11 @@ type ResetBody =
 export type PutDraftBody =
   paths['/api/v1/reports/{slug}/draft']['put']['requestBody']['content']['application/json']
 // The response is untyped in OpenAPI; the editor uses its generated writable projection.
-export type EditorDraft = PutDraftBody
+export type EditorDraft = Omit<PutDraftBody, 'parameters'> & {
+  parameters: Parameter[]
+  schema_fingerprint: string | null
+  last_preview_at: string | null
+}
 export type CreateReportBody = Pick<
   ReportCard,
   'slug' | 'title' | 'description' | 'folder'
@@ -166,6 +170,17 @@ export const api = {
     request<EditorDraft>(`/reports/${encodeURIComponent(slug)}/draft`, {
       method: 'PUT',
       body,
+    }),
+  preview: (
+    slug: string,
+    body: { version: number; parameters: Record<string, Scalar> },
+    signal: AbortSignal,
+  ) =>
+    requestResponse(`/reports/${encodeURIComponent(slug)}/preview`, {
+      method: 'POST',
+      body,
+      signal,
+      accept: 'application/x-ndjson',
     }),
   me: (signal?: AbortSignal) =>
     request<User>('/auth/me', { public: true, signal }),

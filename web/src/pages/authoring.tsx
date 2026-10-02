@@ -9,6 +9,23 @@ import {
 } from '@/api/client'
 import type { AuthorSearch, AuthorTab } from '@/lib/authoring-state'
 import { SqlEditor } from '@/components/sql-editor'
+import {
+  ParameterEditor,
+  ParameterDefinitionError,
+  compileParameters,
+  parameterRows,
+  type ParameterRow,
+} from '@/components/parameter-editor'
+import {
+  ParameterFields,
+  displayParameter,
+  parameterWire,
+} from '@/components/parameter-fields'
+import { PreviewResult } from '@/components/preview-result'
+import { readRun, type RunResult } from '@/lib/report-data'
+import { encodeState, wireValid } from '@/lib/report-state'
+import { FormError, messageFor } from '@/lib/messages'
+import type { Parameter, Scalar } from '@/api/report-types'
 import { StatusMessage } from '@/components/status-message'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -204,7 +221,11 @@ const tabs: [AuthorTab, string][] = [
   ['links', 'Связи'],
   ['acl', 'Права доступа'],
 ]
-function replacement(draft: EditorDraft, sql: string): PutDraftBody {
+function replacement(
+  draft: EditorDraft,
+  sql: string,
+  parameters: Parameter[],
+): PutDraftBody {
   return {
     version: draft.version,
     sql_text: sql,
@@ -214,7 +235,7 @@ function replacement(draft: EditorDraft, sql: string): PutDraftBody {
     budget: draft.budget,
     export_budget: draft.export_budget,
     export_allowed: draft.export_allowed,
-    parameters: draft.parameters,
+    parameters,
     columns: draft.columns,
     links: draft.links.map(
       ({
@@ -235,6 +256,21 @@ function replacement(draft: EditorDraft, sql: string): PutDraftBody {
     ),
   }
 }
+function FocusField({
+  target,
+  onFocused,
+}: {
+  target: string | null
+  onFocused: (target: null) => void
+}) {
+  useEffect(() => {
+    if (!target) return
+    document.getElementById(target)?.focus()
+    onFocused(null)
+  }, [target, onFocused])
+  return null
+}
+
 export function AuthorEditorPage({
   slug,
   title,
@@ -246,23 +282,112 @@ export function AuthorEditorPage({
   title: string
   initialDraft: EditorDraft
   search: AuthorSearch
-  onNavigate: (search: AuthorSearch) => void
+  onNavigate: (
+    search: AuthorSearch | ((previous: AuthorSearch) => AuthorSearch),
+  ) => void
 }) {
   const [draft, setDraft] = useState(initialDraft)
   const [sql, setSql] = useState(initialDraft.sql_text)
+  const [rows, setRows] = useState(() => parameterRows(initialDraft.parameters))
+  const [definitionError, setDefinitionError] =
+    useState<ParameterDefinitionError | null>(null)
+  const [focusTarget, setFocusTarget] = useState<string | null>(null)
+  const [values, setValues] = useState<Record<string, string>>({})
+  const [previewPending, setPreviewPending] = useState(false)
+  const [result, setResult] = useState<RunResult | null>(null)
+  // The capture belongs to the server draft: a draft that already carries
+  // columns and a fingerprint shows them right after load.
+  const [captured, setCaptured] = useState<EditorDraft | null>(
+    initialDraft.columns.length > 0 && initialDraft.schema_fingerprint
+      ? initialDraft
+      : null,
+  )
+  const [stale, setStale] = useState(false)
+  const [diagnostic, setDiagnostic] = useState<{
+    message: string
+    position: { line: number; column: number } | null
+  } | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const [announcement, setAnnouncement] = useState(
     `Версия ${initialDraft.version}`,
   )
   const [conflicted, setConflicted] = useState(false)
+  const [conflictKey, setConflictKey] = useState('draft.conflict')
   const [dialog, setDialog] = useState(false)
   const [server, setServer] = useState<EditorDraft | null>(null)
   const [conflictError, setConflictError] = useState<unknown>(null)
   const saveRef = useRef<HTMLButtonElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const saving = useRef(false)
-  const dirty = sql !== draft.sql_text
+  const previewing = useRef(false)
+  const controller = useRef<AbortController | null>(null)
+  const edits = useRef(0)
+  // The live search for focusDesign(): the `search` prop captured when a
+  // request started is stale once the author switches tabs mid-run.
+  const latestSearch = useRef(search)
+  latestSearch.current = search
+  const dirty =
+    sql !== draft.sql_text ||
+    JSON.stringify(rows) !== JSON.stringify(parameterRows(draft.parameters))
+  let parameters: Parameter[] = []
+  try {
+    parameters = compileParameters(rows)
+  } catch {
+    /* Invalid definitions are explained on Save/Preview. */
+  }
+  const fieldValues = Object.fromEntries(
+    parameters.map((parameter) => [
+      parameter.name,
+      values[parameter.name] ??
+        displayParameter(
+          parameter,
+          Object.hasOwn(search.params ?? {}, parameter.name)
+            ? search.params![parameter.name]!
+            : parameter.default_value,
+        ),
+    ]),
+  )
+  const paramsKey = encodeState(search.params ?? {})
+  useEffect(() => {
+    setValues({})
+  }, [paramsKey])
+  useEffect(
+    () => () => {
+      controller.current?.abort()
+    },
+    [],
+  )
+  function invalidate() {
+    edits.current++
+    setResult(null)
+    setCaptured(null)
+    setStale(true)
+    setDiagnostic(null)
+    setDefinitionError(null)
+    setFocusTarget(null)
+    setError(null)
+  }
+  function focusDesign(id?: string) {
+    // Read the tab through the live search: the `search` captured when the
+    // request started is stale if the author switched tabs while it ran, and
+    // the functional update keeps the `params` preview() has just written to
+    // the URL. Without a tab there is nothing to leave — committing the same
+    // href re-runs the editor loader (staleTime 0) on every failure.
+    if (latestSearch.current.tab)
+      onNavigate((previous) => ({ ...previous, tab: undefined }))
+    setFocusTarget(id ?? null)
+  }
+  function definitionFailure(error: ParameterDefinitionError) {
+    setDefinitionError(error)
+    setError(invalid())
+    focusDesign(`definition-${error.index}-${error.field}`)
+  }
+  function changeRows(next: ParameterRow[]) {
+    invalidate()
+    setRows(next)
+    setValues({})
+  }
   useEffect(() => {
     heading.current?.focus()
   }, [])
@@ -283,18 +408,37 @@ export function AuthorEditorPage({
       setConflictError(error)
     }
   }
-  async function save() {
-    if (saving.current || conflicted) return
+  async function save(forPreview = false): Promise<EditorDraft | null> {
+    if (saving.current || conflicted || (previewing.current && !forPreview))
+      return null
+    let parameters: Parameter[]
+    try {
+      parameters = compileParameters(rows)
+    } catch (error) {
+      if (error instanceof ParameterDefinitionError) definitionFailure(error)
+      return null
+    }
     saving.current = true
     setPending(true)
     setError(null)
+    setDefinitionError(null)
     const submitted = sql
+    const submittedRows = JSON.stringify(rows)
     try {
-      const saved = await api.saveDraft(slug, replacement(draft, submitted))
+      const saved = await api.saveDraft(
+        slug,
+        replacement(draft, submitted, parameters),
+      )
       setDraft(saved)
       // Preserve edits made while the request was in flight.
       setSql((current) => (current === submitted ? saved.sql_text : current))
+      setRows((current) =>
+        JSON.stringify(current) === submittedRows
+          ? parameterRows(saved.parameters)
+          : current,
+      )
       setAnnouncement(`Версия ${saved.version} сохранена`)
+      return saved
     } catch (error) {
       if (
         error instanceof ApiError &&
@@ -302,26 +446,154 @@ export function AuthorEditorPage({
         error.envelope.error_class === 'conflict'
       ) {
         setConflicted(true)
+        setConflictKey('draft.conflict')
         await loadConflict()
-      } else
+      } else {
         setError(
           error instanceof ApiError &&
             error.envelope.error_class === 'invalid_request'
             ? invalid()
             : error,
         )
+        if (
+          error instanceof ApiError &&
+          error.envelope.error_class === 'invalid_request'
+        ) {
+          const index = parameters.findIndex(
+            (item) => item.name === error.envelope.details.name,
+          )
+          if (index >= 0) focusDesign(`definition-${index}-name`)
+        }
+      }
+      return null
     } finally {
       saving.current = false
       setPending(false)
     }
   }
+  async function preview() {
+    if (saving.current || previewing.current || conflicted) return
+    let specs: Parameter[]
+    try {
+      specs = compileParameters(rows)
+    } catch (error) {
+      if (error instanceof ParameterDefinitionError) definitionFailure(error)
+      return
+    }
+    const params: Record<string, Scalar> = {}
+    for (const parameter of specs) {
+      const wire = parameterWire(parameter, fieldValues[parameter.name] ?? '')
+      if (
+        !wireValid(parameter, wire) ||
+        (wire !== null &&
+          parameter.allowed_values &&
+          !parameter.allowed_values.includes(wire))
+      ) {
+        setError(new FormError('run.invalid_parameter', parameter.name))
+        focusDesign(`preview-${parameter.name}`)
+        return
+      }
+      params[parameter.name] = wire
+    }
+    previewing.current = true
+    setPreviewPending(true)
+    setResult(null)
+    setCaptured(null)
+    setError(null)
+    setDiagnostic(null)
+    const generation = edits.current
+    const requestController = new AbortController()
+    controller.current = requestController
+    try {
+      const source = dirty ? await save(true) : draft
+      if (!source || generation !== edits.current) return
+      onNavigate((previous) => ({
+        ...previous,
+        params: Object.keys(params).length ? params : undefined,
+      }))
+      const response = await api.preview(
+        slug,
+        { version: source.version, parameters: params },
+        requestController.signal,
+      )
+      const nextResult = await readRun(response, 0, 200)
+      const next = await api.draft(slug, requestController.signal)
+      if (next.version !== source.version + 1 || !next.schema_fingerprint)
+        throw new ApiError(409, {
+          error_class: 'draft_conflict',
+          message: '',
+          details: { message_key: 'run.draft_conflict' },
+          trace_id: nextResult.traceId,
+        })
+      setDraft(next)
+      setAnnouncement(`Версия ${next.version} · Предпросмотр завершён`)
+      if (generation === edits.current) {
+        setSql(next.sql_text)
+        setRows(parameterRows(next.parameters))
+        setResult(nextResult)
+        setCaptured(next)
+        setStale(false)
+      }
+    } catch (error) {
+      if (requestController.signal.aborted) return
+      if (
+        error instanceof ApiError &&
+        error.envelope.error_class === 'draft_conflict'
+      ) {
+        // The conflict block and the dialog carry the message; a StatusMessage
+        // on top would announce it twice.
+        setConflicted(true)
+        setConflictKey('run.draft_conflict')
+        await loadConflict()
+      } else {
+        setError(error)
+        if (error instanceof ApiError) {
+          if (error.envelope.error_class === 'invalid_parameter') {
+            const name = error.envelope.details.name
+            if (typeof name === 'string') focusDesign(`preview-${name}`)
+          } else if (
+            error.envelope.error_class === 'sql_rejected' &&
+            generation === edits.current
+          ) {
+            const position = error.envelope.details.position
+            focusDesign()
+            setDiagnostic({
+              message: messageFor(error).text,
+              position:
+                position &&
+                typeof position === 'object' &&
+                'line' in position &&
+                'column' in position &&
+                typeof position.line === 'number' &&
+                typeof position.column === 'number'
+                  ? { line: position.line, column: position.column }
+                  : null,
+            })
+          }
+        }
+      }
+    } finally {
+      previewing.current = false
+      setPreviewPending(false)
+      controller.current = null
+    }
+  }
   const saveAction = useRef(save)
   saveAction.current = save
+  const previewAction = useRef(preview)
+  previewAction.current = preview
   useEffect(() => {
     function key(event: KeyboardEvent) {
+      // The SQL editor handles Ctrl+Enter itself and only preventDefaults the
+      // event; a second Preview from here would run after an inserted blank line.
+      if (event.defaultPrevented) return
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault()
         if (!dialog) void saveAction.current()
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+        event.preventDefault()
+        if (!dialog) void previewAction.current()
       }
     }
     window.addEventListener('keydown', key)
@@ -341,10 +613,18 @@ export function AuthorEditorPage({
         <div className="author-actions">
           <Button
             ref={saveRef}
-            aria-disabled={pending || conflicted}
+            aria-disabled={pending || previewPending || conflicted}
             onClick={() => void save()}
           >
             {pending ? 'Сохранение…' : 'Сохранить'}
+          </Button>
+          <Button
+            variant="outline"
+            aria-disabled={pending || previewPending || conflicted}
+            aria-busy={previewPending}
+            onClick={() => void preview()}
+          >
+            {previewPending ? 'Предпросмотр…' : 'Предпросмотр'}
           </Button>
         </div>
       </header>
@@ -362,9 +642,10 @@ export function AuthorEditorPage({
       {error !== null && <StatusMessage error={error} />}
       {conflicted && (
         <div className="space-y-2">
-          <p role="alert" data-message-key="draft.conflict">
-            Черновик изменён в другой сессии. Перезагрузите его перед
-            сохранением.
+          <p role="alert" data-message-key={conflictKey}>
+            {conflictKey === 'draft.conflict'
+              ? 'Черновик изменён в другой сессии. Перезагрузите его перед сохранением.'
+              : 'Версия черновика изменилась во время предпросмотра. Перезагрузите черновик и повторите.'}
           </p>
           <Button variant="outline" onClick={() => void loadConflict()}>
             Разрешить конфликт
@@ -388,21 +669,82 @@ export function AuthorEditorPage({
           ))}
         </TabsList>
         <TabsContent value="design" className="author-workspace pt-5">
-          <div className="min-w-0 space-y-2">
-            <p id="sql-label" className="font-medium">
-              SQL запроса
-            </p>
-            <SqlEditor value={sql} onChange={setSql} />
+          <FocusField target={focusTarget} onFocused={setFocusTarget} />
+          <div className="min-w-0 space-y-5">
+            <div className="space-y-2">
+              <p id="sql-label" className="font-medium">
+                SQL запроса
+              </p>
+              <SqlEditor
+                value={sql}
+                diagnostic={diagnostic}
+                onChange={(value) => {
+                  invalidate()
+                  setSql(value)
+                }}
+                onPreview={() => void preview()}
+              />
+              <p className="muted text-sm">
+                Ctrl+S — сохранить · Ctrl+Enter — предпросмотр
+              </p>
+            </div>
+            <ParameterEditor
+              rows={rows}
+              onChange={changeRows}
+              error={definitionError}
+            />
           </div>
-          <aside className="min-w-0 space-y-3 rounded-md border bg-card p-4">
-            <h2>Черновик</h2>
-            <p className="muted">
-              Сохраните SQL, чтобы зафиксировать новую версию. Параметры и
-              предпросмотр появятся на следующем этапе.
-            </p>
-            <p className="muted">
-              Сохранение: Ctrl+S. Отмена изменения: Ctrl+Z.
-            </p>
+          <aside className="min-w-0 space-y-4 rounded-md border bg-card p-4 self-start">
+            <h2>Предпросмотр</h2>
+            <form
+              aria-label="Параметры предпросмотра"
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault()
+                void preview()
+              }}
+            >
+              <ParameterFields
+                prefix="preview"
+                parameters={parameters}
+                values={fieldValues}
+                onChange={(name, value) => {
+                  invalidate()
+                  setValues((current) => ({ ...current, [name]: value }))
+                }}
+              />
+            </form>
+            {previewPending ? (
+              <p role="status" data-message-key="common.loading">
+                Загрузка…
+              </p>
+            ) : (
+              !captured && (
+                <p role="status" data-message-key="draft.empty_columns">
+                  {stale ? 'Предпросмотр устарел. ' : ''}Сначала выполните
+                  предпросмотр, чтобы захватить колонки.
+                </p>
+              )
+            )}
+            {result && <PreviewResult result={result} />}
+            {captured && (
+              <section aria-label="Захваченные колонки" className="space-y-2">
+                <h3>Захваченные колонки</h3>
+                <ul className="text-sm">
+                  {captured.columns.map((column) => (
+                    <li key={column.name} className="break-all">
+                      {column.name} · {column.pg_type}
+                    </li>
+                  ))}
+                </ul>
+                <p className="muted text-sm">
+                  Отпечаток схемы:{' '}
+                  <code title={captured.schema_fingerprint ?? undefined}>
+                    {captured.schema_fingerprint?.slice(0, 12)}
+                  </code>
+                </p>
+              </section>
+            )}
           </aside>
         </TabsContent>
         {tabs
@@ -425,9 +767,10 @@ export function AuthorEditorPage({
           }}
         >
           <DialogTitle>Конфликт версий черновика</DialogTitle>
-          <DialogDescription data-message-key="draft.conflict">
-            Черновик изменён в другой сессии. Перезагрузите его перед
-            сохранением.
+          <DialogDescription data-message-key={conflictKey}>
+            {conflictKey === 'draft.conflict'
+              ? 'Черновик изменён в другой сессии. Перезагрузите его перед сохранением.'
+              : 'Версия черновика изменилась во время предпросмотра. Перезагрузите черновик и повторите.'}
           </DialogDescription>
           {server ? (
             <div className="author-comparison">
@@ -460,6 +803,16 @@ export function AuthorEditorPage({
                 if (server) {
                   setDraft(server)
                   setSql(server.sql_text)
+                  setRows(parameterRows(server.parameters))
+                  setValues({})
+                  setResult(null)
+                  setCaptured(
+                    server.columns.length > 0 && server.schema_fingerprint
+                      ? server
+                      : null,
+                  )
+                  setDiagnostic(null)
+                  setDefinitionError(null)
                   setConflicted(false)
                   setError(null)
                   setAnnouncement(`Версия ${server.version} загружена`)

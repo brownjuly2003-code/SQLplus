@@ -11,7 +11,7 @@ ECharts строит bar/line-график по уже загруженным с
 при ошибке графика. Форматирование сохраняет точность bigint/numeric.
 S6b принят: актуальные доказательства — в [передаче](../docs/SESSION_HANDOFF.md).
 
-Оболочка редактора S7a1: author/admin создаёт отчёт через `/authoring/new` с безопасным выбором источника и редактирует SQL в CodeMirror 6 PostgreSQL на `/authoring/$slug`. Save и Ctrl+S отправляют полный draft с optimistic version; при конфликте диалог сравнивает локальный и серверный SQL, а отмена блокирует сохранение до загрузки серверной версии. Несохранённые изменения требуют подтверждения выхода. Вкладки сохраняются в URL; параметры, предпросмотр, колонки, визуализация, Links/ACL и seal/publish остаются следующими этапами. CodeMirror использует Shadow DOM и constructable stylesheets, сохраняя CSP `style-src 'self'` без inline style tags.
+Редактор S7a1/S7a2: author/admin создаёт отчёт через `/authoring/new` с безопасным выбором источника и редактирует SQL в CodeMirror 6 PostgreSQL на `/authoring/$slug`. Save и Ctrl+S отправляют SQL и упорядоченные параметры одним full-replacement PUT с optimistic version. Preview/Ctrl+Enter сохраняет изменения, загружает ограниченный NDJSON в AG Grid, показывает captured columns/fingerprint и читает новую version только после trailer и EOF. Значения Preview восстанавливаются из URL; SQL-ошибки отмечены в редакторе, маскирование выполняется до React state. Правки очищают устаревший результат и сохраняются при незавершённом запросе. Конфликт Save или Preview блокирует запись до загрузки серверной версии. Несохранённые изменения требуют подтверждения выхода; вкладки сохраняются в URL. Настройка колонок, визуализации, Links/ACL и seal/publish — следующие этапы. CodeMirror использует Shadow DOM и constructable stylesheets, сохраняя CSP `style-src 'self'` без inline style tags.
 
 Стек закреплён в `package.json` и `package-lock.json`: Node 24.21+, Vite 8.3.0,
 React 19.2.8, TypeScript 6.0.3 strict, Tailwind 4.3.3, shadcn/ui,
@@ -79,13 +79,15 @@ Playwright открывает видимый Chromium, запускает нас
 
 Тесты проверяют настоящие сессии и cookie, CSRF после reload, logout-all,
 безопасные redirect, очистку cache при 401, ACL-поиск, темы и клавиатуру.
-Набор включает 90 тестов: в том числе папки за первой страницей, фильтры и Back,
+Набор включает 109 тестов: в том числе папки за первой страницей, фильтры и Back,
 сохранение видимых строк при пагинации после cold reload, пустые состояния,
 schema drift и reset success/expiry/replay с очисткой fragment/cache/CSRF.
 40 проверок отчёта покрывают metadata, wire types, URL/new tab/reload/Back,
 сортировку и abort, короткие byte-pages, row/cell caps, NDJSON trailer,
 PII masking, ACL/CSRF, draft/publication, графики/formats, семь отдельных
 состояний, M-FIRST и доступность в трёх layouts.
+16 сценариев S7a2 проверяют параметры, Preview, позиции SQL-ошибок, фокус
+после смены вкладки, конфликты, маскирование, stale capture и WCAG/CSP.
 Axe проверяет все WCAG 2.2 A/AA нарушения и сохраняет полный JSON аудита
 в `web/test-results/` и attachments Playwright. Для `aria-hidden-focus` / `focusable-modal-open`
 тест явно проверяет Tab/Shift+Tab и попытку фокусировки каждого найденного

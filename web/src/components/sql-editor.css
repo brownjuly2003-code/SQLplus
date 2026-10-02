@@ -55,3 +55,17 @@
 .tok-comment {
   color: var(--muted-foreground);
 }
+.cm-lintRange-error {
+  background: none;
+  text-decoration: underline wavy var(--destructive);
+  text-underline-offset: 3px;
+}
+.cm-tooltip-lint {
+  color: var(--foreground);
+  background: var(--card);
+  border: 1px solid var(--border);
+}
+.cm-diagnostic-error {
+  border-left: 3px solid var(--destructive);
+  padding: 6px 10px;
+}

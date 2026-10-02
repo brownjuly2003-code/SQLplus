@@ -686,6 +686,14 @@
   --ag-input-focus-border-color: var(--ring);
   --ag-borders: solid 1px;
 }
+.report-grid .ag-row-hover:not(.ag-row-selected) .ag-grid-scrolling-cells {
+  background-color: var(--ag-row-hover-color);
+}
+.report-grid
+  .ag-row-hover:not(.ag-row-selected)
+  .ag-grid-scrolling-cells::before {
+  content: none;
+}
 .report-grid .ag-cell-focus:not(.ag-cell-range-selected) {
   outline: 2px solid var(--ring);
   outline-offset: -3px;

@@ -73,6 +73,42 @@ Author preview SHALL маскировать `secret` всегда и `pii` пр�
 - **WHEN** выполняют preview draft
 - **THEN** HTTP 200; обе sensitive cells masked (`***`, `masked=true`); raw отсутствует в editor state и logs; `run.kind=preview`
 
+## Requirement: S7a2 — параметры и подтверждённый Preview
+Design SHALL сохранять ordered ParameterSpec вместе с SQL одним full-replacement PUT.
+Имена уникальны, соответствуют ASCII identifier длиной 1..128, не используют
+`__sqlplus_`; ui_type совместим с pg_type, allowed_values содержат не более 1000
+wire values. `sensitivity=none` фиксирована; bigint/numeric остаются строками.
+Первое неверное поле SHALL получать фокус. Preview values SHALL использовать
+общую с экраном отчёта форму и canonical `params` search с replace при запуске;
+reload восстанавливает значения.
+
+Preview/Ctrl+Enter SHALL сначала успешно сохранять dirty draft и отправлять его
+version. Ошибка save SHALL исключать POST preview. UI SHALL принимать результат
+только после trailer и EOF, затем читать новый draft и объявлять version через
+aria-live. До этого rows, captured columns и fingerprint не считаются актуальными.
+Любое изменение SQL, определения или значения параметра SHALL очищать capture;
+правки во время PUT/Preview сохраняются локально, устаревший ответ их не заменяет.
+
+### Scenario: S7a2 — REF-3, предел, пустая выборка и предупреждения
+- **GIVEN** SQL с optional `:order_id`, корректные определения и wire values
+- **WHEN** author нажимает Ctrl+Enter; отдельно запускает пустую выборку и запрос с неуникальными key columns
+- **THEN** успешный save предшествует Preview; rows, pg types и короткий fingerprint видимы; version увеличивается; `run.empty`, `run.truncated` и `preview.key_columns_not_unique` различимы
+
+### Scenario: S7a2 — позиция ошибки и отказы
+- **GIVEN** синтаксическая ошибка после кириллицы на третьей строке SQL
+- **WHEN** Preview возвращает `sql_rejected` с position; отдельно выполняют DML CTE с position=null
+- **THEN** UI локализует message_key; line/column — 1-based Unicode characters, преобразованные в UTF-16 offset CodeMirror, а не индекс byte; курсор и lint marker указывают позицию, редактор получает фокус; при null остаётся сообщение без позиции
+
+### Scenario: S7a2 — асинхронные отказы не подтверждают capture
+- **GIVEN** отсутствует can_use, неверен parameter, превышен timeout или занята очередь; отдельно другой editor изменяет draft до либо после NDJSON header
+- **WHEN** запускают Preview
+- **THEN** UI различает `run.denied`, `run.invalid_parameter`, `run.timeout`, `run.queue_timeout`, `run.draft_conflict`; invalid parameter получает фокус; JSON 409 и terminal draft_conflict блокируют Save/Preview до reload; capture отсутствует
+
+### Scenario: S7a2 — masked payload не попадает в React state
+- **GIVEN** preview header помечает PII/secret column как masked
+- **WHEN** reader получает rows и успешный trailer
+- **THEN** masked values заменяются до возврата из reader; NDJSON, DOM, React state, URL и browser console проверяются на отсутствие raw sentinels; неполный stream и записи после trailer отклоняются
+
 ## Requirement: seal и publish в UI не ослабляют server refusal
 Seal без total sort SHALL отклоняться. Publish без `can_publish` SHALL давать HTTP 403 и `error_class=denied`. ACL editor без `can_manage_acl` SHALL не раскрывать и не менять ACL (`docs/API.md` Authoring; `docs/SCREENS.md` §4).
 

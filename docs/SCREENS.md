@@ -165,6 +165,33 @@ driver или provider message. `details.message_key` из API выбирает 
 | `run.driver_error` | «Источник не смог вернуть результат. Код: {trace_id}.» |
 | `run.byte_cap_too_small` | «Результат не помещается в установленный лимит.» |
 | `run.sql_rejected` | «SQL не прошёл проверку.» |
+| `parse_error` | «Ошибка синтаксиса SQL.» |
+| `one_select_statement_required` | «Нужен один запрос SELECT.» |
+| `multiple_statements_not_allowed` | «Допустим только один SQL-запрос.» |
+| `data_modification_not_allowed` | «Изменение данных запрещено, в том числе внутри WITH.» |
+| `select_into_not_allowed` | «SELECT INTO запрещён.» |
+| `row_locking_not_allowed` | «Блокировка строк запрещена.» |
+| `function_not_allowed` | «Запрос использует запрещённую функцию.» |
+| `nul_character_not_allowed` | «SQL содержит недопустимый нулевой символ.» |
+| `unpaired_surrogate_not_allowed` | «SQL содержит недопустимый символ Unicode.» |
+| `unterminated_block_comment` | «Не закрыт блок комментария.» |
+| `unterminated_escape_string` | «Не закрыта строка с экранированием.» |
+| `unterminated_unicode_string` | «Не закрыта строка Unicode.» |
+| `unterminated_quoted_identifier` | «Не закрыты кавычки имени.» |
+| `unterminated_standard_string` | «Не закрыта строка SQL.» |
+| `unterminated_dollar_quote` | «Не закрыта строка с dollar-кавычками.» |
+| `parameter_left_boundary_required` | «Отделите параметр от предыдущего имени.» |
+| `parameter_name_too_long` | «Имя параметра длиннее 128 символов.» |
+| `parameter_metadata_missing` | «Добавьте определение параметра, используемого в SQL.» |
+| `parameter_metadata_unused` | «Параметр задан, но не используется в SQL.» |
+| `parameter_type_not_allowed` | «Тип параметра не поддерживается.» |
+| `native_placeholder_reserved` | «Используйте именованные параметры :name вместо $1.» |
+| `string_continuation_comment_not_supported` | «Комментарий между частями строкового литерала не поддерживается.» |
+| `duplicate_output_alias` | «Имена колонок результата не должны повторяться.» |
+| `output_alias_required` | «Задайте явное имя каждой колонки результата.» |
+| `invalid_sort_contract` | «Сортировка ссылается на отсутствующую колонку.» |
+| `invalid_link_source` | «Проверьте колонки, используемые в связях.» |
+| `preview.key_columns_not_unique` | «В предпросмотре есть повторяющиеся значения ключевых колонок.» |
 | `draft.conflict` | «Черновик изменён в другой сессии. Перезагрузите его перед сохранением.» |
 | `run.draft_conflict` | «Версия черновика изменилась во время предпросмотра. Перезагрузите черновик и повторите.» |
 | `draft.empty_columns` | «Сначала выполните предпросмотр, чтобы захватить колонки.» |

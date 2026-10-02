@@ -1,6 +1,6 @@
 import type { IDatasource } from 'ag-grid-community'
 import { api, ApiError } from '@/api/client'
-import type { Column } from '@/api/report-types'
+import type { Column, ColumnFormat } from '@/api/report-types'
 import type { ReportSearch } from './report-state'
 
 export type DataRow = {
@@ -15,7 +15,13 @@ export type RunResult = {
   reasons: string[]
   duration: number
   terminal: boolean
+  columns: StreamColumn[]
+  warnings: string[]
 }
+export type StreamColumn = Pick<
+  Column,
+  'name' | 'label' | 'pg_type' | 'format'
+> & { masked: boolean }
 export type GridResult = RunResult & {
   start: number
   end: number
@@ -42,7 +48,7 @@ export async function readRun(
   response: Response,
   offset: number,
   size: number,
-  columns: Column[],
+  columns?: Column[],
 ): Promise<RunResult> {
   if (
     !response.body ||
@@ -55,6 +61,8 @@ export async function readRun(
   let traceId = ''
   let buffer = ''
   let header = false
+  let streamColumns: StreamColumn[] = []
+  let warnings: string[] = []
   let effectiveSize = size
   let result: RunResult | ApiError | undefined
   function record(value: unknown) {
@@ -70,18 +78,32 @@ export async function readRun(
         value.page.size === 0 ||
         value.page.size > size ||
         !Array.isArray(value.columns) ||
-        value.columns.length !== columns.length ||
+        (columns && value.columns.length !== columns.length) ||
         !value.columns.every(
           (column, index) =>
             object(column) &&
-            column.name === columns[index]!.name &&
-            column.pg_type === columns[index]!.pg_type &&
+            typeof column.name === 'string' &&
+            typeof column.pg_type === 'string' &&
+            (!columns ||
+              (column.name === columns[index]!.name &&
+                column.pg_type === columns[index]!.pg_type)) &&
             typeof column.wire_type === 'string' &&
             typeof column.masked === 'boolean',
-        )
+        ) ||
+        (!columns &&
+          (!Array.isArray(value.warnings) ||
+            !value.warnings.every((warning) => typeof warning === 'string')))
       )
         throw connectionError(traceId)
       traceId = value.trace_id
+      streamColumns = value.columns.map((column) => ({
+        name: column.name,
+        pg_type: column.pg_type,
+        label: typeof column.label === 'string' ? column.label : column.name,
+        format: (column.format ?? null) as ColumnFormat | null,
+        masked: column.masked,
+      }))
+      warnings = !columns ? (value.warnings as string[]) : []
       effectiveSize = value.page.size
       header = true
       return
@@ -91,20 +113,22 @@ export async function readRun(
         rows.length >= effectiveSize ||
         value.index !== offset + rows.length ||
         !Array.isArray(value.values) ||
-        value.values.length !== columns.length ||
+        value.values.length !== streamColumns.length ||
         !Array.isArray(value.links) ||
         !Array.isArray(value.truncated_cells) ||
         !value.truncated_cells.every(
           (index, position, list) =>
             integer(index) &&
-            index < columns.length &&
+            index < streamColumns.length &&
             (position === 0 || index > list[position - 1]),
         )
       )
         throw connectionError(traceId)
       rows.push({
         index: value.index as number,
-        values: value.values,
+        values: value.values.map((cell, index) =>
+          streamColumns[index]!.masked ? '***' : cell,
+        ),
         truncated_cells: value.truncated_cells,
       })
       return
@@ -164,6 +188,8 @@ export async function readRun(
         completeness !== 'truncated' ||
         reasons.includes('row_cap') ||
         (!reasons.includes('page_size') && !reasons.includes('byte_cap')),
+      columns: streamColumns,
+      warnings,
     }
   }
   try {

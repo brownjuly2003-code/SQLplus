@@ -4,6 +4,7 @@ import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   notFound,
   Outlet,
   redirect,
@@ -37,8 +38,9 @@ import {
   validateRevisionSearch,
 } from '@/lib/report-state'
 
-const ReportPage = lazy(() =>
-  import('@/pages/report').then((module) => ({ default: module.ReportPage })),
+const ReportPage = lazyRouteComponent(
+  () => import('@/pages/report'),
+  'ReportPage',
 )
 const NewReportPage = lazy(() =>
   import('@/pages/authoring').then((module) => ({
@@ -245,6 +247,8 @@ function ReportScreen() {
     </Suspense>
   )
 }
+
+ReportScreen.preload = () => ReportPage.preload?.()
 
 const authorRoute = createRoute({
   getParentRoute: () => authenticated,
