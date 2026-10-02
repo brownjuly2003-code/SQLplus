@@ -108,9 +108,10 @@ def test_queue_run_is_held_until_the_target_slot_is_occupied():
     assert queue.index("await page.goto(") < queue.index("page.request.post(")
     assert queue.index("page.waitForResponse(") < queue.index("await page.goto(")
     assert re.search(r"await heldRequest\s+await route\.continue\(\)", queue)
-    assert queue.index("await fixtureControl('wait-for-slot')") < queue.index(
-        "releaseRequest()"
-    )
+    assert queue.index("await observeSlot()") < queue.index("page.request.post(")
+    assert queue.index("await observer.occupied") < queue.index("releaseRequest()")
+    assert queue.index(".toBeLessThan(1500)") < queue.index("releaseRequest()")
+    assert "await observer.close()" in queue
     assert "delay: '4'" in queue
     assert "route.fulfill" not in queue
     assert "await page.unrouteAll({ behavior: 'ignoreErrors' })" in queue

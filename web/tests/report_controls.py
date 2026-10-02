@@ -58,6 +58,34 @@ elif action == "idle":
     if count:
         raise RuntimeError(f"fixture still has {count} running or queued runs")
     print(json.dumps({"active_runs": count}))
+elif action == "observe-slot":
+    with psycopg.connect(
+        database_url(state["admin_url"], state["target_name"]), autocommit=True
+    ) as conn:
+        print(json.dumps({"ready": True}), flush=True)
+        deadline = time.monotonic() + 5
+        while True:
+            row = conn.execute(
+                "SELECT extract(epoch FROM (clock_timestamp() - query_start)) * 1000 "
+                "FROM pg_stat_activity WHERE datname = %s "
+                "AND application_name = 'sqlplus' AND state = 'active' "
+                "AND wait_event = 'PgSleep'",
+                (state["target_name"],),
+            ).fetchone()
+            if row:
+                print(
+                    json.dumps(
+                        {
+                            "sleep_elapsed_ms": float(row[0]),
+                            "observed_at": time.time() * 1000,
+                        }
+                    ),
+                    flush=True,
+                )
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError("fixture target slot was not occupied")
+            time.sleep(0.02)
 elif action in {"drift", "restore", "wait-for-slot"}:
     with psycopg.connect(
         database_url(state["admin_url"], state["target_name"]), autocommit=True

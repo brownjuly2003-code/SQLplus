@@ -6,7 +6,7 @@ import {
   type Response,
 } from '@playwright/test'
 import { stringifySearch } from '../src/lib/report-state'
-import { fixtureControl } from './report-controls'
+import { fixtureControl, observeSlot } from './report-controls'
 
 async function login(page: Page, role = 'viewer') {
   await page.goto('/login')
@@ -255,7 +255,7 @@ test('S6b state: schema drift fails the run and marks the catalog', async ({
 
 test('S6b state: queue_timeout differs from timeout while a target slot is occupied', async ({
   page,
-}) => {
+}, testInfo) => {
   await login(page)
   let releaseRequest!: () => void
   const heldRequest = new Promise<void>((resolve) => {
@@ -276,13 +276,26 @@ test('S6b state: queue_timeout differs from timeout while a target slot is occup
     await page.goto('/r/state_queue')
     const request = await requestHeld
     const csrf = request.headers()['x-csrf-token']!
+    const observer = await observeSlot()
     const pending = page.request.post('/api/v1/reports/state_queue/run', {
       headers: { 'X-CSRF-Token': csrf },
       data: { parameters: { delay: '4' }, offset: 0, page_size: 100 },
     })
     try {
-      await fixtureControl('wait-for-slot')
+      const observed = await observer.occupied
+      const age =
+        Number(observed.sleep_elapsed_ms) +
+        Date.now() -
+        Number(observed.observed_at)
+      expect(
+        age,
+        'Competing query must leave enough time for queue timeout',
+      ).toBeLessThan(1500)
       releaseRequest()
+      await testInfo.attach('queue-timing', {
+        body: JSON.stringify({ ...observed, continued_age_ms: age }),
+        contentType: 'application/json',
+      })
       const run = await response
       expect(run.status()).toBe(503)
       const { trace, result } = await outcome(run)
@@ -299,6 +312,8 @@ test('S6b state: queue_timeout differs from timeout while a target slot is occup
         error_class: 'queue_timeout',
       })
     } finally {
+      releaseRequest()
+      await observer.close()
       const first = await pending
       expect(first.status()).toBe(200)
       expect(await first.text()).toContain('"type":"row"')
