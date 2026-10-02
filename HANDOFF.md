@@ -1,21 +1,12 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-10-01. S6b принят: график, семь состояний, WCAG и M-FIRST ×100k Windows. S7a идёт через MyFlow: S7a0 закоммичен, S7a1 прошёл ревью и ждёт зелёного полного gate. Актуальная передача и команды продолжения — [docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md); архив ниже описывает прежние этапы.
-
-## Проверенное состояние
-
-- База S6b — `a0fb8f9`, ветка `main`. До schema gate рабочее дерево было чистым.
-- `web/`: metadata-driven форма, AG Grid Infinite Row Model, canonical URL, sort/abort, caps и состояния; S5a/S5b foundation сохранён.
-- Build/typecheck, api:check, Prettier и scoped Ruff прошли. Полный Playwright: 81 passed, exit 0, 242,83 с. Скриншоты light/dark/mobile визуально проверены.
-- S6b gate: closed presentation при PUT/seal/Git import; OpenAPI refs и generated types согласованы. Свежие проверки: 85 draft/seal/Git, 124 contract/spec, 24 create/preview, 3 browser metadata; exit 0. Ruff имеет старый BLE001 в app.py, scoped check выполнен с per-file ignore.
-- График/formats, keyboard и семь отдельных состояний проверены общим набором; chart axe violations/incomplete пусты. Drift/queue используют отдельный guarded target.
-- M-FIRST ×100k: 101 285 строк, 3 прогрева +20, nearest-rank p95 клиента 622 мс ≤1000 и сервера 35 мс ≤300. Выборка и provenance — `docs/evidence/s6b-m-first-windows-100k.json`.
+Обновлено 2026-10-02. S7a1 завершён: редактор автора, Save/Ctrl+S, конфликт версий, подтверждение ухода и URL-вкладки. Локальный коммит `47a0837`; полный gate GREEN без повторов: 190 корневых, 1226 API и 90 браузерных тестов. Актуальная передача — [docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md); архив ниже описывает прежние этапы.
 
 ## Следующий слайс
 
-Идёт S7a: следующий шаг — полный gate и коммит S7a1, затем S7a2 (раздел «S7a: состояние и продолжение» в [docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md)). ×1M и iMac относятся к S13/S15. Пользователь снял прежний лимит 5/5; cap 500 и остальные scoped/verification правила действуют.
+S7a2 — параметры и Preview. Codex продолжает по detail задачи и текущим AGENTS.md; старые writers автоматически не запускать. Для браузерного gate на этой машине использовать `SQLPLUS_WEB_URL=http://localhost:5173`. ×1M и iMac относятся к S13/S15.
 
-Локальный PostgreSQL 16 и read-only Northwind обязательны для отчётных тестов. Node 24 используется из `.tools/`, системный Node 22 сохранён. Push и deployment не выполнялись. Состояние старого MyFlow не является текущей очередью.
+Локальный PostgreSQL 16 и read-only Northwind обязательны; API и E2E выполняются последовательно. Node 24 — из `.tools/`, системный Node 22 сохранён. Push/deploy требуют актуального разрешения.
 
 ## S3b3: результат
 

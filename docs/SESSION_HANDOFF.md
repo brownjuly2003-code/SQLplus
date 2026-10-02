@@ -1,41 +1,28 @@
 # SQLplus — текущая передача
 
-Обновлено 2026-10-01. S6b принят: график, семь состояний, WCAG и M-FIRST Windows.
-S7a (редактор автора) идёт через MyFlow: S7a0 закоммичен, S7a1 прошёл ревью
-и ждёт зелёного полного gate. Ветка `main`; база S6b — `a0fb8f9`.
+Обновлено 2026-10-02. S7a1 завершён: полный gate GREEN без повторов,
+локальный коммит `47a0837`. Ветка `main`.
 
 ## S7a: состояние и продолжение
 
-- S7a0 — `90fc167`. Playwright в gate не пишет tracked-файлы: скриншоты и
-  M-FIRST JSON только с `SQLPLUS_UPDATE_SCREENSHOTS=1` /
-  `SQLPLUS_UPDATE_EVIDENCE=1`. Таймауты 15/90/180 с, queue-тест держит запрос
-  через `page.route` и берёт CSRF страницы.
-- `f40ead8`: `tools/web_gate.py e2e` сначала собирает `web/dist`; раньше
-  focused-спеки быстрого gate шли на устаревшем бандле.
-- S7a1 — в рабочем дереве, не закоммичен: `/authoring/new`, `/authoring/$slug`,
-  CodeMirror 6 в open shadow root (CSP `style-src 'self'`), Save/Ctrl+S,
-  диалог конфликта версий, подтверждение ухода с несохранёнными изменениями,
-  вкладки в URL. Slug `new` в любом регистре зарезервирован: API 400,
-  [API](API.md), [authoring spec](specs/authoring.md). Ревью Codex: 4 находки
-  исправлены, второй проход — 0 новых. Быстрый gate зелёный.
-- Полный gate S7a1 дважды красный только из-за нагрузки машины (свободно
-  меньше 3 ГБ RAM): в каждой попытке падали разные timing-тесты — Argon2-логин
-  503, statement timeout 5 с на 101k-target, p95 M-FIRST. Зелёными были
-  1412–1413 тестов. Бюджет перезапуска шагов поднят: `gate.rerun_failed=2`.
+- S7a0 — `90fc167`; `f40ead8` обеспечивает свежий build перед focused E2E.
+- S7a1: `/authoring/new`, `/authoring/$slug`, CodeMirror 6 PostgreSQL,
+  Save/Ctrl+S с optimistic version, конфликт с локальным и серверным SQL,
+  подтверждение ухода с несохранёнными изменениями, вкладки в URL.
+  Viewer и author без can_edit получают 403; CSP `style-src 'self'` сохранён.
+- Slug `new` в любом регистре зарезервирован: API отвечает 400; контракт
+  уточнён в [API](API.md) и [authoring spec](specs/authoring.md).
+- Свежий полный gate `codex-s7a1-20261002-attempt4`, дерево `cf1784610788`: **190 корневых,
+  1226 API и 90 браузерных тестов прошли**. Включены все
+  9 сценариев редактора; Ruff, format, typecheck, API contract и build прошли.
+- Playwright запускает preview по `SQLPLUS_WEB_URL`; проверено
+  `http://localhost:5173`. Таймауты и пороги сохранены.
 
-Продолжение из корня репозитория,
-`MF = python C:/Users/uedom/.claude/skills/myflow_new/scripts/myflow_new.py`:
-
-1. Освободить машину (от 6 ГБ свободной RAM, без чужих тяжёлых прогонов),
-   затем `$MF gate --full --detach` и дождаться результата `$MF job wait <id>`.
-2. Gate зелёный → закоммитить файлы S7a1 из `git status` с текстом
-   `.myflow/orchestrator/S7a1-commit.txt`; заменить строку evidence в
-   `.myflow/summary-S7a1.md`; `$MF attach-commit S7a1 --summary-file
-   .myflow/summary-S7a1.md`; `git push`.
-3. `$MF next` → S7a2 (параметры и Preview), писатель `sol-high`:
-   `$MF writer --task S7a2 --prompt .myflow/writer/S7a2.md --detach`.
-   Detail S7a2 уже содержит уроки S7a0/S7a1 и `false_reject_risk`;
-   scope для двух общих fixtures выдан заранее.
+Следующая задача — S7a2: параметры и Preview. Перед началом сверить её stale detail
+в `.myflow/tasks.json` с API, SCREENS §6 и authoring spec. Продолжать Codex; writers
+и headless-контроллеры автоматически не запускать. Legacy MyFlow хранит
+завершение S7a1 и checkpoint в `.myflow/`; новый Codex plugin — отдельный flow.
+Push/deploy требуют актуального разрешения пользователя.
 
 ## Реализовано
 
@@ -53,41 +40,16 @@ S7a (редактор автора) идёт через MyFlow: S7a0 заком�
 - Golos Text и AG Grid icon font локальны, CSP без `data:`/`unsafe-inline`.
   Theme vars задаются на внутреннем `.ag-theme-quartz`; лицензия в assets.
 
-## Schema gate S6b — локальный коммит `75529e0`
+Исторические детали schema gate S6b сохранены в коммите `75529e0`.
 
-- Общий `presentation.py`: visualization table/chart; закрытый config
-  type/x/y/series/stacked, bar/line; explicit format kinds и type compatibility.
-  PUT, seal и Git import запрещают unknown keys, hidden/sensitive columns
-  и nonnumeric y. Seal: 422 sql_rejected / seal.invalid_presentation.
-- OpenAPI requestBody/refs/discriminators, SCREENS, API, authoring spec
-  и fixtures согласованы. REF-1/_100k: bar config; REF-2/3 и копии: null.
+## График/formats S6b
 
-- 85 draft/seal/Git, 24 create/preview, 124 contract/spec, 3 metadata browser
-  checks прошли; behavioral red: 62 failed / 15 passed. Build, api:check и
-  Prettier прошли. Старый BLE001 `app.py` подтверждён на HEAD; scoped Ruff
-  использовал per-file ignore. Полный backend gate не запускался.
+Коммит `bce9c5f`: ECharts bar/line и stacking по закрытому mapping, точное
+форматирование bigint/numeric, masked/null = `—`, ISO date/datetime. График
+использует загруженные строки; unsafe/nonfinite и duplicate pairs поясняются.
+Light/dark/mobile captures и исторические результаты — в `docs/img/` и приёмке ниже.
 
-## График/formats S6b — локальный коммит `bce9c5f`
-
-- ECharts 6.1.0 lazy chunk; bar/line и stacking только по закрытому mapping.
-  Canvas/richText tooltip сохраняет wire text; callbacks/HTML из metadata нет.
-- Toggle доступен с клавиатуры; таблица остаётся доступной. График использует
-  загруженные строки без дополнительных run; gaps выравниваются по категориям.
-  Duplicate pairs, unsafe/nonfinite numbers и truncated fields дают пояснение.
-- BigInt decimal/percent formatter не теряет bigint/numeric precision;
-  masked/null = `—`, date/datetime сохраняют ISO/offset.
-- Red: неверный decimal rendering и отсутствие default-chart canvas;
-  green после реализации. Затем **32 passed**, exit 0, 92,33 с:
-  `report-chart-data`, `report-presentation`, `report`, `report-integration`,
-  `report-state`, `report-stream` через Playwright CLI.
-- `npm run build`, `format:check`, `api:check` и Ruff `report_fixture.py`
-  прошли. Vite warnings: report 1125,47 kB / gzip 314,93 kB;
-  chart 536,81 kB / gzip 181,72 kB. Threshold не менялся.
-- `docs/img/s6b-report-{light,dark,mobile}.png` визуально проверены:
-  legend сверху без overlap; sticky header наверху; 390×844 без page overflow.
-  Три chart axe audits: violations/incomplete пусты; CSP/keyboard checks pass.
-
-## Приёмка S6b — свежая проверка
+## Историческая приёмка S6b
 
 - `npm test -- --global-timeout 420000`: **81 passed**, exit 0, 242,83 с.
   Каталог, auth/reset, URL/grid, charts, keyboard и все WCAG A/AA audits pass.
@@ -103,8 +65,8 @@ S7a (редактор автора) идёт через MyFlow: S7a0 заком�
   Выборка/железо/версии/SHA256 — [JSON](evidence/s6b-m-first-windows-100k.json).
 - Build/typecheck, `format:check`, `api:check`, Ruff трёх fixtures прошли.
   Новые light/dark/mobile captures просмотрены; overlap/page overflow нет.
-  Служебные пересозданные PNG исключаются из коммита. Полный backend gate
-  в этом продолжении не запускался; старые backend evidence — выше и в архиве.
+  Служебные пересозданные PNG исключаются из коммита. На этапе S6b полный backend gate
+  не запускался; текущий полный gate S7a1 — выше.
 
 ## Журнал axe incomplete
 
@@ -126,9 +88,9 @@ incomplete, новые checks или выход фокуса делают тес
 
 ## Следующий атомарный этап
 
-Следующий шаг — полный gate и коммит S7a1, затем S7a2–S7a5 (раздел выше).
+Следующий этап — S7a2, затем S7a3–S7a5 (раздел выше).
 ×1M и iMac остаются S13/S15, их показатели не проверены. Cap 500; пользователь
-снял прежний лимит 5/5 проверок. Drill/export/admin позднее, `/ask` скрыт.
+задаёт действующий бюджет проверок в AGENTS.md. Drill/export/admin позднее, `/ask` скрыт.
 Production deployment не настроен: CSP/HSTS доказаны на Vite preview;
 проверка реального HTTPS входит в последующие deployment/security гейты.
 
@@ -137,4 +99,4 @@ Node 24.21.0 в `.tools/node-v24.21.0-win-x64`. Fixture создаёт и уда
 guarded `sqlplus_test_*`, Northwind читает через `northwind_ro`. При аварии — из `web/`
 `node scripts/e2e-api.mjs --cleanup`. API и браузерные тесты запускать
 последовательно. В S6b Grok, MyFlow, агенты, push и deploy не использовались;
-S7a идёт через MyFlow с писателем sol (Codex), коммиты пушатся.
+S7a1 завершён Codex через сохранённый legacy gate; push/deploy не выполнялись.
