@@ -46,6 +46,11 @@ def seed(url: str, master: bytes) -> None:
             ).fetchone()
             assert row is not None
             users[role] = row[0]
+        conn.execute(
+            "INSERT INTO app_user (login, display_name, role, password_hash) "
+            "VALUES ('acc_author_noedit', 'Автор без доступа', 'author', %s)",
+            (passwords.hash(PASSWORD),),
+        )
         links = {}
         for name in ("success", "active", "other", "expired", "empty"):
             row = conn.execute(

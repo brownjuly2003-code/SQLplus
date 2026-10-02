@@ -1,5 +1,13 @@
 # Capability: authoring
 
+## Requirement: slug new зарезервирован для маршрута создания
+`POST /api/v1/reports` SHALL отклонять slug `new` в любом регистре с HTTP 400 `invalid_request` без создания report: `/authoring/new` зарезервирован для формы создания. Форма SHALL зеркально проверять это ограничение, показывать ошибку поля slug и переводить фокус к нему; серверный HTTP 400 SHALL также показывать ошибку поля. Остальные допустимые slug, включая `news` и `new-report`, SHALL сохранять доступность создания и повторного открытия.
+
+### Scenario: S7a1 — зарезервированный slug не создаёт недоступный отчёт
+- **GIVEN** author имеет connection `can_use` и открыл `/authoring/new`
+- **WHEN** вводят `NEW` в форме; отдельно отправляют API POST со slug `new`, `NEW` и `New`, а также положительные контроли `news` и `new-report`
+- **THEN** форма показывает ошибку slug с фокусом и остаётся на `/authoring/new`; reserved API POST даёт HTTP 400 `invalid_request`, report не создан; controls дают HTTP 201 и draft доступен при повторном открытии
+
 ## Requirement: presentation имеет закрытую схему и типизированные ссылки
 `visualization` SHALL быть `table|chart`. `chart` SHALL требовать `chart_config`; `table` MAY иметь config для переключения вида. Config SHALL иметь ровно `type`, `x`, `y`, `series`, `stacked`: `type=bar|line`, `x/y` — имена колонок, `series` — имя либо null, `stacked` — boolean (true только с series). Ссылки SHALL указывать на visible nonsensitive scalar columns; `y` SHALL быть numeric; `x/series` SHALL быть text/varchar/uuid/boolean, numeric или date/timestamp/timestamptz. Unknown fields, callbacks, HTML и произвольные ECharts options SHALL отклоняться. `format` SHALL быть null либо закрытым object: `plain`, `text`, `number`, `percent`, `date`, `datetime`, `boolean`; только number/percent имеют обязательный strict integer `decimals=0..6`. Совместимость типов — `docs/API.md` Presentation.
 
@@ -25,6 +33,13 @@
 - **GIVEN** второй editor сохранил новую version
 - **WHEN** первый сохраняет stale form и затем reload
 - **THEN** HTTP 409 и `error_class=conflict`; UI показывает чужие изменения (`draft.conflict`) и не перезаписывает их; `report_draft.sql_text` равен версии второго editor
+
+UI SHALL загружать текущий серверный draft в диалоге конфликта и показывать его SQL рядом с локальным SQL только для чтения. «Загрузить актуальную версию» SHALL заменять локальный draft и expected version; отмена SHALL сохранять локальный текст и блокировать Save/Ctrl+S до загрузки серверной версии. Диалог SHALL получать фокус и возвращать его к Save при закрытии.
+
+### Scenario: SEC-S7-05 — отмена конфликта сохраняет текст, но блокирует stale save
+- **GIVEN** две сессии author прочитали одну version; первая сохранила SQL и увеличила version
+- **WHEN** вторая сохраняет stale SQL, отменяет диалог, нажимает Ctrl+S и затем загружает актуальную версию
+- **THEN** первая попытка даёт HTTP 409; диалог показывает оба SQL; после отмены stale PUT не отправляется; после загрузки локальный SQL и version совпадают с сервером; SQL победителя не изменён
 
 ## Requirement: pii и secret не становятся link trigger или mapping source
 Колонка с `sensitivity=pii|secret` или `visible=false` SHALL NOT быть `is_link_trigger` или source в `LinkSpec.mapping`. PUT SHALL давать HTTP 400 и `error_class=invalid_request`; seal injected draft SHALL NOT создавать revision (`docs/SECURITY.md` SI-08; `docs/DATA_MODEL.md` CHECK).

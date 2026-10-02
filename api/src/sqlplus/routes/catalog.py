@@ -112,7 +112,7 @@ class CreateReportRequest(BaseModel):
     @field_validator("slug")
     @classmethod
     def valid_slug(cls, value: str) -> str:
-        if re.fullmatch(SLUG_REGEX, value) is None:
+        if re.fullmatch(SLUG_REGEX, value) is None or value.lower() == "new":
             raise ValueError("invalid slug")
         return value
 

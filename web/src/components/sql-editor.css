@@ -1,0 +1,57 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+.cm-editor {
+  border: 1px solid var(--input);
+  border-radius: var(--radius);
+  overflow: hidden;
+  color: var(--foreground);
+  background: var(--card);
+}
+.cm-editor.cm-focused {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.cm-editor .cm-scroller {
+  min-height: 20rem;
+  max-height: 36rem;
+  overflow: auto;
+  font:
+    14px/1.6 ui-monospace,
+    monospace;
+}
+.cm-editor .cm-content {
+  min-height: 20rem;
+  caret-color: var(--foreground);
+}
+.cm-editor .cm-gutters {
+  color: var(--muted-foreground);
+  background: var(--muted);
+  border-color: var(--border);
+}
+.cm-editor .cm-cursor,
+.cm-editor .cm-dropCursor {
+  border-left-color: var(--foreground);
+}
+.cm-editor .cm-selectionBackground,
+.cm-editor.cm-focused .cm-selectionBackground,
+.cm-editor .cm-content ::selection {
+  background: var(--accent);
+}
+.cm-editor .cm-content {
+  --cm-composition-underline: var(--foreground);
+}
+.tok-keyword,
+.tok-operator {
+  color: var(--primary);
+  font-weight: 600;
+}
+.tok-string,
+.tok-number,
+.tok-bool {
+  color: var(--foreground);
+}
+.tok-comment {
+  color: var(--muted-foreground);
+}

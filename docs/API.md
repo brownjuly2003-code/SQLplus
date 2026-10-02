@@ -521,7 +521,7 @@ Catalog invariant: viewer получает только reports с непуст�
 | Поле | Тип | Обяз. | Контракт |
 |---|---|---:|---|
 | `connection_id` | id | да | Active connection с эффективным `can_use=true` |
-| `slug` | string | да | Case-insensitive unique |
+| `slug` | string | да | Case-insensitive unique; `new` в любом регистре зарезервирован для UI route `/authoring/new`, создание возвращает `400 invalid_request` |
 | `title` | string | да | Непустой, до 256 characters |
 | `description` | string | нет | Default `""` |
 | `folder` | string | нет | Default `""`, до 512 characters |

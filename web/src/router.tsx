@@ -29,6 +29,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { HomePage } from '@/pages/home'
 import { LoginPage } from '@/pages/login'
 import { ResultPage } from '@/pages/result'
+import { authorSearch, newAuthorSearch } from '@/lib/authoring-state'
 import {
   parseSearch,
   reportSearch,
@@ -38,6 +39,16 @@ import {
 
 const ReportPage = lazy(() =>
   import('@/pages/report').then((module) => ({ default: module.ReportPage })),
+)
+const NewReportPage = lazy(() =>
+  import('@/pages/authoring').then((module) => ({
+    default: module.NewReportPage,
+  })),
+)
+const AuthorEditorPage = lazy(() =>
+  import('@/pages/authoring').then((module) => ({
+    default: module.AuthorEditorPage,
+  })),
 )
 
 captureResetToken()
@@ -238,18 +249,84 @@ function ReportScreen() {
 const authorRoute = createRoute({
   getParentRoute: () => authenticated,
   path: '/authoring/new',
-  validateSearch: noSearch,
+  validateSearch: newAuthorSearch,
   beforeLoad: ({ context }) => {
     if (context.user.role === 'viewer')
       throw redirect({ to: '/403', replace: true })
   },
-  component: () => (
-    <div className="page-heading">
-      <h1>Создать отчёт</h1>
-      <p className="muted">Редактор отчётов ещё не реализован.</p>
-    </div>
-  ),
+  loader: ({ abortController }) =>
+    api.connectionChoices(abortController.signal),
+  component: NewAuthorScreen,
 })
+function NewAuthorScreen() {
+  const choices = authorRoute.useLoaderData()
+  const search = authorRoute.useSearch()
+  const navigate = authorRoute.useNavigate()
+  return (
+    <Suspense fallback={<Pending />}>
+      <NewReportPage
+        choices={choices}
+        connectionId={search.connection_id}
+        onCreated={(slug) => {
+          void navigate({
+            to: '/authoring/$slug',
+            params: { slug },
+            search: {},
+            replace: true,
+          })
+        }}
+      />
+    </Suspense>
+  )
+}
+const editorRoute = createRoute({
+  getParentRoute: () => authenticated,
+  path: '/authoring/$slug',
+  validateSearch: authorSearch,
+  staleTime: 0,
+  beforeLoad: ({ context, params }) => {
+    if (context.user.role === 'viewer')
+      throw redirect({ to: '/403', replace: true })
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(params.slug)) throw notFound()
+  },
+  loader: async ({ params, abortController }) => {
+    try {
+      const draft = await api.draft(params.slug, abortController.signal)
+      const view = await api.report(params.slug, abortController.signal)
+      return { draft, title: view.report.title }
+    } catch (error) {
+      if (
+        error instanceof ApiError &&
+        error.status === 403 &&
+        error.envelope.error_class === 'denied'
+      )
+        throw redirect({ to: '/403', replace: true })
+      if (error instanceof ApiError && error.status === 404) throw notFound()
+      throw error
+    }
+  },
+  component: AuthorScreen,
+})
+function AuthorScreen() {
+  const { draft, title } = editorRoute.useLoaderData()
+  const { slug } = editorRoute.useParams()
+  const search = editorRoute.useSearch()
+  const navigate = editorRoute.useNavigate()
+  return (
+    <Suspense fallback={<Pending />}>
+      <AuthorEditorPage
+        key={slug}
+        slug={slug}
+        title={title}
+        initialDraft={draft}
+        search={search}
+        onNavigate={(next) => {
+          void navigate({ search: next, replace: true })
+        }}
+      />
+    </Suspense>
+  )
+}
 const adminRoute = createRoute({
   getParentRoute: () => authenticated,
   path: '/admin/users',
@@ -276,6 +353,7 @@ export const router = createRouter({
       forbiddenRoute,
       reportRoute,
       authorRoute,
+      editorRoute,
       adminRoute,
     ]),
   ]),

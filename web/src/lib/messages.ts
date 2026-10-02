@@ -20,6 +20,8 @@ const messages: Record<string, string> = {
   'auth.reset_token_invalid':
     'Ссылка недействительна или срок её действия истёк.',
   'request.invalid': 'Запрос содержит неверные данные.',
+  'draft.conflict':
+    'Черновик изменён в другой сессии. Перезагрузите его перед сохранением.',
   'service.unavailable': 'SQLplus временно недоступен. Повторите позже.',
   'auth.csrf': 'Не удалось подтвердить сеанс. Повторите действие.',
   'common.error': 'Не удалось выполнить действие.',
@@ -54,6 +56,11 @@ export function messageFor(error: unknown, login = false) {
         ? `run.${error.envelope.error_class}`
         : 'common.error'
   if (login && error.status === 401) key = 'auth.invalid'
+  else if (
+    error.envelope.error_class === 'invalid_request' &&
+    detail === undefined
+  )
+    key = 'request.invalid'
   else if (error.status === 423) key = 'auth.locked'
   else if (error.status === 503 && key === 'common.error')
     key = 'service.unavailable'

@@ -141,6 +141,59 @@
 .muted {
   color: var(--muted-foreground);
 }
+.author-page {
+  min-width: 0;
+}
+.author-page h1 {
+  overflow-wrap: anywhere;
+}
+.author-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  min-width: 10rem;
+}
+.author-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 1.5rem;
+}
+.author-select {
+  width: 100%;
+  border: 1px solid var(--input);
+  border-radius: var(--radius);
+  padding: 0.5rem 0.75rem;
+  color: var(--foreground);
+  background: var(--card);
+}
+.author-conflict {
+  max-width: min(64rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+}
+.author-comparison {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1rem;
+}
+.author-comparison textarea {
+  display: block;
+  width: 100%;
+  min-height: 15rem;
+  margin-top: 0.5rem;
+  padding: 0.75rem;
+  border: 1px solid var(--input);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--foreground);
+  font-family: ui-monospace, monospace;
+}
+@media (width < 1280px) {
+  .author-workspace,
+  .author-comparison {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .eyebrow {
   display: block;
   color: var(--muted-foreground);

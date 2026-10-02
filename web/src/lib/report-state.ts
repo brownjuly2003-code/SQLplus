@@ -66,7 +66,7 @@ function decodeState(value: unknown): unknown {
 export function parseSearch(value: string) {
   const parsed = defaultParseSearch(value) as Record<string, unknown>
   const query = new URLSearchParams(value)
-  for (const key of ['params', 'sort', 'path']) {
+  for (const key of ['params', 'sort', 'path', 'connection_id']) {
     if (query.has(key)) {
       const values = query.getAll(key)
       parsed[key] = values.length === 1 ? values[0] : values
@@ -83,9 +83,10 @@ export function parseSearch(value: string) {
 }
 
 export function stringifySearch(value: Record<string, unknown>) {
-  return defaultStringifySearch(
+  const { connection_id, ...rest } = value
+  const search = defaultStringifySearch(
     Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [
+      Object.entries(rest).map(([key, item]) => [
         key,
         ['params', 'sort', 'path'].includes(key) && item !== undefined
           ? encodeState(item)
@@ -93,6 +94,9 @@ export function stringifySearch(value: Record<string, unknown>) {
       ]),
     ),
   )
+  if (connection_id === undefined) return search
+  if (typeof connection_id !== 'string') throw new InvalidSearch()
+  return `${search}${search ? '&' : '?'}connection_id=${encodeURIComponent(connection_id)}`
 }
 
 function object(value: unknown): value is Record<string, unknown> {

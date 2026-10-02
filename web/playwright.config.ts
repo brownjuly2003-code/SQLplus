@@ -1,5 +1,8 @@
 import { defineConfig, devices } from '@playwright/test'
 
+const webURL = process.env.SQLPLUS_WEB_URL ?? 'http://localhost:4173'
+const previewURL = new URL(webURL)
+
 export default defineConfig({
   testDir: './tests',
   testMatch: '*.spec.ts',
@@ -12,7 +15,7 @@ export default defineConfig({
   globalTeardown: './tests/teardown.ts',
   use: {
     ...devices['Desktop Chrome'],
-    baseURL: process.env.SQLPLUS_WEB_URL ?? 'http://localhost:4173',
+    baseURL: webURL,
     headless: false,
     viewport: { width: 1440, height: 1000 },
     trace: 'off',
@@ -26,8 +29,8 @@ export default defineConfig({
       reuseExistingServer: false,
     },
     {
-      command: 'npm run preview -- --host localhost --port 4173',
-      url: 'http://localhost:4173',
+      command: `npm run preview -- --host ${previewURL.hostname} --port ${previewURL.port || '80'}`,
+      url: webURL,
       timeout: 60_000,
       reuseExistingServer: true,
     },

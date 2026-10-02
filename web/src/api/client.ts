@@ -20,6 +20,16 @@ type LoginBody =
   paths['/api/v1/auth/login']['post']['requestBody']['content']['application/json']
 type ResetBody =
   paths['/api/v1/auth/password/reset']['post']['requestBody']['content']['application/json']
+export type PutDraftBody =
+  paths['/api/v1/reports/{slug}/draft']['put']['requestBody']['content']['application/json']
+// The response is untyped in OpenAPI; the editor uses its generated writable projection.
+export type EditorDraft = PutDraftBody
+export type CreateReportBody = Pick<
+  ReportCard,
+  'slug' | 'title' | 'description' | 'folder'
+> & {
+  connection_id: paths['/api/v1/admin/connections/{connection_id}']['get']['parameters']['path']['connection_id']
+}
 
 export class ApiError extends Error {
   constructor(
@@ -59,7 +69,7 @@ async function csrf(): Promise<string> {
 async function requestResponse(
   path: string,
   options: {
-    method?: 'GET' | 'POST'
+    method?: 'GET' | 'POST' | 'PUT'
     body?: unknown
     public?: boolean
     signal?: AbortSignal
@@ -69,7 +79,10 @@ async function requestResponse(
   const headers = new Headers({ Accept: options.accept ?? 'application/json' })
   if (options.body !== undefined)
     headers.set('Content-Type', 'application/json')
-  if (options.method === 'POST' && !options.public)
+  if (
+    (options.method === 'POST' || options.method === 'PUT') &&
+    !options.public
+  )
     headers.set('X-CSRF-Token', await csrf())
   const response = await fetch(`/api/v1${path}`, {
     method: options.method ?? 'GET',
@@ -116,6 +129,44 @@ async function request<T>(
 }
 
 export const api = {
+  async connectionChoices(signal?: AbortSignal) {
+    const items: { connection_id: string; name: string }[] = []
+    let cursor: string | null = null
+    do {
+      const query = new URLSearchParams({ limit: '100' })
+      if (cursor) query.set('cursor', cursor)
+      const page = await request<Record<string, unknown>>(
+        `/connections?${query}`,
+        { signal },
+      )
+      if (!Array.isArray(page.items))
+        throw new Error('Invalid connection choices')
+      for (const item of page.items) {
+        if (
+          typeof item.connection_id !== 'string' ||
+          typeof item.name !== 'string'
+        )
+          throw new Error('Invalid connection choice')
+        items.push({ connection_id: item.connection_id, name: item.name })
+      }
+      cursor = typeof page.next_cursor === 'string' ? page.next_cursor : null
+    } while (cursor)
+    return items
+  },
+  createReport: (body: CreateReportBody) =>
+    request<EditorDraft & Pick<ReportCard, 'slug'>>('/reports', {
+      method: 'POST',
+      body,
+    }),
+  draft: (slug: string, signal?: AbortSignal) =>
+    request<EditorDraft>(`/reports/${encodeURIComponent(slug)}/draft`, {
+      signal,
+    }),
+  saveDraft: (slug: string, body: PutDraftBody) =>
+    request<EditorDraft>(`/reports/${encodeURIComponent(slug)}/draft`, {
+      method: 'PUT',
+      body,
+    }),
   me: (signal?: AbortSignal) =>
     request<User>('/auth/me', { public: true, signal }),
   async login(body: LoginBody) {
