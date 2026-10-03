@@ -22,6 +22,18 @@ import {
   parameterWire,
 } from '@/components/parameter-fields'
 import { PreviewResult } from '@/components/preview-result'
+import {
+  BudgetEditor,
+  ColumnsEditor,
+  VisualizationEditor,
+} from '@/components/author-presentation'
+import {
+  presentationFrom,
+  presentationBody,
+  presentationError,
+  type Presentation,
+  type PresentationError,
+} from '@/lib/authoring-presentation'
 import { readRun, type RunResult } from '@/lib/report-data'
 import { encodeState, wireValid } from '@/lib/report-state'
 import { FormError, messageFor } from '@/lib/messages'
@@ -225,18 +237,13 @@ function replacement(
   draft: EditorDraft,
   sql: string,
   parameters: Parameter[],
+  presentation: Presentation,
 ): PutDraftBody {
   return {
     version: draft.version,
     sql_text: sql,
-    visualization: draft.visualization,
-    chart_config: draft.chart_config,
-    sort_contract: draft.sort_contract,
-    budget: draft.budget,
-    export_budget: draft.export_budget,
-    export_allowed: draft.export_allowed,
+    ...presentationBody(presentation),
     parameters,
-    columns: draft.columns,
     links: draft.links.map(
       ({
         label,
@@ -265,8 +272,22 @@ function FocusField({
 }) {
   useEffect(() => {
     if (!target) return
-    document.getElementById(target)?.focus()
-    onFocused(null)
+    const panel = target.startsWith('first-')
+      ? document.querySelector(`[data-author-panel="${target.slice(6)}"]`)
+      : null
+    const root =
+      target === 'author-sql' || target === 'first-design'
+        ? document.getElementById('author-sql')?.firstElementChild?.shadowRoot
+        : null
+    const control =
+      root?.querySelector<HTMLElement>('[role="textbox"]') ??
+      (panel
+        ? panel.querySelector<HTMLElement>('input, select, textarea, button')
+        : document.getElementById(target))
+    if (control) {
+      control.focus()
+      onFocused(null)
+    }
   }, [target, onFocused])
   return null
 }
@@ -289,6 +310,12 @@ export function AuthorEditorPage({
   const [draft, setDraft] = useState(initialDraft)
   const [sql, setSql] = useState(initialDraft.sql_text)
   const [rows, setRows] = useState(() => parameterRows(initialDraft.parameters))
+  const [presentation, setPresentation] = useState(() =>
+    presentationFrom(initialDraft),
+  )
+  const [presentationIssue, setPresentationIssue] =
+    useState<PresentationError | null>(null)
+  const presentationEdits = useRef(0)
   const [definitionError, setDefinitionError] =
     useState<ParameterDefinitionError | null>(null)
   const [focusTarget, setFocusTarget] = useState<string | null>(null)
@@ -329,7 +356,8 @@ export function AuthorEditorPage({
   latestSearch.current = search
   const dirty =
     sql !== draft.sql_text ||
-    JSON.stringify(rows) !== JSON.stringify(parameterRows(draft.parameters))
+    JSON.stringify(rows) !== JSON.stringify(parameterRows(draft.parameters)) ||
+    JSON.stringify(presentation) !== JSON.stringify(presentationFrom(draft))
   let parameters: Parameter[] = []
   try {
     parameters = compileParameters(rows)
@@ -365,6 +393,7 @@ export function AuthorEditorPage({
     setStale(true)
     setDiagnostic(null)
     setDefinitionError(null)
+    setPresentationIssue(null)
     setFocusTarget(null)
     setError(null)
   }
@@ -382,6 +411,115 @@ export function AuthorEditorPage({
     setDefinitionError(error)
     setError(invalid())
     focusDesign(`definition-${error.index}-${error.field}`)
+  }
+  function presentationFailure(issue: PresentationError) {
+    setError(invalid())
+    setPresentationIssue(issue)
+    if ((latestSearch.current.tab ?? 'design') !== issue.tab)
+      onNavigate((previous) => ({
+        ...previous,
+        tab: issue.tab === 'design' ? undefined : issue.tab,
+      }))
+    setFocusTarget(issue.id)
+  }
+  function changePresentation(next: Presentation) {
+    presentationEdits.current++
+    setPresentation(next)
+    setPresentationIssue(null)
+    setError(null)
+  }
+  function invalidRequestFocus(details: Record<string, unknown>) {
+    const location = details.field ?? details.loc
+    const path =
+      typeof location === 'string'
+        ? location.split(/[.\[\]]/).filter(Boolean)
+        : Array.isArray(location)
+          ? location.map(String)
+          : []
+    if (path[0] === 'body') path.shift()
+    const [group, index, key] = path
+    const columnIndex = presentation.columns.findIndex(
+      (c) => c.name === (details.column ?? details.name),
+    )
+    if (group === 'columns' || columnIndex >= 0) {
+      const n = group === 'columns' ? Number(index) : columnIndex
+      const controlKey =
+        group === 'columns'
+          ? key === 'format' && path[3] === 'decimals'
+            ? 'decimals'
+            : (key ?? 'label')
+          : (group ?? 'label')
+      const fields = [
+        'label',
+        'format',
+        'decimals',
+        'visible',
+        'sortable',
+        'is_key',
+        'sensitivity',
+      ]
+      if (
+        Number.isInteger(n) &&
+        presentation.columns[n] &&
+        fields.includes(controlKey)
+      )
+        return presentationFailure({
+          tab: 'columns',
+          id: `column-${n}-${controlKey}`,
+          reason: 'Проверьте настройки колонки.',
+        })
+    }
+    if (
+      group === 'chart_config' &&
+      ['type', 'x', 'y', 'series', 'stacked'].includes(index ?? '')
+    )
+      return presentationFailure({
+        tab: 'visualization',
+        id: `chart-${index}`,
+        reason: 'Проверьте настройки графика.',
+      })
+    if (group === 'visualization')
+      return presentationFailure({
+        tab: 'visualization',
+        id: 'visualization-table',
+        reason: 'Проверьте вид отчёта.',
+      })
+    if (
+      (group === 'budget' || group === 'export_budget') &&
+      index &&
+      Object.hasOwn(presentation[group], index)
+    )
+      return presentationFailure({
+        tab: 'design',
+        id: `${group}-${index}`,
+        reason: 'Проверьте лимит бюджета.',
+      })
+    if (
+      group === 'sort_contract' &&
+      index &&
+      presentation.sort_contract?.[Number(index)]
+    )
+      return presentationFailure({
+        tab: 'columns',
+        id: `sort-${index}-${key ?? 'column'}`,
+        reason: 'Проверьте контракт сортировки.',
+      })
+    const parameterIndex = parameters.findIndex((p) => p.name === details.name)
+    if (parameterIndex >= 0)
+      return focusDesign(`definition-${parameterIndex}-name`)
+    if (group === 'parameters' && rows[Number(index)]) {
+      const controls: Record<string, string> = {
+        name: 'name',
+        pg_type: 'type',
+        default_value: 'default',
+        allowed_values: 'allowed',
+      }
+      const controlKey = controls[key ?? '']
+      return focusDesign(`definition-${index}-${controlKey ?? 'name'}`)
+    }
+    if (group === 'sql_text') return focusDesign('author-sql')
+    if (group === 'export_allowed') return focusDesign('export-allowed')
+    setFocusTarget(`first-${latestSearch.current.tab ?? 'design'}`)
   }
   function changeRows(next: ParameterRow[]) {
     invalidate()
@@ -418,16 +556,24 @@ export function AuthorEditorPage({
       if (error instanceof ParameterDefinitionError) definitionFailure(error)
       return null
     }
+    const issue = presentationError(presentation)
+    if (issue) {
+      presentationFailure(issue)
+      return null
+    }
     saving.current = true
     setPending(true)
     setError(null)
     setDefinitionError(null)
+    setPresentationIssue(null)
     const submitted = sql
     const submittedRows = JSON.stringify(rows)
+    const submittedPresentation = JSON.stringify(presentation)
+    const generation = edits.current
     try {
       const saved = await api.saveDraft(
         slug,
-        replacement(draft, submitted, parameters),
+        replacement(draft, submitted, parameters, presentation),
       )
       setDraft(saved)
       // Preserve edits made while the request was in flight.
@@ -437,6 +583,17 @@ export function AuthorEditorPage({
           ? parameterRows(saved.parameters)
           : current,
       )
+      setPresentation((current) =>
+        JSON.stringify(current) === submittedPresentation
+          ? presentationFrom(saved)
+          : current,
+      )
+      if (
+        !forPreview &&
+        generation === edits.current &&
+        saved.schema_fingerprint
+      )
+        setCaptured(saved)
       setAnnouncement(`Версия ${saved.version} сохранена`)
       return saved
     } catch (error) {
@@ -459,10 +616,7 @@ export function AuthorEditorPage({
           error instanceof ApiError &&
           error.envelope.error_class === 'invalid_request'
         ) {
-          const index = parameters.findIndex(
-            (item) => item.name === error.envelope.details.name,
-          )
-          if (index >= 0) focusDesign(`definition-${index}-name`)
+          invalidRequestFocus(error.envelope.details)
         }
       }
       return null
@@ -495,18 +649,24 @@ export function AuthorEditorPage({
       }
       params[parameter.name] = wire
     }
+    const issue = presentationError(presentation)
+    if (issue) {
+      presentationFailure(issue)
+      return
+    }
     previewing.current = true
     setPreviewPending(true)
-    setResult(null)
-    setCaptured(null)
     setError(null)
     setDiagnostic(null)
     const generation = edits.current
+    const presentationGeneration = presentationEdits.current
     const requestController = new AbortController()
     controller.current = requestController
     try {
       const source = dirty ? await save(true) : draft
       if (!source || generation !== edits.current) return
+      setResult(null)
+      setCaptured(null)
       onNavigate((previous) => ({
         ...previous,
         params: Object.keys(params).length ? params : undefined,
@@ -530,6 +690,22 @@ export function AuthorEditorPage({
       if (generation === edits.current) {
         setSql(next.sql_text)
         setRows(parameterRows(next.parameters))
+        setPresentation((current) =>
+          presentationGeneration === presentationEdits.current
+            ? presentationFrom(next)
+            : {
+                ...current,
+                columns: next.columns.map((c) => {
+                  const edited = current.columns.find(
+                    (item) =>
+                      item.name === c.name &&
+                      item.pg_type === c.pg_type &&
+                      item.position === c.position,
+                  )
+                  return edited ?? c
+                }),
+              },
+        )
         setResult(nextResult)
         setCaptured(next)
         setStale(false)
@@ -655,10 +831,10 @@ export function AuthorEditorPage({
       <Tabs
         value={active}
         onValueChange={(value) =>
-          onNavigate({
-            ...search,
+          onNavigate((previous) => ({
+            ...previous,
             tab: value === 'design' ? undefined : (value as AuthorTab),
-          })
+          }))
         }
       >
         <TabsList aria-label="Разделы редактора">
@@ -668,22 +844,27 @@ export function AuthorEditorPage({
             </TabsTrigger>
           ))}
         </TabsList>
-        <TabsContent value="design" className="author-workspace pt-5">
-          <FocusField target={focusTarget} onFocused={setFocusTarget} />
+        <TabsContent
+          value="design"
+          data-author-panel="design"
+          className="author-workspace pt-5"
+        >
           <div className="min-w-0 space-y-5">
             <div className="space-y-2">
               <p id="sql-label" className="font-medium">
                 SQL запроса
               </p>
-              <SqlEditor
-                value={sql}
-                diagnostic={diagnostic}
-                onChange={(value) => {
-                  invalidate()
-                  setSql(value)
-                }}
-                onPreview={() => void preview()}
-              />
+              <div id="author-sql">
+                <SqlEditor
+                  value={sql}
+                  diagnostic={diagnostic}
+                  onChange={(value) => {
+                    invalidate()
+                    setSql(value)
+                  }}
+                  onPreview={() => void preview()}
+                />
+              </div>
               <p className="muted text-sm">
                 Ctrl+S — сохранить · Ctrl+Enter — предпросмотр
               </p>
@@ -692,6 +873,11 @@ export function AuthorEditorPage({
               rows={rows}
               onChange={changeRows}
               error={definitionError}
+            />
+            <BudgetEditor
+              value={presentation}
+              onChange={changePresentation}
+              error={presentationIssue}
             />
           </div>
           <aside className="min-w-0 space-y-4 rounded-md border bg-card p-4 self-start">
@@ -746,11 +932,52 @@ export function AuthorEditorPage({
               </section>
             )}
           </aside>
+          <FocusField target={focusTarget} onFocused={setFocusTarget} />
+        </TabsContent>
+        <TabsContent
+          value="columns"
+          data-author-panel="columns"
+          className="py-6 min-w-0"
+        >
+          <FocusField target={focusTarget} onFocused={setFocusTarget} />
+          {captured ? (
+            <ColumnsEditor
+              value={presentation}
+              onChange={changePresentation}
+              error={presentationIssue}
+            />
+          ) : (
+            <>
+              <h2>Колонки</h2>
+              <p role="status" data-message-key="draft.empty_columns">
+                Сначала выполните предпросмотр, чтобы захватить колонки.
+              </p>
+            </>
+          )}
+        </TabsContent>
+        <TabsContent
+          value="visualization"
+          data-author-panel="visualization"
+          className="py-6 min-w-0"
+        >
+          <FocusField target={focusTarget} onFocused={setFocusTarget} />
+          <VisualizationEditor
+            value={presentation}
+            onChange={changePresentation}
+            error={presentationIssue}
+            result={result}
+            onInvalid={presentationFailure}
+          />
         </TabsContent>
         {tabs
-          .filter(([id]) => id !== 'design')
+          .filter(([id]) => id === 'links' || id === 'acl')
           .map(([id, label]) => (
-            <TabsContent key={id} value={id} className="py-6">
+            <TabsContent
+              key={id}
+              value={id}
+              data-author-panel={id}
+              className="py-6"
+            >
               <h2>{label}</h2>
               <p className="muted">
                 Этот раздел будет реализован на следующем этапе.
@@ -804,6 +1031,8 @@ export function AuthorEditorPage({
                   setDraft(server)
                   setSql(server.sql_text)
                   setRows(parameterRows(server.parameters))
+                  setPresentation(presentationFrom(server))
+                  setPresentationIssue(null)
                   setValues({})
                   setResult(null)
                   setCaptured(

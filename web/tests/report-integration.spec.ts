@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { screenshotPath } from './screenshots'
+import { scrollBottomUntil } from './grid-scroll'
 import {
   reportSearch,
   parseSearch,
@@ -176,11 +177,11 @@ test('S6a grid: byte pages fill blocks without gaps and row cap is terminal', as
   await expect(
     page.locator('[data-message-key="run.truncated"]'),
   ).toContainText('прокрутке')
-  await scrollBottom(page)
+  await scrollBottomUntil(page, page.locator('[row-id="100"]'))
   await expect(
     page.locator('[data-message-key="run.truncated"]'),
   ).toContainText('строк')
-  await scrollBottom(page)
+  await scrollBottomUntil(page, page.locator('[row-id="149"]'))
   await expect(page.locator('[row-id="149"] [col-id="order_id"]')).toBeVisible()
   const pages = await Promise.all(records)
   expect(pages.length).toBeGreaterThan(2)
@@ -210,14 +211,14 @@ test('S6a grid: 101285-row target stops at 500 without exposing a total', async 
         response.url().endsWith('/order_lines_100k/run') &&
         response.request().postDataJSON().offset === offset,
     )
-    await scrollBottom(page)
+    await scrollBottomUntil(page, page.locator(`[row-id="${offset}"]`))
     await response
     await expect(
       page.locator(`[row-id="${offset}"] [col-id="order_id"]`),
     ).not.toHaveText('—')
   }
   await expect(page.locator('[data-message-key="run.truncated"]')).toBeVisible()
-  await scrollBottom(page)
+  await scrollBottomUntil(page, page.locator('[row-id="499"]'))
   await expect(page.locator('[row-id="499"] [col-id="order_id"]')).toBeVisible()
   const pages = await Promise.all(records)
   expect(pages.map((page) => page.offset)).toEqual([0, 100, 200, 300, 400])

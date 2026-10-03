@@ -83,7 +83,11 @@ wire values. `sensitivity=none` фиксирована; bigint/numeric оста�
 reload восстанавливает значения.
 
 Preview/Ctrl+Enter SHALL сначала успешно сохранять dirty draft и отправлять его
-version. Ошибка save SHALL исключать POST preview. UI SHALL принимать результат
+version. Перед запросами SHALL проверяться вся форма, включая presentation;
+ошибка проверки или save SHALL сохранять прежний capture и доступ к неверному
+полю с фокусом, исключая POST preview. Только после успешного save (либо для
+чистого draft) SHALL очищаться capture и rows перед POST preview. Ответ
+предварительного PUT SHALL NOT восстанавливать capture. UI SHALL принимать результат
 только после trailer и EOF, затем читать новый draft и объявлять version через
 aria-live. До этого rows, captured columns и fingerprint не считаются актуальными.
 Любое изменение SQL, определения или значения параметра SHALL очищать capture;
@@ -108,6 +112,54 @@ aria-live. До этого rows, captured columns и fingerprint не счита
 - **GIVEN** preview header помечает PII/secret column как masked
 - **WHEN** reader получает rows и успешный trailer
 - **THEN** masked values заменяются до возврата из reader; NDJSON, DOM, React state, URL и browser console проверяются на отсутствие raw sentinels; неполный stream и записи после trailer отклоняются
+
+### Scenario: S7a3 — Preview сохраняет доступ к ошибке, но не подтверждает старый capture
+- **GIVEN** успешный capture и последующая presentation-only правка
+- **WHEN** Preview запускают с пустой подписью; отдельно предварительный PUT возвращает 400 с column field; отдельно после успешного PUT POST Preview удерживают и завершают connection error
+- **THEN** локальная ошибка не отправляет PUT/POST, обе ошибки сохраняют Columns editor и фокус неверного поля; исправленная подпись сохраняется обычным Save с capture; после успешного предварительного PUT старый capture отсутствует во время POST и после его ошибки
+
+## Requirement: S7a3 — metadata, сортировка, график и бюджеты в одном Save
+Columns SHALL показывать captured columns в исходном порядке; name, pg_type и
+position не редактируются. Label SHALL содержать 1..256 Unicode characters;
+format choices SHALL соответствовать pg_type, decimals — целое 0..6 только для
+number/percent, «Нет» — null. Visible, sortable, is_key и sensitivity редактируются;
+is_link_trigger показан read-only false до S7b. До capture SHALL отображаться
+`draft.empty_columns`.
+
+Sort contract SHALL поддерживать добавление, удаление и изменение порядка.
+Tie-breaker доступен только is_key; снятие is_key снимает соответствующий
+tie-breaker. Отсутствие tie-breaker SHALL показывать inline предупреждение
+«без tie-breaker отчёт нельзя запечатать», но SHALL NOT запрещать Save.
+Server seal остаётся окончательной проверкой total sort.
+
+Visualization SHALL редактировать table/chart и закрытый ChartConfig формой.
+Choices SHALL исключать hidden/sensitive и несовместимые типы. Скрытие или смена
+sensitivity использованной колонки SHALL удалять её из choices, сохраняя ссылку
+до явного исправления; Save SHALL показывать field error с фокусом. Выбор chart
+без полного config SHALL показывать ошибку первого неверного поля с фокусом.
+Table SHALL сохранять ненулевой config. Stacked доступен только с series.
+Preview графика SHALL использовать общий ReportChart и строки последнего
+успешного Preview, с доступной таблицей; без строк — явное пояснение.
+
+Budget/export_budget и export_allowed SHALL редактироваться под parameters
+Design. Пять caps из API SHALL принимать положительные целые либо пустое поле
+(profile default); пояснение SHALL говорить, что caps только ужесточают default.
+Все writable поля SHALL сохраняться единственным full-replacement PUT.
+Presentation-only правки SHALL сохранять capture и preview rows; SQL/parameter/
+column-shape правки SHALL очищать capture. Правки presentation во время запроса
+SHALL оставаться локально. PUT 400 invalid_request SHALL показывать
+`request.invalid` и фокусировать указанное details поле, иначе первый control
+активной вкладки.
+
+### Scenario: S7a3 — REF-1 и presentation-only round-trip
+- **GIVEN** author выполнил Preview SQL и parameters REF-1 из `docs/ACCEPTANCE.md` §4.1
+- **WHEN** задаёт labels/formats, key columns month/category_id, sort month/category_id с tie-breaker category_id, canonical bar config при table, budgets и export_allowed; сохраняет и reload
+- **THEN** GET draft совпадает с формой, включая config при table; schema_fingerprint и last_preview_at сохранены; последующая SQL правка очищает capture и серверный fingerprint
+
+### Scenario: S7a3 — неверный график и ограничения сортировки
+- **GIVEN** config использует visible nonsensitive numeric y и category x/series
+- **WHEN** скрывают использованную колонку или делают её sensitive; отдельно выбирают chart без полного config и пытаются назначить tie-breaker non-key колонке
+- **THEN** choices исключают недоступные колонки, Save не отправляет PUT и фокусирует неверное поле; прямой API PUT даёт 400 invalid_request без изменения draft; non-key tie-breaker недоступен; отсутствие tie-breaker не блокирует Save
 
 ## Requirement: seal и publish в UI не ослабляют server refusal
 Seal без total sort SHALL отклоняться. Publish без `can_publish` SHALL давать HTTP 403 и `error_class=denied`. ACL editor без `can_manage_acl` SHALL не раскрывать и не менять ACL (`docs/API.md` Authoring; `docs/SCREENS.md` §4).

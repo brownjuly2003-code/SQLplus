@@ -7,6 +7,7 @@ import {
 } from '@playwright/test'
 import { stringifySearch } from '../src/lib/report-state'
 import { fixtureControl, observeSlot } from './report-controls'
+import { scrollBottomUntil } from './grid-scroll'
 
 async function login(page: Page, role = 'viewer') {
   await page.goto('/login')
@@ -73,11 +74,7 @@ test('S6b state: truncated marks the 500-row cap on the 100k target', async ({
     '—',
   )
   for (const offset of [100, 200, 300, 400]) {
-    await page
-      .locator('.ag-body-vertical-scroll-viewport')
-      .evaluate((element) => {
-        element.scrollTop = element.scrollHeight
-      })
+    await scrollBottomUntil(page, page.locator(`[row-id="${offset}"]`))
     await expect(
       page.locator(`[row-id="${offset}"] [col-id="order_id"]`),
     ).not.toHaveText('—')

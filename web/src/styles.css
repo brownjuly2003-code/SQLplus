@@ -171,6 +171,48 @@
   max-height: calc(100dvh - 2rem);
   overflow: auto;
 }
+.author-columns-scroll {
+  position: relative;
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+.author-columns-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+.author-columns-table th,
+.author-columns-table td {
+  padding: 0.625rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.author-columns-table thead th {
+  background: var(--secondary);
+  white-space: nowrap;
+}
+.author-columns-table td:nth-child(2) {
+  min-width: 12rem;
+}
+.author-columns-table td:nth-child(3),
+.author-columns-table td:nth-child(7) {
+  min-width: 11rem;
+}
+.author-column-type {
+  display: block;
+  margin-top: 0.25rem;
+  color: var(--muted-foreground);
+  font-weight: 400;
+  white-space: nowrap;
+}
+.author-columns-table .author-column-check {
+  text-align: center;
+  padding-top: 1.25rem;
+}
 .author-comparison {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

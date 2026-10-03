@@ -106,9 +106,12 @@ test('S5b: author sees draft and retired status; filters and Back restore result
   await expect(page.getByRole('link', { name: 'Новый отчёт' })).toBeVisible()
   const status = page.getByLabel('Статус', { exact: true })
   await status.selectOption('draft')
+  await page.getByRole('button', { name: 'Продажи', exact: true }).click()
   await expect(
     page.getByRole('table').getByRole('link', { name: 'Закрытый черновик' }),
   ).toBeVisible()
+  expect(new URL(page.url()).searchParams.get('status')).toBe('draft')
+  expect(new URL(page.url()).searchParams.get('folder')).toBe('Продажи')
   await expect(
     page
       .getByRole('table')
@@ -124,6 +127,7 @@ test('S5b: author sees draft and retired status; filters and Back restore result
   ).toBeVisible()
   await page.goBack()
   await expect(status).toHaveValue('draft')
+  expect(new URL(page.url()).searchParams.get('folder')).toBe('Продажи')
   await expect(
     page.getByRole('table').getByRole('link', { name: 'Закрытый черновик' }),
   ).toBeVisible()
