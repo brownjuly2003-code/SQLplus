@@ -17,7 +17,7 @@ from pathlib import Path
 import psycopg
 import pytest
 from conftest import SENTINEL_SECRET_KEY
-from pgutil import require_postgres, throwaway_database
+from pgutil import require_postgres, target_host_port, throwaway_database
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 
@@ -95,17 +95,18 @@ def _row(
     password: str,
     *,
     row_id: int = 701,
-    host: str = "localhost",
-    port: int = 5432,
+    host: str | None = None,
+    port: int | None = None,
     dbname: str = "northwind",
     username: str = "northwind_ro",
     max_concurrency: int = 2,
     is_active: bool = True,
 ) -> dict[str, object]:
+    target_host, target_port = target_host_port()
     return {
         "id": row_id,
-        "host": host,
-        "port": port,
+        "host": target_host if host is None else host,
+        "port": target_port if port is None else port,
         "dbname": dbname,
         "username": username,
         "sslmode": "prefer",

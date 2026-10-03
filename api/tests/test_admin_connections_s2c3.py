@@ -17,7 +17,7 @@ import psycopg
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pgutil import require_postgres, throwaway_database, upgrade_head
+from pgutil import require_postgres, target_host_port, throwaway_database, upgrade_head
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.types.json import Jsonb
@@ -147,9 +147,11 @@ def _login(client: TestClient, login: str = "s2c3-admin") -> str:
 
 
 def _connection(name: str, password: str) -> dict[str, object]:
+    host, port = target_host_port()
     return {
         "name": name,
-        "host": "localhost",
+        "host": host,
+        "port": port,
         "dbname": "northwind",
         "username": "northwind_ro",
         "secret_provider": "local_aead",

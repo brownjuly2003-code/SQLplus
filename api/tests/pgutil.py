@@ -49,6 +49,11 @@ def alembic_config() -> Config:
     return Config(str(ALEMBIC_INI))
 
 
+def target_host_port() -> tuple[str, int]:
+    params = conninfo_to_dict(os.environ.get(ADMIN_URL_VAR, DEFAULT_ADMIN_URL))
+    return str(params.get("host") or "localhost"), int(params.get("port") or 5432)
+
+
 def require_postgres() -> str:
     if os.environ.get(SKIP_PG_VAR) == "1":
         pytest.skip("SQLPLUS_TEST_SKIP_PG=1: PostgreSQL tests opted out")

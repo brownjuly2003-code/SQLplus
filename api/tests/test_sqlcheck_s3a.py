@@ -11,7 +11,7 @@ import pytest
 from pglast import parse_sql
 from pglast.parser import ParseError
 
-from pgutil import require_postgres
+from pgutil import require_postgres, target_host_port
 from sqlplus.sqlcheck import SQLRejected, tokenize_sql, validate_sql
 
 
@@ -25,8 +25,7 @@ def _case_id(case: dict[str, object]) -> str:
 
 
 def _northwind_dsn(user: str) -> str:
-    host = os.environ.get("SQLPLUS_PGHOST", "localhost")
-    port = os.environ.get("SQLPLUS_PGPORT", "5432")
+    host, port = target_host_port()
     database = os.environ.get("SQLPLUS_PGDATABASE", "northwind")
     return f"host={host} port={port} dbname={database} user={user}"
 

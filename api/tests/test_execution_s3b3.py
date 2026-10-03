@@ -22,7 +22,7 @@ import psutil
 import psycopg
 import pytest
 from conftest import SENTINEL_SECRET_KEY
-from pgutil import require_postgres, throwaway_database, upgrade_head
+from pgutil import require_postgres, target_host_port, throwaway_database, upgrade_head
 from test_execution_s3b1 import _run_create, _seed_run_fk_rows
 from test_targets_s2c2 import _northwind_password, _row
 
@@ -1008,8 +1008,7 @@ def test_repeated_cancellation_closes_real_named_cursor(
     keyring = Keyring.from_encoded(SENTINEL_SECRET_KEY, 1)
     target_row_password = _northwind_password()
     sql_text = "SELECT generate_series(1, 5000)::integer AS value"
-    host = os.environ.get("SQLPLUS_PGHOST", "localhost")
-    port = os.environ.get("SQLPLUS_PGPORT", "5432")
+    host, port = target_host_port()
     target_dsn = f"host={host} port={port} dbname=northwind user=northwind_ro"
     with psycopg.connect(target_dsn, autocommit=True) as target:
         fingerprint = describe_query(target, sql_text, {}).fingerprint
@@ -1493,8 +1492,7 @@ def test_cancelled_open_rolls_back_real_target_and_keeps_run_running(
             )
 
         async def scenario() -> None:
-            host = os.environ.get("SQLPLUS_PGHOST", "localhost")
-            port = os.environ.get("SQLPLUS_PGPORT", "5432")
+            host, port = target_host_port()
             dsn = f"host={host} port={port} dbname=northwind user=northwind_ro"
             reached = asyncio.Event()
             hold = asyncio.Event()
@@ -1580,8 +1578,7 @@ def test_cancelled_open_rolls_back_real_target_and_keeps_run_running(
 
 
 async def _async_target_contract_on_northwind() -> None:
-    host = os.environ.get("SQLPLUS_PGHOST", "localhost")
-    port = os.environ.get("SQLPLUS_PGPORT", "5432")
+    host, port = target_host_port()
     dsn = f"host={host} port={port} dbname=northwind user=northwind_ro"
     budget = resolve_budget("view")
     trace = UUID("12345678-1234-5678-1234-567812345678")
@@ -1673,8 +1670,7 @@ def test_postgres_output_type_matrix() -> None:
 
 
 async def _postgres_output_type_matrix() -> None:
-    host = os.environ.get("SQLPLUS_PGHOST", "localhost")
-    port = os.environ.get("SQLPLUS_PGPORT", "5432")
+    host, port = target_host_port()
     dsn = f"host={host} port={port} dbname=northwind user=northwind_ro"
     source = (
         "SELECT DATE '2026-09-27' AS d, "
@@ -1739,8 +1735,7 @@ def test_real_registry_stream_completes_and_returns_autocommit_connection(
     keyring = Keyring.from_encoded(SENTINEL_SECRET_KEY, 1)
     target_password = _northwind_password()
     sql_text = "SELECT 1::integer AS value UNION ALL SELECT 2::integer AS value"
-    host = os.environ.get("SQLPLUS_PGHOST", "localhost")
-    port = os.environ.get("SQLPLUS_PGPORT", "5432")
+    host, port = target_host_port()
     target_dsn = f"host={host} port={port} dbname=northwind user=northwind_ro"
     with psycopg.connect(target_dsn, autocommit=True) as target:
         fingerprint = describe_query(target, sql_text, {}).fingerprint
@@ -1869,8 +1864,7 @@ def test_ux5_500_rows_terminal_visible_after_trailer(
 
             run = create_run(assist, replace(request, budget=budget))
             started = monotonic()
-            host = os.environ.get("SQLPLUS_PGHOST", "localhost")
-            port = os.environ.get("SQLPLUS_PGPORT", "5432")
+            host, port = target_host_port()
             target_dsn = (
                 f"host={host} port={port} dbname=northwind_100k user=northwind_ro"
             )
@@ -1942,8 +1936,7 @@ def test_ux5_500_rows_terminal_visible_after_trailer(
 
 def test_m_mem_view_server_bound_and_rss() -> None:
     require_postgres()
-    host = os.environ.get("SQLPLUS_PGHOST", "localhost")
-    port = os.environ.get("SQLPLUS_PGPORT", "5432")
+    host, port = target_host_port()
     dsn = f"host={host} port={port} dbname=northwind user=northwind_ro"
     process = psutil.Process(os.getpid())
     baseline_samples = []

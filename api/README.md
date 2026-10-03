@@ -104,6 +104,8 @@ Admin URL: `SQLPLUS_TEST_ADMIN_URL`, default
 server is unreachable the PostgreSQL tests fail; opt out with
 `SQLPLUS_TEST_SKIP_PG=1` (skip reason is printed).
 
+The northwind target uses the same server host and port as the admin URL; tests do not read `SQLPLUS_PGHOST` or `SQLPLUS_PGPORT`.
+
 Windows (EDB 16 on 5432) from the repository root:
 
 ```

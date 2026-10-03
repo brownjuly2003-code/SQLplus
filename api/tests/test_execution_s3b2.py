@@ -7,7 +7,7 @@ from uuid import UUID
 
 import psycopg
 import pytest
-from pgutil import require_postgres
+from pgutil import require_postgres, target_host_port
 from psycopg.pq import TransactionStatus
 
 from sqlplus.execution import (
@@ -35,8 +35,7 @@ from sqlplus.sqlcheck import validate_sql
 
 
 def _northwind_dsn(user: str) -> str:
-    host = os.environ.get("SQLPLUS_PGHOST", "localhost")
-    port = os.environ.get("SQLPLUS_PGPORT", "5432")
+    host, port = target_host_port()
     database = os.environ.get("SQLPLUS_PGDATABASE", "northwind")
     return f"host={host} port={port} dbname={database} user={user}"
 
