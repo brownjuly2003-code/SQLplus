@@ -1,11 +1,10 @@
 # HANDOFF — SQLplus
 
-Обновлено 2026-10-03. S7a3 завершён: колонки, sort contract, визуализация и бюджеты в редакторе автора. Коммит `137ca48`, push сделан; полный gate GREEN: 194 корневых, 1226 API (1124 на iMac, 102 на Windows) и 127 браузерных тестов; шаг `api-pytest-win` прошёл со второй попытки. S7a2 — `7ba3d8a`. Актуальная передача — [docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md); архив ниже описывает прежние этапы.
+Обновлено 2026-10-03. S7a3 завершён: колонки, sort contract, визуализация и бюджеты в редакторе автора. Коммит `137ca48`, push сделан; полный gate GREEN: 194 корневых, 1226 API (1124 на iMac, 102 на Windows) и 127 браузерных тестов; шаг `api-pytest-win` прошёл со второй попытки. Следом TPORT1 — `3e44ecd`: API-тесты берут адрес цели из admin URL, весь API-набор gate выполняет на iMac. S7a2 — `7ba3d8a`. Актуальная передача — [docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md); архив ниже описывает прежние этапы.
 
 ## Следующий слайс
 
-Порядок: TPORT1 → S7a4 → S7a5 → LOC1. Работа идёт через MyFlow: `/myflow_new продолжи` → `$MF continue` → `$MF next --new-turn --task <id>` (detail сначала сверить с HEAD).
-- TPORT1 — API-тесты берут host и port цели Northwind из `SQLPLUS_TEST_ADMIN_URL`. После неё весь API-набор идёт на iMac, а на Windows остаётся только `tests/test_loop.py`.
+Порядок: S7a4 → S7a5 → LOC1. Работа идёт через MyFlow: `/myflow_new продолжи` → `$MF continue` → `$MF next --new-turn --task <id>` (detail сначала сверить с HEAD).
 - S7a4 — диалоги seal, publish и retire. Заметки оркестратора лежат в `.myflow/orchestrator/S7a4-orch-notes.md`.
 - S7a5 — приёмка UX-1/UI-9 через интерфейс автора.
 - LOC1 — регистронезависимый поиск, уникальность и порядок каталога без зависимости от локали: `assist` создана с `LOCALE 'C'`, и `lower()` сворачивает только ASCII.
@@ -17,10 +16,12 @@
 ## Gate: что где выполняется
 
 Полный gate идёт на двух машинах. Если iMac (`julia@192.168.1.133`) выключен, gate красный.
-- iMac, через `.myflow/orchestrator/imac_e2e.sh`: браузерные тесты (`web-e2e`, 127 тестов; решение владельца 2026-10-02) и API-набор (`api-pytest`, 1124 теста, 170–320 с). Скрипт копирует рабочее дерево в `~/sqlplus_e2e/repo` и поднимает наш PostgreSQL 16 на порту 5433 только на время прогона.
-- API-набор перенёс оркестратор 2026-10-03 в рамках делегирования («все решения на тебе», «используй мак»). На Windows под нагрузкой соседних сессий набор шёл дольше 1300 с вместо 550 и падал на бюджетах 3 с.
-- Windows: статика, корневой pytest (194), env-verify, ddl-check, web-build и шаг `api-pytest-win`. В нём три файла, которые адресуют цель Northwind на порту 5432 (`test_targets_s2c2.py`, `test_admin_connections_s2c3.py`, `test_execution_s3b3.py`), и `test_loop.py`. Под нагрузкой шаг нестабилен: 2026-10-03 первая попытка потеряла три теста `test_targets_s2c2.py` на бюджете аренды 1 с, повтор прошёл. Это снимает TPORT1.
-- Шаги печатает `python .myflow/orchestrator/gate_imac_values.py api-steps`; откат всего набора на Windows — `api-steps-windows`. Применять через `$MF config set gate.steps`.
+- iMac, через `.myflow/orchestrator/imac_e2e.sh`: браузерные тесты (`web-e2e`, 127 тестов; решение владельца 2026-10-02) и весь API-набор (`api-pytest`, 1225 passed и 1 skipped, 175–210 с). Скрипт копирует рабочее дерево в `~/sqlplus_e2e/repo` и поднимает наш PostgreSQL 16 на порту 5433 только на время прогона.
+- API-набор перенёс оркестратор 2026-10-03 в рамках делегирования («все решения на тебе», «используй мак»). На Windows под нагрузкой соседних сессий набор шёл дольше 1300 с вместо 550 и падал на бюджетах 3 с и 1 с.
+- Windows: статика, корневой pytest (194), env-verify, ddl-check, web-build и шаг `api-pytest-win` — только `tests/test_loop.py` (он Windows-only). На `finish` дополнительно идёт весь API-набор на Windows (`gate.final_extra_steps`): запускать его на спокойной машине.
+- До TPORT1 (`3e44ecd`) три файла адресовали цель Northwind на порту 5432 и оставались на Windows; теперь адрес цели берётся из `SQLPLUS_TEST_ADMIN_URL` (`target_host_port()` в `api/tests/pgutil.py`). Новый API-тест с жёстким портом 5432 упадёт на iMac с `connection.failed`: порт 5432 там занят чужим сервером.
+- Корневой `tests/` выполняет системный Python без пакета `sqlplus`: тест, которому нужен API-пакет, кладётся в `api/tests/`.
+- Шаги печатает `python .myflow/orchestrator/gate_imac_values.py api-steps-collapsed`; прежняя схема с тремя файлами на Windows — `api-steps`, откат всего набора на Windows — `api-steps-windows`. Применять через `$MF config set gate.steps`.
 - Один тест или стресс на iMac: `bash .myflow/orchestrator/imac_e2e.sh web/tests/x.spec.ts:LINE --repeat-each=12`. Тест со временем, прошедший при повторе, ничего не доказывает: гонку прокрутки в S7a3 показали только повторы (10 падений из 36).
 
 ## S7a3: результат
@@ -1019,8 +1020,8 @@ S3a `0964fa1`, S3b0 `e0ce1fa`, S3b1 `88ade46`.
   свободным: проверять `netstat -an | grep '\.5432 '`. 2026-10-03 два
   пробных прогона API-набора стучались на `localhost:5432` ролью
   `northwind_ro` и получили отказ входа (34 теста); кроме записей в логе
-  того сервера ничего не изменилось. Теперь тесты с портом 5432 на Mac
-  исключены (`--ignore`) до TPORT1.
+  того сервера ничего не изменилось. С TPORT1 (`3e44ecd`) тесты берут
+  адрес цели из admin URL и на порт 5432 не ходят.
   Исторические PID не считать текущими; перед экспериментом проверить
   слушатели, после — сохранность чужого кластера.
 - Файлы среды на Mac — `~/sqlplus_env`; подробные команды и результаты

@@ -1,7 +1,8 @@
 # SQLplus — текущая передача
 
 Обновлено 2026-10-03. S7a3 завершён: полный gate GREEN (один шаг прошёл
-со второй попытки), коммит `137ca48`, push в `origin/main`. Ветка `main`.
+со второй попытки), коммит `137ca48`. Следом TPORT1 — `3e44ecd`, gate GREEN
+без повторов. Оба в `origin/main`. Ветка `main`.
 
 ## S7a: состояние и продолжение
 
@@ -35,11 +36,16 @@
   `report-results.spec.ts` и `report-integration.spec.ts` прокручивают
   сетку через `web/tests/grid-scroll.ts` (`scrollBottomUntil`). Стресс на
   iMac, 12 повторов трёх тестов: 10 падений из 36 до правки, 0 после.
+- TPORT1 — `3e44ecd`: API-тесты берут host и port цели Northwind из
+  `SQLPLUS_TEST_ADMIN_URL` (`target_host_port()` в `api/tests/pgutil.py`).
+  Полный gate, дерево `3a1184ba23`, без повторов: 194 корневых, весь
+  API-набор на iMac (1225 passed, 1 skipped), `test_loop.py` на Windows,
+  127 браузерных тестов.
 - Браузерные тесты и API-набор gate выполняет на iMac через
   `.myflow/orchestrator/imac_e2e.sh`; подробности — раздел «Gate: что где
   выполняется» в [HANDOFF.md](../HANDOFF.md).
 
-Дальше по порядку: TPORT1 (API-тесты берут порт цели из admin URL), S7a4
+Дальше по порядку: S7a4
 (диалоги seal, publish и retire), S7a5, LOC1 (локаль `assist`). Работа идёт
 через MyFlow (`/myflow_new`, состояние в `.myflow/`): писатель glm-5.3 xhigh
 (решение владельца), до сброса недельного лимита z.ai 2026-10-04 17:57 —
@@ -110,7 +116,7 @@ incomplete, новые checks или выход фокуса делают тес
 
 ## Следующий атомарный этап
 
-Следующий этап — TPORT1, затем S7a4–S7a5 и LOC1 (раздел выше).
+Следующий этап — S7a4, затем S7a5 и LOC1 (раздел выше).
 ×1M и приёмочные замеры на iMac остаются S13/S15, их показатели не проверены. Cap 500; пользователь
 задаёт действующий бюджет проверок в AGENTS.md. Drill/export/admin позднее, `/ask` скрыт.
 Production deployment не настроен: CSP/HSTS доказаны на Vite preview;
