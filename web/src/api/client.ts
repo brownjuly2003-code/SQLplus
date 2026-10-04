@@ -35,6 +35,20 @@ export type CreateReportBody = Pick<
   connection_id: paths['/api/v1/admin/connections/{connection_id}']['get']['parameters']['path']['connection_id']
 }
 
+// These endpoints expose unknown bodies in generated OpenAPI. Keep their
+// documented projection alongside the generated draft/report field types.
+export type SealedRevision = Pick<Revision, 'revision_id' | 'revision_no'> & {
+  source_draft_version: PutDraftBody['version']
+}
+export type PublicationAction = 'seal' | 'publish' | 'retire'
+export type PublicationBody =
+  | { version: PutDraftBody['version']; note: string | null }
+  | { revision_id: ReportCard['published_revision_id']; note: string | null }
+export type HistoryPage = {
+  items: { revision: Pick<Revision, 'revision_id' | 'revision_no'> }[]
+  next_cursor: string | null
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -78,9 +92,12 @@ async function requestResponse(
     public?: boolean
     signal?: AbortSignal
     accept?: string
+    idempotencyKey?: string
   } = {},
 ): Promise<Response> {
   const headers = new Headers({ Accept: options.accept ?? 'application/json' })
+  if (options.idempotencyKey)
+    headers.set('Idempotency-Key', options.idempotencyKey)
   if (options.body !== undefined)
     headers.set('Content-Type', 'application/json')
   if (
@@ -133,6 +150,38 @@ async function request<T>(
 }
 
 export const api = {
+  history: (slug: string, cursor?: string) =>
+    request<HistoryPage>(
+      `/reports/${encodeURIComponent(slug)}/history?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+    ),
+  revision: (slug: string, id: string) =>
+    request<SealedRevision>(
+      `/reports/${encodeURIComponent(slug)}/revisions/${encodeURIComponent(id)}`,
+    ),
+  async publication(
+    slug: string,
+    action: PublicationAction,
+    body: PublicationBody,
+    key: string,
+  ) {
+    const path = `/reports/${encodeURIComponent(slug)}/${action}`
+    const options = { method: 'POST' as const, body, idempotencyKey: key }
+    let response: Response
+    try {
+      response = await requestResponse(path, options)
+    } catch (error) {
+      // Only transport failure before a response may replay automatically.
+      if (!(error instanceof TypeError)) throw error
+      response = await requestResponse(path, options)
+    }
+    return response.json() as Promise<
+      | SealedRevision
+      | {
+          revision_id: string
+          published_revision_id: ReportCard['published_revision_id']
+        }
+    >
+  },
   async connectionChoices(signal?: AbortSignal) {
     const items: { connection_id: string; name: string }[] = []
     let cursor: string | null = null

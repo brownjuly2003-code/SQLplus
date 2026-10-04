@@ -11,7 +11,7 @@ ECharts строит bar/line-график по уже загруженным с
 при ошибке графика. Форматирование сохраняет точность bigint/numeric.
 S6b принят: актуальные доказательства — в [передаче](../docs/SESSION_HANDOFF.md).
 
-Редактор S7a1/S7a2/S7a3: author/admin создаёт отчёт через `/authoring/new` с безопасным выбором источника и редактирует SQL в CodeMirror 6 PostgreSQL на `/authoring/$slug`. Save и Ctrl+S отправляют SQL, параметры и presentation одним full-replacement PUT с optimistic version. Preview/Ctrl+Enter сохраняет изменения, загружает ограниченный NDJSON в AG Grid, показывает captured columns/fingerprint и читает новую version только после trailer и EOF. Значения Preview восстанавливаются из URL; SQL-ошибки отмечены в редакторе, маскирование выполняется до React state. SQL и параметры очищают устаревший результат; presentation-only правки сохраняют capture. Правки сохраняются при незавершённом запросе. Конфликт Save или Preview блокирует запись до загрузки серверной версии. Несохранённые изменения требуют подтверждения выхода; вкладки сохраняются в URL. Links/ACL и seal/publish — следующие этапы. CodeMirror использует Shadow DOM и constructable stylesheets, сохраняя CSP `style-src 'self'` без inline style tags.
+Редактор S7a1/S7a2/S7a3/S7a4: author/admin создаёт отчёт через `/authoring/new` с безопасным выбором источника и редактирует SQL в CodeMirror 6 PostgreSQL на `/authoring/$slug`. Save и Ctrl+S отправляют SQL, параметры и presentation одним full-replacement PUT с optimistic version. Preview/Ctrl+Enter сохраняет изменения, загружает ограниченный NDJSON в AG Grid, показывает captured columns/fingerprint и читает новую version только после trailer и EOF. Значения Preview восстанавливаются из URL; SQL-ошибки отмечены в редакторе, маскирование выполняется до React state. SQL и параметры очищают устаревший результат; presentation-only правки сохраняют capture. Правки сохраняются при незавершённом запросе. Конфликт Save или Preview блокирует запись до загрузки серверной версии. Несохранённые изменения требуют подтверждения выхода; вкладки сохраняются в URL. Links/ACL — следующий этап. CodeMirror использует Shadow DOM и constructable stylesheets, сохраняя CSP `style-src 'self'` без inline style tags.
 
 Колонки редактируются в порядке capture: подписи, совместимые formats, visible/sortable/is_key и sensitivity; имена, типы и position фиксированы, link trigger показан как false. Контракт сортировки упорядочен, tie-breaker доступен только ключевой колонке; его отсутствие предупреждает о невозможности seal, но не блокирует Save. Визуализация сохраняет закрытый chart_config даже при виде «Таблица», предлагает только eligible колонки и использует общий ReportChart по строкам последнего Preview с таблицей рядом. После reload строки требуют нового Preview. Бюджеты и export_allowed находятся под параметрами Design; пустые caps используют profile defaults, числовые caps могут только ужесточать их. S7a3 проверяется `web/tests/authoring-columns.spec.ts` (real API/REF-1, WCAG/CSP и narrow layout) и focused контрактными тестами `tests/test_authoring_presentation_s7a3.py`.
 
@@ -25,6 +25,14 @@ Golos Text и шрифт иконок AG Grid поставляются лока�
 Preview проверяет всю форму до запросов: неверная подпись или отказ предварительного Save сохраняют capture и доступ к полю с фокусом. После успешного предварительного Save старый capture очищается и возвращается только после trailer, EOF и GET draft; ожидающий или неуспешный Preview его не подтверждает. Обычный presentation-only Save сохраняет capture. Регрессии порядка Save/Preview проверяет `tests/authoring-columns.spec.ts` в браузере на реальном API.
 
 ## Подготовка
+
+S7a4 добавляет меню Seal, Publish и Retire с подтверждением, примечанием,
+выбором sealed revision и отдельным Idempotency-Key на действие. Seal требует
+сначала сохранить изменения. Сетевой повтор до ответа использует тот же key/body;
+серверные отказы показываются с фокусом на исправлении. Заголовок показывает
+catalog status, опубликованную ревизию и draft version. Real API сценарии,
+replay и WCAG light/dark описаны в `tests/authoring-publish.spec.ts`; браузерный
+gate выполняет контроллер на iMac. Links/ACL остаются следующим этапом.
 
 Нужны Node 24.x и Python-окружение backend из [api/README.md](../api/README.md).
 Системный Node 22 на Windows заменять не требуется:
@@ -96,7 +104,18 @@ Axe проверяет все WCAG 2.2 A/AA нарушения и сохраня
 в `web/test-results/` и attachments Playwright. Для `aria-hidden-focus` / `focusable-modal-open`
 тест явно проверяет Tab/Shift+Tab и попытку фокусировки каждого найденного
 фонового элемента, включая focus guards Radix: фокус остаётся внутри видимой
-модалки. Прочие результаты `incomplete` считаются ошибкой.
+модалки. В тесте Seal рассмотрены три случая `incomplete`: в открытом меню
+`aria-valid-attr-value` / `controlsWithinPopup` — axe не определяет, существует ли
+id из `aria-controls` у триггера с `aria-haspopup`; тест проверяет, что это id
+единственного видимого `role="menu"`. В диалоге подтверждения
+`aria-hidden-focus` / `focusable-modal-open` относится к частям страницы, которые
+Radix скрывает вокруг областей `aria-live` (в редакторе скрывается не весь `#root`);
+тест проверяет удержание фокуса, включая узел внутри shadow root CodeMirror.
+Там же `color-contrast` / `elmPartiallyObscuring` относится к описанию,
+перенесённому на две строки: тест проверяет непрозрачность поверхности диалога
+и при скрытой странице под ним требует, чтобы axe измерил текст диалога без
+нарушений и `incomplete` (описание: 6,57:1 в светлой теме и 7,81:1 в тёмной
+при пороге 4,5:1). Прочие результаты `incomplete` считаются ошибкой.
 По умолчанию скриншоты сохраняются в `web/test-results/screenshots/`, не меняя `docs/img/`.
 Переменная `SQLPLUS_UPDATE_SCREENSHOTS=1` обновляет следующие скриншоты, хранящиеся в Git.
 Текущие скриншоты каталога — `docs/img/s5b-catalog-{light,dark,mobile}.png`;

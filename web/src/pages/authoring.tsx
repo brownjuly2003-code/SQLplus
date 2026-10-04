@@ -22,6 +22,7 @@ import {
   parameterWire,
 } from '@/components/parameter-fields'
 import { PreviewResult } from '@/components/preview-result'
+import { AuthorPublication } from '@/components/author-publication'
 import {
   BudgetEditor,
   ColumnsEditor,
@@ -340,6 +341,7 @@ export function AuthorEditorPage({
     `Версия ${initialDraft.version}`,
   )
   const [conflicted, setConflicted] = useState(false)
+  const [publicationBusy, setPublicationBusy] = useState(false)
   const [conflictKey, setConflictKey] = useState('draft.conflict')
   const [dialog, setDialog] = useState(false)
   const [server, setServer] = useState<EditorDraft | null>(null)
@@ -547,7 +549,12 @@ export function AuthorEditorPage({
     }
   }
   async function save(forPreview = false): Promise<EditorDraft | null> {
-    if (saving.current || conflicted || (previewing.current && !forPreview))
+    if (
+      publicationBusy ||
+      saving.current ||
+      conflicted ||
+      (previewing.current && !forPreview)
+    )
       return null
     let parameters: Parameter[]
     try {
@@ -626,7 +633,8 @@ export function AuthorEditorPage({
     }
   }
   async function preview() {
-    if (saving.current || previewing.current || conflicted) return
+    if (publicationBusy || saving.current || previewing.current || conflicted)
+      return
     let specs: Parameter[]
     try {
       specs = compileParameters(rows)
@@ -789,19 +797,99 @@ export function AuthorEditorPage({
         <div className="author-actions">
           <Button
             ref={saveRef}
-            aria-disabled={pending || previewPending || conflicted}
+            data-author-save
+            aria-disabled={
+              pending || previewPending || conflicted || publicationBusy
+            }
             onClick={() => void save()}
           >
             {pending ? 'Сохранение…' : 'Сохранить'}
           </Button>
           <Button
+            id="author-preview"
             variant="outline"
-            aria-disabled={pending || previewPending || conflicted}
+            aria-disabled={
+              pending || previewPending || conflicted || publicationBusy
+            }
             aria-busy={previewPending}
             onClick={() => void preview()}
           >
             {previewPending ? 'Предпросмотр…' : 'Предпросмотр'}
           </Button>
+          <AuthorPublication
+            slug={slug}
+            draft={draft}
+            dirty={dirty}
+            busy={pending || previewPending || conflicted}
+            onBusy={setPublicationBusy}
+            onDraft={(next) => {
+              if (next.version !== draft.version) {
+                setConflicted(true)
+                setConflictKey('draft.conflict')
+                void loadConflict()
+              } else {
+                setDraft(next)
+                setError(null)
+              }
+            }}
+            onAnnounce={setAnnouncement}
+            onFailure={(error, action) => {
+              if (!(error instanceof ApiError)) {
+                setError(error)
+                return
+              }
+              const details = error.envelope.details
+              const key = details.message_key
+              if (
+                action === 'seal' &&
+                error.envelope.error_class === 'conflict'
+              ) {
+                setConflicted(true)
+                setConflictKey('draft.conflict')
+                void loadConflict()
+                return
+              }
+              setError(error)
+              if (
+                key === 'seal.sort_contract_required' ||
+                key === 'seal.invalid_sort_contract'
+              ) {
+                if (latestSearch.current.tab !== 'columns')
+                  onNavigate((previous) => ({ ...previous, tab: 'columns' }))
+                setFocusTarget(
+                  presentation.sort_contract?.length
+                    ? 'sort-0-column'
+                    : presentation.columns.some((column) => column.sortable)
+                      ? 'sort-add'
+                      : 'column-0-sortable',
+                )
+              } else if (key === 'seal.invalid_presentation') {
+                if (latestSearch.current.tab !== 'visualization')
+                  onNavigate((previous) => ({
+                    ...previous,
+                    tab: 'visualization',
+                  }))
+                setFocusTarget('visualization-table')
+              } else if (key === 'seal.preview_required') {
+                focusDesign('author-preview')
+              } else if (error.envelope.error_class === 'sql_rejected') {
+                focusDesign('author-sql')
+                const position = details.position
+                setDiagnostic({
+                  message: messageFor(error).text,
+                  position:
+                    position &&
+                    typeof position === 'object' &&
+                    'line' in position &&
+                    'column' in position &&
+                    typeof position.line === 'number' &&
+                    typeof position.column === 'number'
+                      ? { line: position.line, column: position.column }
+                      : null,
+                })
+              }
+            }}
+          />
         </div>
       </header>
       <p
@@ -816,6 +904,22 @@ export function AuthorEditorPage({
         {dirty ? ' · Есть несохранённые изменения' : ' · Изменения сохранены'}
       </div>
       {error !== null && <StatusMessage error={error} />}
+      {error instanceof ApiError &&
+        error.envelope.details.message_key ===
+          'publication.incompatible_contract' &&
+        Array.isArray(error.envelope.details.links) && (
+          <ul aria-label="Отчёты с несовместимыми контрактами">
+            {error.envelope.details.links.flatMap((link, index) =>
+              link &&
+              typeof link === 'object' &&
+              'report_slug' in link &&
+              typeof link.report_slug === 'string' &&
+              /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(link.report_slug)
+                ? [<li key={index}>{link.report_slug}</li>]
+                : [],
+            )}
+          </ul>
+        )}
       {conflicted && (
         <div className="space-y-2">
           <p role="alert" data-message-key={conflictKey}>

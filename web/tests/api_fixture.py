@@ -64,6 +64,7 @@ def seed(url: str, master: bytes) -> None:
             expiry += -60 if name == "expired" else 3600
             token = issue(master, row[0], expiry, unix_micros(row[1]), row[2])
             links[name] = f"/login#reset_token={token}"
+        RESET_LINKS.parent.mkdir(parents=True, exist_ok=True)
         RESET_LINKS.write_text(json.dumps(links), encoding="utf-8", newline="\n")
         row = conn.execute(
             "INSERT INTO connection (name, host, dbname, username, secret_provider, "

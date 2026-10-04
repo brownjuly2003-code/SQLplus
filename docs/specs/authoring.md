@@ -171,8 +171,27 @@ Seal без total sort SHALL отклоняться. Publish без `can_publish
 
 ### Scenario: SEC-S7-03 — publish без can_publish даёт 403
 - **GIVEN** editor имеет `can_edit`, не `can_publish`; валидный CSRF
-- **WHEN** нажимают publish
+- **WHEN** открывают меню Publish; отдельно принудительно вызывают API publish либо снимают право после открытия подтверждения
 - **THEN** HTTP 403 и `error_class=denied`; UI не скрывает server refusal (`run.denied`); `publication_event` не создан
+
+Меню SHALL отключать Publish/Retire без `can_publish`, показывая причину.
+Принудительный API request SHALL сохранять серверный 403; отказ запроса из
+уже открытого подтверждения SHALL показывать `run.denied` без смены статуса.
+Seal dirty формы SHALL требовать Save перед подтверждением. Успешный Seal
+SHALL объявлять revision number/id, возвращать фокус к Seal и читать draft.
+Отказ total sort SHALL переводить фокус в sort editor вкладки «Колонки»,
+`seal.invalid_presentation` — во вкладку «Визуализация», отсутствующий или
+устаревший Preview — к действию Preview. SQL/parameter ошибки SHALL сохранять
+серверную позицию и переводить фокус в Design/editor. Seal `conflict` SHALL
+использовать существующий диалог загрузки актуального draft.
+Изменение version при повторном чтении после успешного действия SHALL также
+открывать этот диалог после закрытия подтверждения; локальный текст и expected
+version SHALL NOT незаметно заменяться данными другой сессии.
+
+### Scenario: S7a4 — подтверждение и отказ Seal
+- **GIVEN** previewed draft без sort contract; отдельно dirty draft или сохранённый draft без актуального Preview
+- **WHEN** выбирают Seal и подтверждают чистый draft
+- **THEN** dirty draft требует Save без POST seal; серверный 422 не создаёт revision, показывает русский текст и фокусирует sort editor либо Preview; успех объявляет ревизию и возвращает фокус к Seal
 
 ### Scenario: SEC-S7-04 — ACL editor без can_manage_acl недоступен
 - **GIVEN** editor не имеет `can_manage_acl`

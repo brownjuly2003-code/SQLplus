@@ -22,6 +22,24 @@ const messages: Record<string, string> = {
   'request.invalid': 'Запрос содержит неверные данные.',
   'draft.conflict':
     'Черновик изменён в другой сессии. Перезагрузите его перед сохранением.',
+  'seal.sort_contract_required':
+    'Задайте полный контракт сортировки и tie-breaker для всех ключевых колонок на вкладке «Колонки».',
+  'seal.invalid_sort_contract':
+    'Исправьте колонки, направление и tie-breaker в контракте сортировки на вкладке «Колонки».',
+  'seal.invalid_presentation':
+    'Исправьте вид отчёта, настройки графика или форматы на вкладке «Визуализация».',
+  'seal.preview_required':
+    'Предпросмотр отсутствует или устарел. Выполните предпросмотр перед Seal.',
+  'seal.noncanonical_sql':
+    'Сохраните SQL в редакторе и повторите предпросмотр.',
+  'seal.invalid_parameter_contract':
+    'Исправьте определения параметров на вкладке «Дизайн».',
+  'idempotency.conflict':
+    'Ключ действия уже использован с другими данными. Проверьте результат и подтвердите новое действие.',
+  'publication.incompatible_contract':
+    'Публикация отклонена: контракты связанных отчётов несовместимы. Проверьте перечисленные отчёты.',
+  'resource.conflict':
+    'Состояние отчёта изменилось. Перезагрузите актуальные данные перед новым действием.',
   'service.unavailable': 'SQLplus временно недоступен. Повторите позже.',
   'auth.csrf': 'Не удалось подтвердить сеанс. Повторите действие.',
   'common.error': 'Не удалось выполнить действие.',
@@ -101,6 +119,9 @@ export function messageFor(error: unknown, login = false) {
   else if (error.status === 503 && key === 'common.error')
     key = 'service.unavailable'
   else if (error.envelope.error_class === 'csrf') key = 'auth.csrf'
+  else if (error.envelope.error_class === 'denied') key = 'run.denied'
+  else if (error.envelope.error_class === 'idempotency_conflict')
+    key = 'idempotency.conflict'
   const trace =
     (key === 'common.error' || key === 'run.driver_error') &&
     /^[0-9a-f-]{36}$/.test(error.envelope.trace_id)
