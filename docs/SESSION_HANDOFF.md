@@ -1,8 +1,9 @@
 # SQLplus — текущая передача
 
-Обновлено 2026-10-03. S7a3 завершён: полный gate GREEN (один шаг прошёл
-со второй попытки), коммит `137ca48`. Следом TPORT1 — `3e44ecd`, gate GREEN
-без повторов. Оба в `origin/main`. Ветка `main`.
+Обновлено 2026-10-03. S7a4 завершён: полный gate GREEN без повторов, коммит
+`22fbad9`. Перед ним TPORT1 — `3e44ecd` (gate GREEN без повторов) и S7a3 —
+`137ca48` (один шаг gate прошёл со второй попытки). Всё в `origin/main`.
+Ветка `main`.
 
 ## S7a: состояние и продолжение
 
@@ -41,12 +42,24 @@
   Полный gate, дерево `3a1184ba23`, без повторов: 194 корневых, весь
   API-набор на iMac (1225 passed, 1 skipped), `test_loop.py` на Windows,
   127 браузерных тестов.
+- S7a4 — `22fbad9`: действие `Seal ▾` в шапке редактора (немодальное меню
+  Seal, Publish, Retire), подтверждение с примечанием, один
+  `Idempotency-Key` на подтверждённое действие, отказы сервера по-русски
+  с фокусом на месте исправления, строка статуса с опубликованной ревизией
+  и версией черновика. Retire при уже снятой публикации не открывает
+  подтверждение и ничего не отправляет.
+- Полный gate S7a4, дерево `514f40129a`, без повторов: **194 корневых,
+  весь API-набор на iMac (1225 passed, 1 skipped), `test_loop.py` на
+  Windows и 138 браузерных тестов** (11 новых в
+  `web/tests/authoring-publish.spec.ts`).
+- Ревью S7a4: Codex, два прохода; новые находки 1 → 0, максимум
+  severity 6, исправлена одна.
 - Браузерные тесты и API-набор gate выполняет на iMac через
   `.myflow/orchestrator/imac_e2e.sh`; подробности — раздел «Gate: что где
   выполняется» в [HANDOFF.md](../HANDOFF.md).
 
-Дальше по порядку: S7a4
-(диалоги seal, publish и retire), S7a5, LOC1 (локаль `assist`). Работа идёт
+Дальше по порядку: S7a5 (приёмка UX-1/UI-9 через интерфейс автора,
+скриншоты), LOC1 (локаль `assist`). Работа идёт
 через MyFlow (`/myflow_new`, состояние в `.myflow/`): писатель glm-5.3 xhigh
 (решение владельца), до сброса недельного лимита z.ai 2026-10-04 17:57 —
 запасной sol-high; ревьюер Codex (gpt-6-astra). Перед `next` сверить detail
@@ -106,6 +119,8 @@ axe-core 4.13.0, теги `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`,
 |---|---|---|
 | Login/catalog light/dark; mobile catalog dark | Пусто | Pass |
 | Palette light/dark; mobile Sheet dark | `aria-hidden-focus` / `focusable-modal-open` | Pass после явной проверки ниже |
+| Редактор автора, открытое меню `Seal ▾`, light/dark (S7a4) | `aria-valid-attr-value` / `controlsWithinPopup` на триггере | Pass после проверки «Меню» ниже |
+| Редактор автора, диалог подтверждения Seal, light/dark (S7a4) | `aria-hidden-focus` / `focusable-modal-open`; `color-contrast` / `elmPartiallyObscuring` | Pass после проверок «Диалог» ниже |
 
 При открытой модалке axe не проверяет event-driven удержание фокуса и
 возвращает incomplete для скрытого `#root` и двух focus guards Radix.
@@ -114,9 +129,31 @@ Shift+Tab через границы модалки и пробует `.focus()` 
 каждом relatedNode. Фокус остаётся внутри видимого dialog. Все прочие
 incomplete, новые checks или выход фокуса делают тест красным.
 
+Меню (S7a4, `auditMenu` в `web/tests/authoring-publish.spec.ts`). axe 4.13
+возвращает `aria-valid-attr-value` с `messageKey = controlsWithinPopup` для
+любого триггера с `aria-haspopup` и `aria-controls`, существует id или нет.
+Тест допускает только этот результат и только на триггере, затем проверяет,
+что `aria-controls` — id ровно одного элемента, видимого `role="menu"`.
+Меню немодальное (`modal={false}`): модальное меню Radix даёт нарушение
+`aria-hidden-focus`.
+
+Диалог (S7a4, `auditDialog` там же). На странице редактора Radix не скрывает
+`#root` целиком: области `aria-live` остаются доступными, остальное
+скрывается по частям (`aria-hidden="true"` и `data-aria-hidden="true"`;
+10 узлов, один related node — внутри shadow root CodeMirror). Тест допускает
+`focusable-modal-open` только на таких узлах вне диалога, перебирает Tab и
+Shift+Tab и пробует `.focus()` на каждом узле. `color-contrast` /
+`elmPartiallyObscuring` относится к описанию диалога, перенесённому на две
+строки: строки лежат над разными элементами страницы. Тест проверяет, что
+поверхность диалога непрозрачна (opacity 1, фонового изображения нет,
+alpha 255), затем скрывает страницу под диалогом (`visibility: hidden` на
+`#root`) и повторяет аудит по `[role="dialog"]`: нарушений и incomplete
+нет, описание проходит `color-contrast` (6,57:1 в светлой теме, 7,81:1 в
+тёмной; порог 4,5:1). Любой другой incomplete делает тест красным.
+
 ## Следующий атомарный этап
 
-Следующий этап — S7a4, затем S7a5 и LOC1 (раздел выше).
+Следующий этап — S7a5, затем LOC1 (раздел выше).
 ×1M и приёмочные замеры на iMac остаются S13/S15, их показатели не проверены. Cap 500; пользователь
 задаёт действующий бюджет проверок в AGENTS.md. Drill/export/admin позднее, `/ask` скрыт.
 Production deployment не настроен: CSP/HSTS доказаны на Vite preview;
@@ -127,6 +164,6 @@ Node 24.21.0 в `.tools/node-v24.21.0-win-x64`. Fixture создаёт и уда
 guarded `sqlplus_test_*`, Northwind читает через `northwind_ro`. При аварии — из `web/`
 `node scripts/e2e-api.mjs --cleanup`. API и браузерные тесты запускать
 последовательно. В S6b Grok, MyFlow, агенты, push и deploy не использовались;
-S7a1 завершён Codex через сохранённый legacy gate. S7a2 и S7a3 прошли через
-MyFlow; коммиты S7a1 и S7a2 отправлены в `origin/main` 2026-10-02, S7a3 —
-2026-10-03; deploy не выполнялся.
+S7a1 завершён Codex через сохранённый legacy gate. S7a2, S7a3 и S7a4 прошли
+через MyFlow; коммиты S7a1 и S7a2 отправлены в `origin/main` 2026-10-02,
+S7a3, TPORT1 и S7a4 — 2026-10-03; deploy не выполнялся.
