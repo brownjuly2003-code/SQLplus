@@ -1,9 +1,9 @@
 # SQLplus — текущая передача
 
-Обновлено 2026-10-03. S7a4 завершён: полный gate GREEN без повторов, коммит
-`22fbad9`. Перед ним TPORT1 — `3e44ecd` (gate GREEN без повторов) и S7a3 —
-`137ca48` (один шаг gate прошёл со второй попытки). Всё в `origin/main`.
-Ветка `main`.
+Обновлено 2026-10-04. S7a завершён: последний слайс S7a5 — коммит `65cf8d2`,
+полный gate GREEN без повторов. Перед ним S7a4 — `22fbad9` и TPORT1 —
+`3e44ecd` (оба gate GREEN без повторов), S7a3 — `137ca48` (один шаг gate
+прошёл со второй попытки). Всё в `origin/main`. Ветка `main`.
 
 ## S7a: состояние и продолжение
 
@@ -57,8 +57,7 @@
 - Браузерные тесты и API-набор gate выполняет на iMac через
   `.myflow/orchestrator/imac_e2e.sh`; подробности — раздел «Gate: что где
   выполняется» в [HANDOFF.md](../HANDOFF.md).
-
-- S7a5 завершён: `web/tests/authoring-acceptance.spec.ts` доказывает UX-1/UI-9.
+- S7a5 — `65cf8d2`: `web/tests/authoring-acceptance.spec.ts` доказывает UX-1/UI-9.
   Создание REF-3 → REF-2 → REF-1
   с `_ui` slug на conn_nw в Northwind идёт через UI без связей;
   API пишет только ACL в отдельной сессии. Viewer проверяет каталог,
@@ -73,7 +72,15 @@
   и перезаписываются только с `SQLPLUS_UPDATE_SCREENSHOTS=1` через S7a0 helper.
 - Viewport-тест `web/tests/report-integration.spec.ts` задаёт позицию через
   `scrollTopUntil` (`web/tests/grid-scroll.ts`): одиночное присваивание терялось,
-  пока полоса прокрутки AG Grid оставалась скрытой.
+  пока полоса прокрутки AG Grid оставалась скрытой. Стресс на iMac,
+  12 повторов на одном дереве: 8 падений до правки, 0 после.
+- Полный gate S7a5, дерево `4ad8e81c40`, без повторов: **194 корневых,
+  весь API-набор на iMac (1225 passed, 1 skipped), `test_loop.py` на
+  Windows и 144 браузерных теста** (6 новых в
+  `web/tests/authoring-acceptance.spec.ts`).
+- Ревью S7a5: Codex, один проход; одна находка severity 4 (изменён
+  существующий тест вопреки правилам слайса) отклонена: оба файла были
+  разрешены `scope allow` до правки, причина гонки измерена.
 
 Дальше: LOC1 (локаль `assist`), затем S7b
 (связи, ACL, история). Работа идёт
