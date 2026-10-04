@@ -286,6 +286,101 @@ DATA="$HOME/Library/Application Support/Postgres/var-16-sqlplus"
 - `initcluster.ps1` пишет `postgresql.conf` с UTF-8 BOM; postgres 16 отвергает файл (`syntax error ... line 1`). `install_pg_windows.ps1` снимает BOM перед стартом службы.
 - Если служба уже есть, скрипт только поднимает её в Running. Пароли, `pg_hba` и `postgresql.conf` не трогает. Нет postgres в pgpass — ERROR (восстановить строки или переустановить сознательно), без сброса пароля. На первой установке pgpass пишется до запуска установщика.
 
+## ICU locale for assist
+
+`assist` создаётся с `LOCALE_PROVIDER icu ICU_LOCALE 'und' LOCALE 'C'
+TEMPLATE template0 ENCODING 'UTF8'`, OWNER `assist_app`. Это обеспечивает
+Unicode case-insensitive поиск, уникальность login/connection/extension names
+и единый порядок каталога на Windows и macOS. API и browser tests задают
+ту же локаль явно в `api/tests/pgutil.py`. PostgreSQL 16 должен иметь ICU
+(EDB и Postgres.app включают `und-x-icu`). Northwind* остаются libc `C`.
+`verify_env.py` читает `pg_database` и требует provider `i`, ICU locale `und`;
+повторный запуск idempotent `pg_init.sql` не мигрирует существующую базу.
+
+Locale provider существующей базы нельзя изменить на месте. Перед операцией
+остановите API и другие клиенты assist. Команды ниже выполняет оператор из
+корня репозитория; authentication суперпользователя — через pgpass.
+На Windows `psql`, `pg_dump`, `pg_restore` находятся в
+`C:\Program Files\PostgreSQL\16\bin` и могут отсутствовать в PATH. Перед
+первой командой добавьте каталог в начало PATH текущей PowerShell session:
+
+```powershell
+$env:PATH = 'C:\Program Files\PostgreSQL\16\bin;' + $env:PATH
+```
+
+На macOS binaries находятся в `/Applications/Postgres.app/Contents/Versions/16/bin`
+(при установке в домашний каталог — `~/Applications/Postgres.app/Contents/Versions/16/bin`),
+как в разделе «### iMac …» выше; добавьте соответствующий каталог в PATH
+текущей session. Здесь порт 5432; для отдельного кластера iMac замените его
+на 5433 во всех командах.
+
+### Пустая assist: пересоздание
+
+Пустая `assist` — обычное состояние разработчика: schema живёт в throwaway
+test databases. Убедитесь, что данных для сохранения нет, затем выполните
+три шага:
+
+1. Удалите только assist. Команда завершается ошибкой, пока к базе подключён
+   клиент, поэтому сначала остановите API и другие клиенты:
+
+   ```text
+   psql -X -h localhost -p 5432 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE assist;"
+   ```
+
+2. Выполните шаг «роли и базы» раздела «## Как запускать» для своей платформы:
+   «### Windows …» или «### iMac …». Приведённый там Python launcher читает
+   пароли из pgpass и запускает `env/pg_init.sql`, который создаёт assist
+   заново с ICU locale. Скрипт идемпотентен: существующие роли, базы
+   `northwind*` и их grants сохраняются, пароли ролей остаются равными
+   значениям из pgpass.
+
+3. Запустите проверку:
+
+   ```powershell
+   python env/verify_env.py
+   ```
+
+   На iMac из `~/sqlplus_env`: `python3 verify_env.py --port 5433`.
+   Строка `PASS assist_icu_locale` подтверждает результат.
+
+### Assist с данными: dump, новая ICU база, restore
+
+PowerShell 5.1; backup хранится в OS temp. Не продолжайте после ненулевого
+exit code любой команды. После остановки клиентов сделайте dump, сохраните
+исходную базу под именем `assist_libc_backup`, создайте новую assist и
+восстановите данные. Имя backup должно быть свободным.
+
+```powershell
+$localeBackup = Join-Path ([System.IO.Path]::GetTempPath()) 'assist-loc1.dump'
+pg_dump -h localhost -p 5432 -U postgres -d assist --format=custom --file=$localeBackup
+psql -X -h localhost -p 5432 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "ALTER DATABASE assist RENAME TO assist_libc_backup;"
+psql -X -h localhost -p 5432 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE assist OWNER assist_app ENCODING 'UTF8' LOCALE_PROVIDER icu ICU_LOCALE 'und' LOCALE 'C' TEMPLATE template0;"
+pg_restore -h localhost -p 5432 -U postgres -d assist --exit-on-error $localeBackup
+python env/verify_env.py
+```
+
+На macOS выполните те же PostgreSQL команды, задав файл backup как
+`localeBackup="${TMPDIR:-/tmp}/assist-loc1.dump"` и используя
+`--file="$localeBackup"` / `"$localeBackup"`. Сохраняйте старую базу и dump
+до проверки schema, данных, ACL, поиска и приложения. Restore может выявить
+старые дубликаты кириллических login/имён: unique index новой ICU базы
+откажется их принять; согласуйте исправление данных до переключения клиентов.
+При ошибке не запускайте API на частично восстановленной базе.
+
+### Обновление ICU
+
+После обновления библиотеки ICU PostgreSQL может предупредить о mismatch
+collation version. Для assist сначала перестройте зависимые индексы, затем
+обновите записанную версию default collation (один REFRESH индексы не чинит):
+
+```text
+psql -X -h localhost -p 5432 -U postgres -d assist -v ON_ERROR_STOP=1 -c "REINDEX DATABASE assist;"
+psql -X -h localhost -p 5432 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "ALTER DATABASE assist REFRESH COLLATION VERSION;"
+```
+
+Если используются дополнительные именованные ICU collations, перестройте
+зависящие от них объекты и выполните `ALTER COLLATION ... REFRESH VERSION`.
+
 ## Прогон verify_env.py — Windows
 
 Дата: **2026-09-11** (ремонт 2). Команда: `python env/verify_env.py` (после `install_pg_windows.ps1` + `pg_init.sql` + `pg_grants_northwind.sql`).

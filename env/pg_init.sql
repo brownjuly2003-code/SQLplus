@@ -51,8 +51,9 @@ ALTER ROLE northwind_ro WITH
   PASSWORD :'ro_pw';
 
 SELECT format(
-  'CREATE DATABASE assist OWNER assist_app ENCODING %L LOCALE %L TEMPLATE template0',
+  'CREATE DATABASE assist OWNER assist_app ENCODING %L LOCALE_PROVIDER icu ICU_LOCALE %L LOCALE %L TEMPLATE template0',
   'UTF8',
+  'und',
   'C'
 )
 WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'assist')

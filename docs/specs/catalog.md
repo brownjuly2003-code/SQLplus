@@ -1,5 +1,18 @@
 # Capability: catalog
 
+## Requirement: Unicode search и порядок независимы от локали платформы
+База assist и тестовые базы SHALL использовать PostgreSQL 16 ICU `und`
+(`LOCALE_PROVIDER icu ICU_LOCALE 'und' LOCALE 'C' TEMPLATE template0`).
+Каталог и `Ctrl+K` SHALL искать case-insensitive по slug, title и description
+для латиницы и кириллицы на каждой платформе. Порядок SHALL определяться
+ICU Unicode collation по `lower(folder), lower(title), id`; signed cursor
+SHALL продолжать тот же порядок без пропусков и дублей.
+
+### Scenario: LOC1 — кириллица в search и Unicode порядке
+- **GIVEN** доступны reports в одной папке с titles «операции», «Продажи по месяцам», «сводки», «Январь»
+- **WHEN** пользователь ищет «продажи» и «ПРОДАЖИ» в каталоге или палитре, затем проходит каталог с cursor
+- **THEN** оба search находят «Продажи по месяцам»; порядок страниц — «операции» < «Продажи по месяцам» < «сводки» < «Январь» без дублей и пропусков; target connection не открывается
+
 ## Requirement: viewer видит только published в каталоге и палитре
 Каталог и `Ctrl+K` SHALL отдавать viewer только published reports. Draft, retired и чужой unpublished SHALL NOT появляться в `Page<ReportCard>` и в палитре. Direct draft metadata без `can_edit` SHALL давать HTTP 403 и `error_class=denied` (`docs/ACCEPTANCE.md` UX-2; `docs/API.md` Catalog; `docs/SCREENS.md` §1).
 

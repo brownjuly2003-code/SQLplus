@@ -75,6 +75,11 @@ explicit `ConnectionAdmin` allowlist and never expose a secret payload,
 envelope component, plaintext or `env_var`. Test and audit work for inactive
 connections without a pool lease; audit stores precisely its returned object.
 
+### Scenario: LOC1 — имя, отличающееся только регистром кириллицы, даёт 409
+- **GIVEN** connections named «Продажи» and «Другое» and an authenticated admin
+- **WHEN** the admin PATCHes the second connection's name to «продажи»
+- **THEN** the response is HTTP `409` with `error_class=conflict` and `details.message_key=resource.conflict`; both names remain unchanged, no target connection is opened, and the unique index rejects a direct insert named «продажи» with `UniqueViolation`
+
 ### Scenario: PATCH меняет committed row без stale audit или stale pool
 - **GIVEN** existing connection, live target pool and a name conflict control
 - **WHEN** admin PATCHes a target/credential field, disables the connection, or

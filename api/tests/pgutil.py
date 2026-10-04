@@ -96,7 +96,10 @@ def throwaway_database(admin_url: str) -> Iterator[str]:
         raise RuntimeError("generated database name failed the sqlplus_test_ guard")
     conn = psycopg.connect(admin_url, autocommit=True, connect_timeout=3)
     try:
-        conn.execute(f"CREATE DATABASE \"{name}\" TEMPLATE template0 ENCODING 'UTF8'")
+        conn.execute(
+            f"CREATE DATABASE \"{name}\" LOCALE_PROVIDER icu ICU_LOCALE 'und' "
+            "LOCALE 'C' TEMPLATE template0 ENCODING 'UTF8'"
+        )
         try:
             yield database_url(admin_url, name)
         finally:

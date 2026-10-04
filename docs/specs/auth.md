@@ -11,6 +11,11 @@
 ## Requirement: login выдаёт новые session и CSRF secrets
 Успешный login SHALL создавать новые session и CSRF secrets из CSPRNG и SHALL NOT переиспользовать предъявленную cookie. В `session` SHALL храниться только 32-byte SHA-256 (`token_hash`, `csrf_hash`). Idle TTL SHALL быть 30 минут, absolute TTL — 12 часов; `expires_at` SHALL NOT сдвигаться (`docs/SECURITY.md` §5.2, SI-10; `docs/DATA_MODEL.md` Identity).
 
+### Scenario: LOC1 — вход с кириллическим login в другом регистре
+- **GIVEN** active user создан с login «Пользователь» и известным паролем
+- **WHEN** выполняют `POST /api/v1/auth/login` с тем же паролем и login «пользователь», затем «ПОЛЬЗОВАТЕЛЬ»
+- **THEN** каждый запрос даёт HTTP 200 и session cookie
+
 ### Scenario: SEC-S2B-01 / SI-10 — login не принимает attacker-fixed cookie
 - **GIVEN** browser предъявляет attacker-fixed cookie; harness захватывает выданные session и CSRF secrets
 - **WHEN** выполняют успешный login, затем `GET /api/v1/auth/csrf` и `GET /api/v1/auth/me` с новой и со старой cookie
@@ -95,6 +100,11 @@ Reset-mode `/login#reset_token=…` SHALL сразу очищать fragment и 
 
 ## Requirement: операторский CLI — admin create, reset-link, revoke-all
 `sqlplus admin create --login L --display-name N` SHALL создавать активного `admin`: пароль читается с `--password-stdin` как bytes и декодируется strict UTF-8 (невалидный UTF-8 — ненулевой exit с сообщением об этом; читается не более 4 × 1024 + 2 bytes, более длинный ввод — ошибка policy без дочитывания; ровно один завершающий `\n` или `\r\n` отбрасывается, одиночный `\r` и второй terminator остаются частью пароля) или из интерактивного prompt с вводом дважды, никогда из argv; применяется единая password policy. Проверки имён SHALL NOT быть мягче DDL: login 1..128 characters и display name 1..256 characters, оба без окружающих пробелов, так что CHECK violation не превращается в общую строку ошибки. Существующий case-insensitive login — в том числе проигранная гонка на `app_user_login_ci_uq` — завершает команду ненулевым code с тем же сообщением «login already exists», ничего не создавая. `sqlplus admin reset-link --login L [--expires-in-seconds N]` SHALL печатать только `reset_url` и `expires_at` (RFC 3339, равный expiry token); `reset_url` = `SQLPLUS_PUBLIC_ORIGIN` + `/login#reset_token=<URL-encoded token>`; ссылка — ожидаемый output команды и не логируется. `sqlplus sessions revoke-all` SHALL в одной transaction сначала блокировать все строки `app_user` (`SELECT id FROM app_user ORDER BY id FOR UPDATE`, тот же порядок блокировок: user row, затем session rows), затем отзывать каждую session с `revoked_at IS NULL`, включая истёкшие, и печатать только число отозванных rows. Каждый путь отзыва (CLI, logout, logout-all и `revoke_user_sessions`, отзыв предъявленной cookie при login) SHALL писать `revoked_at = greatest(now, created_at)`, чтобы часы, отстающие от часов создавшего row хоста, не нарушали `session_time_order_ck`. CLI использует sync psycopg с `SQLPLUS_DATABASE_URL`; успех — exit 0; любая ошибка — ненулевой exit и одна строка stderr; ошибка аргументов (неизвестная option или subcommand, неверное целое, отсутствующий обязательный аргумент — на верхнем уровне и в каждой subcommand) SHALL давать exit 2 и одну строку stderr без значений из argv, `--help` работает как обычно; пароль (stdin и prompt), `--login` и `--display-name` SHALL подчиняться тому же правилу текста, что HTTP strict JSON (одна функция `is_contract_text`: без U+0000, кодируемы в UTF-8), нарушение — ненулевой exit с одной строкой, называющей аргумент, но не значение, ничего не создаётся; недоступная `assist` DB (сбой подключения) — одна строка о недоступности базы без DSN, host и текста driver, а ошибка driver после подключения (deadlock, lock timeout, cancel) — общая строка `<command> failed`; пароль, hash, token, key и DSN SHALL NOT появляться ни в одном output (`docs/SECURITY.md` SI-16, §7.1; `docs/API.md` «Users»).
+
+### Scenario: LOC1 — login, отличающийся только регистром кириллицы, отклоняется
+- **GIVEN** существует user с login «Пользователь»
+- **WHEN** выполняют `sqlplus admin create --login пользователь --display-name LOC1 --password-stdin` с policy-совместимым паролем
+- **THEN** exit ненулевой, stdout пустой, stderr — ровно строка `sqlplus: admin create: the login already exists` с завершающим newline; в `app_user` остаётся один row; unique index отклоняет прямую вставку login «пользователь» с `UniqueViolation`
 
 ### Scenario: SEC-S2B-08 / SI-16 — CLI bootstrap, replay и global revoke
 - **GIVEN** чистая `assist`, затем созданный CLI admin с активными sessions

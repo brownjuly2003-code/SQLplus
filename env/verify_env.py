@@ -643,6 +643,29 @@ def verify(args, reporter):
             "expected 16xxxx, got %r" % version,
         )
 
+    try:
+        locale = _scalar(
+            psql,
+            host,
+            port,
+            superuser,
+            "postgres",
+            "SELECT datlocprovider::text || '|' || coalesce(daticulocale, '') "
+            "FROM pg_database WHERE datname = 'assist'",
+        )
+    except PsqlError as exc:
+        reporter.bad("assist_icu_locale", str(exc))
+    else:
+        if locale == "i|und":
+            reporter.ok("assist_icu_locale")
+        else:
+            reporter.bad(
+                "assist_icu_locale",
+                "assist requires LOCALE_PROVIDER icu ICU_LOCALE 'und'; "
+                f"got provider|ICU locale {locale!r} (empty means missing database). "
+                "See env/README.md section 'ICU locale for assist'.",
+            )
+
     probe_attempted = False
     try:
         try:

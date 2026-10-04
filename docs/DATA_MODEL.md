@@ -13,6 +13,22 @@ public в отдельной базе assist. Временные зоны хра
 `app_user.password_hash` — как Argon2id encoded text. Сырые session/CSRF-токены,
 passwords и секреты в базу не попадают.
 
+## Локаль базы assist
+
+База создаётся командой `CREATE DATABASE assist OWNER assist_app ENCODING 'UTF8'
+LOCALE_PROVIDER icu ICU_LOCALE 'und' LOCALE 'C' TEMPLATE template0`.
+`env/pg_init.sql` и общий helper API/browser tests задают эту локаль явно,
+независимо от локали кластера и libc либо ICU у template0. PostgreSQL 16
+использует ICU `und` для Unicode case folding и порядка строк: `lower(login)`,
+`lower(connection.name)` и `(kind, lower(extension.name))` обеспечивают
+case-insensitive уникальность также для кириллицы; каталог упорядочен по
+`lower(folder), lower(title), id`. Для northwind* сохраняется libc `C`.
+Локаль существующей базы нельзя поменять на месте; пересоздание пустой базы
+и перенос данных через dump/restore описаны в `env/README.md`, раздел
+«ICU locale for assist». После обновления ICU предупреждение PostgreSQL о
+collation version требует перестроить зависимые индексы через REINDEX,
+затем обновить записанную версию collation.
+
 ## ER-обзор
 
 ```mermaid
