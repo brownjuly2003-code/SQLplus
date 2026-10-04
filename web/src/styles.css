@@ -1327,3 +1327,42 @@
     scroll-behavior: auto !important;
   }
 }
+/* Author links keep the ordered collection readable on narrow screens. */
+.author-links-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.author-links-table {
+  width: 100%;
+  min-width: 760px;
+  border-collapse: collapse;
+}
+.author-links-table th,
+.author-links-table td {
+  padding: 0.75rem;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.author-links-table tr:focus {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.author-link-dialog {
+  max-height: 85dvh;
+  overflow-y: auto;
+}
+.author-link-picker {
+  display: grid;
+  gap: 0.5rem;
+  max-height: 12rem;
+  overflow-y: auto;
+}
+.author-link-picker button {
+  height: auto;
+  min-height: 2.5rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  justify-content: flex-start;
+}

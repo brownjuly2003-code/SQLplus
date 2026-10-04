@@ -11,9 +11,9 @@ ECharts строит bar/line-график по уже загруженным с
 при ошибке графика. Форматирование сохраняет точность bigint/numeric.
 S6b принят: актуальные доказательства — в [передаче](../docs/SESSION_HANDOFF.md).
 
-Редактор S7a1/S7a2/S7a3/S7a4: author/admin создаёт отчёт через `/authoring/new` с безопасным выбором источника и редактирует SQL в CodeMirror 6 PostgreSQL на `/authoring/$slug`. Save и Ctrl+S отправляют SQL, параметры и presentation одним full-replacement PUT с optimistic version. Preview/Ctrl+Enter сохраняет изменения, загружает ограниченный NDJSON в AG Grid, показывает captured columns/fingerprint и читает новую version только после trailer и EOF. Значения Preview восстанавливаются из URL; SQL-ошибки отмечены в редакторе, маскирование выполняется до React state. SQL и параметры очищают устаревший результат; presentation-only правки сохраняют capture. Правки сохраняются при незавершённом запросе. Конфликт Save или Preview блокирует запись до загрузки серверной версии. Несохранённые изменения требуют подтверждения выхода; вкладки сохраняются в URL. Links/ACL — следующий этап. CodeMirror использует Shadow DOM и constructable stylesheets, сохраняя CSP `style-src 'self'` без inline style tags.
+Редактор S7a1/S7a2/S7a3/S7a4/S7b1: author/admin создаёт отчёт через `/authoring/new` с безопасным выбором источника и редактирует SQL в CodeMirror 6 PostgreSQL на `/authoring/$slug`. Save и Ctrl+S отправляют SQL, параметры, presentation и links одним full-replacement PUT с optimistic version. Preview/Ctrl+Enter сохраняет изменения, загружает ограниченный NDJSON в AG Grid, показывает captured columns/fingerprint и читает новую version только после trailer и EOF. Значения Preview восстанавливаются из URL; SQL-ошибки отмечены в редакторе, маскирование выполняется до React state. SQL и параметры очищают устаревший результат; presentation-only правки сохраняют capture. Правки сохраняются при незавершённом запросе. Конфликт Save или Preview блокирует запись до загрузки серверной версии. Несохранённые изменения требуют подтверждения выхода; вкладки сохраняются в URL. ACL — следующий этап. CodeMirror использует Shadow DOM и constructable stylesheets, сохраняя CSP `style-src 'self'` без inline style tags.
 
-Колонки редактируются в порядке capture: подписи, совместимые formats, visible/sortable/is_key и sensitivity; имена, типы и position фиксированы, link trigger показан как false. Контракт сортировки упорядочен, tie-breaker доступен только ключевой колонке; его отсутствие предупреждает о невозможности seal, но не блокирует Save. Визуализация сохраняет закрытый chart_config даже при виде «Таблица», предлагает только eligible колонки и использует общий ReportChart по строкам последнего Preview с таблицей рядом. После reload строки требуют нового Preview. Бюджеты и export_allowed находятся под параметрами Design; пустые caps используют profile defaults, числовые caps могут только ужесточать их. S7a3 проверяется `web/tests/authoring-columns.spec.ts` (real API/REF-1, WCAG/CSP и narrow layout) и focused контрактными тестами `tests/test_authoring_presentation_s7a3.py`.
+Колонки редактируются в порядке capture: подписи, совместимые formats, visible/sortable/is_key и sensitivity; имена, типы и position фиксированы, link trigger показан read-only по текущим links. Контракт сортировки упорядочен, tie-breaker доступен только ключевой колонке; его отсутствие предупреждает о невозможности seal, но не блокирует Save. Визуализация сохраняет закрытый chart_config даже при виде «Таблица», предлагает только eligible колонки и использует общий ReportChart по строкам последнего Preview с таблицей рядом. После reload строки требуют нового Preview. Бюджеты и export_allowed находятся под параметрами Design; пустые caps используют profile defaults, числовые caps могут только ужесточать их. S7a3 проверяется `web/tests/authoring-columns.spec.ts` (real API/REF-1, WCAG/CSP и narrow layout) и focused контрактными тестами `tests/test_authoring_presentation_s7a3.py`.
 
 Стек закреплён в `package.json` и `package-lock.json`: Node 24.21+, Vite 8.3.0,
 React 19.2.8, TypeScript 6.0.3 strict, Tailwind 4.3.3, shadcn/ui,
@@ -32,7 +32,23 @@ S7a4 добавляет меню Seal, Publish и Retire с подтвержде
 серверные отказы показываются с фокусом на исправлении. Заголовок показывает
 catalog status, опубликованную ревизию и draft version. Real API сценарии,
 replay и WCAG light/dark описаны в `tests/authoring-publish.spec.ts`; браузерный
-gate выполняет контроллер на iMac. Links/ACL остаются следующим этапом.
+gate выполняет контроллер на iMac. ACL остаётся следующим этапом.
+
+S7b1 реализует Links на `/authoring/$slug?tab=links`: Add/Edit/Remove,
+debounced published target picker с cursor, mapping parameters и label.
+Mapping поддерживает собственные ключи constructor/toString/**proto**.
+Сетевой отказ каталога виден с повтором даже без связей.
+Источники — только visible none columns; mode фиксирован navigate.
+Current target contract проверяется при загрузке links, открытии вкладки
+и перед Save/Seal; ошибки получают текст, фокус строки и aria-live.
+Обновление контракта сохраняет surviving mapping и запрашивает недостающий.
+Optional/default параметры не требуют mapping; self-link и разные labels
+на одном trigger разрешены. Target ids разрешаются через published catalog
+(limit 100, максимум 10 страниц). Backend и generated types не меняются.
+Real API проверки находятся в новом `tests/authoring-links.spec.ts`; браузерный
+gate на iMac остаётся обязательным. В его axe audit unreviewed incomplete
+считается ошибкой; Radix focusable-modal-open проверяется обходом фокуса и
+попытками фокусировки перечисленных фоновых узлов. Drill относится к S8.
 
 S7a5 завершён: `tests/authoring-acceptance.spec.ts` содержит 6 тестов (проверено
 `node node_modules/@playwright/test/cli.js test tests/authoring-acceptance.spec.ts --list`). Автор создаёт

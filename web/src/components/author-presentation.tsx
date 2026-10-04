@@ -49,7 +49,12 @@ const formatLabels: Record<ColumnFormat['kind'], string> = {
   datetime: 'Дата и время',
   boolean: 'Да / нет',
 }
-export function ColumnsEditor({ value, onChange, error }: Props) {
+export function ColumnsEditor({
+  value,
+  onChange,
+  error,
+  triggers = [],
+}: Props & { triggers?: string[] }) {
   const columns = value.columns
   const sort = value.sort_contract ?? []
   function update(
@@ -87,8 +92,8 @@ export function ColumnsEditor({ value, onChange, error }: Props) {
       <h2>Колонки</h2>
       <PresentationFieldError error={error} tab="columns" />
       <p className="muted text-sm">
-        Имена, типы и порядок получены из предпросмотра. Связи будут доступны на
-        следующем этапе.
+        Имена, типы и порядок получены из предпросмотра. Триггеры ссылок
+        определяются связями во вкладке «Связи».
       </p>
       <div
         className="author-columns-scroll"
@@ -243,7 +248,7 @@ export function ColumnsEditor({ value, onChange, error }: Props) {
                       <span className="sr-only">Триггер ссылки</span>
                       <input
                         type="checkbox"
-                        checked={false}
+                        checked={triggers.includes(column.name)}
                         disabled
                         readOnly
                       />

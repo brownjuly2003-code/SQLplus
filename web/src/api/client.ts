@@ -6,7 +6,7 @@ export type ReportCard = components['schemas']['ReportCard']
 export type ReportView = Omit<
   components['schemas']['ReportView'],
   'revision'
-> & { revision: Revision | null }
+> & { revision: (Revision & { param_contract_hash: string }) | null }
 export type ReportPage = components['schemas']['ReportPage']
 export type ReportFilters = {
   folder?: string

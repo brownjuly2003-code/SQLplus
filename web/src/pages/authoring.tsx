@@ -23,6 +23,13 @@ import {
 } from '@/components/parameter-fields'
 import { PreviewResult } from '@/components/preview-result'
 import { AuthorPublication } from '@/components/author-publication'
+import { AuthorLinks } from '@/components/author-links'
+import {
+  useLinkContracts,
+  linkMessages,
+  type AuthorLink,
+  type LinkIssue,
+} from '@/lib/authoring-links'
 import {
   BudgetEditor,
   ColumnsEditor,
@@ -239,13 +246,20 @@ function replacement(
   sql: string,
   parameters: Parameter[],
   presentation: Presentation,
+  links: AuthorLink[],
 ): PutDraftBody {
   return {
     version: draft.version,
     sql_text: sql,
     ...presentationBody(presentation),
     parameters,
-    links: draft.links.map(
+    columns: presentation.columns.map((column) => ({
+      ...column,
+      is_link_trigger: links.some(
+        (link) => link.trigger_column === column.name,
+      ),
+    })),
+    links: links.map(
       ({
         label,
         mapping,
@@ -309,6 +323,10 @@ export function AuthorEditorPage({
   ) => void
 }) {
   const [draft, setDraft] = useState(initialDraft)
+  const [links, setLinks] = useState(initialDraft.links)
+  const linkEdits = useRef(0)
+  const lastLinkFailure = useRef<LinkIssue | null>(null)
+  const [linkServerError, setLinkServerError] = useState(false)
   const [sql, setSql] = useState(initialDraft.sql_text)
   const [rows, setRows] = useState(() => parameterRows(initialDraft.parameters))
   const [presentation, setPresentation] = useState(() =>
@@ -356,10 +374,17 @@ export function AuthorEditorPage({
   // request started is stale once the author switches tabs mid-run.
   const latestSearch = useRef(search)
   latestSearch.current = search
+  const contracts = useLinkContracts(
+    links,
+    presentation.columns,
+    search.tab === 'links',
+    draft.version,
+  )
   const dirty =
     sql !== draft.sql_text ||
     JSON.stringify(rows) !== JSON.stringify(parameterRows(draft.parameters)) ||
-    JSON.stringify(presentation) !== JSON.stringify(presentationFrom(draft))
+    JSON.stringify(presentation) !== JSON.stringify(presentationFrom(draft)) ||
+    JSON.stringify(links) !== JSON.stringify(draft.links)
   let parameters: Parameter[] = []
   try {
     parameters = compileParameters(rows)
@@ -430,6 +455,29 @@ export function AuthorEditorPage({
     setPresentationIssue(null)
     setError(null)
   }
+  function changeLinks(next: AuthorLink[]) {
+    linkEdits.current++
+    setLinks(next)
+    setLinkServerError(false)
+    setError(null)
+  }
+  function linkFailure(issue: LinkIssue) {
+    lastLinkFailure.current = issue
+    if (latestSearch.current.tab !== 'links')
+      onNavigate((previous) => ({ ...previous, tab: 'links' }))
+    setFocusTarget(`author-link-${issue.index}`)
+    setAnnouncement(linkMessages[issue.key])
+  }
+  async function checkLinks() {
+    if (!links.length) return true
+    const issues = await contracts.check()
+    if (issues === null) return false
+    if (issues[0]) {
+      linkFailure(issues[0])
+      return false
+    }
+    return true
+  }
   function invalidRequestFocus(details: Record<string, unknown>) {
     const location = details.field ?? details.loc
     const path =
@@ -440,6 +488,18 @@ export function AuthorEditorPage({
           : []
     if (path[0] === 'body') path.shift()
     const [group, index, key] = path
+    if (
+      group === 'links' ||
+      details.message_key === 'invalid_link_source' ||
+      (!path.length && links.length)
+    ) {
+      setLinkServerError(true)
+      linkFailure({
+        index: Number.isInteger(Number(index)) ? Number(index) : 0,
+        key: 'invalid_link_source',
+      })
+      return
+    }
     const columnIndex = presentation.columns.findIndex(
       (c) => c.name === (details.column ?? details.name),
     )
@@ -556,6 +616,10 @@ export function AuthorEditorPage({
       (previewing.current && !forPreview)
     )
       return null
+    if (contracts.issues[0] && contracts.issues[0].key !== 'links.checking') {
+      linkFailure(contracts.issues[0])
+      return null
+    }
     let parameters: Parameter[]
     try {
       parameters = compileParameters(rows)
@@ -576,13 +640,27 @@ export function AuthorEditorPage({
     const submitted = sql
     const submittedRows = JSON.stringify(rows)
     const submittedPresentation = JSON.stringify(presentation)
+    const submittedLinks = JSON.stringify(links)
+    const linkGeneration = linkEdits.current
+    const presentationGeneration = presentationEdits.current
     const generation = edits.current
     try {
+      if (
+        !(await checkLinks()) ||
+        linkGeneration !== linkEdits.current ||
+        presentationGeneration !== presentationEdits.current ||
+        generation !== edits.current
+      )
+        return null
       const saved = await api.saveDraft(
         slug,
-        replacement(draft, submitted, parameters, presentation),
+        replacement(draft, submitted, parameters, presentation, links),
       )
       setDraft(saved)
+      setLinks((current) =>
+        JSON.stringify(current) === submittedLinks ? saved.links : current,
+      )
+      setLinkServerError(false)
       // Preserve edits made while the request was in flight.
       setSql((current) => (current === submitted ? saved.sql_text : current))
       setRows((current) =>
@@ -698,6 +776,11 @@ export function AuthorEditorPage({
       if (generation === edits.current) {
         setSql(next.sql_text)
         setRows(parameterRows(next.parameters))
+        setLinks((current) =>
+          JSON.stringify(current) === JSON.stringify(source.links)
+            ? next.links
+            : current,
+        )
         setPresentation((current) =>
           presentationGeneration === presentationEdits.current
             ? presentationFrom(next)
@@ -822,6 +905,10 @@ export function AuthorEditorPage({
             dirty={dirty}
             busy={pending || previewPending || conflicted}
             onBusy={setPublicationBusy}
+            onBeforeSeal={checkLinks}
+            onSealBlocked={() => {
+              if (lastLinkFailure.current) linkFailure(lastLinkFailure.current)
+            }}
             onDraft={(next) => {
               if (next.version !== draft.version) {
                 setConflicted(true)
@@ -833,7 +920,7 @@ export function AuthorEditorPage({
               }
             }}
             onAnnounce={setAnnouncement}
-            onFailure={(error, action) => {
+            onFailure={async (error, action) => {
               if (!(error instanceof ApiError)) {
                 setError(error)
                 return
@@ -844,6 +931,22 @@ export function AuthorEditorPage({
                 action === 'seal' &&
                 error.envelope.error_class === 'conflict'
               ) {
+                if (key === 'resource.conflict') {
+                  try {
+                    const fresh = await api.draft(slug)
+                    const issues = await contracts.check(
+                      fresh.links,
+                      fresh.columns,
+                    )
+                    if (issues?.[0]) {
+                      setError(error)
+                      linkFailure(issues[0])
+                      return
+                    }
+                  } catch (refreshError) {
+                    setError(refreshError)
+                  }
+                }
                 setConflicted(true)
                 setConflictKey('draft.conflict')
                 void loadConflict()
@@ -945,6 +1048,13 @@ export function AuthorEditorPage({
           {tabs.map(([id, label]) => (
             <TabsTrigger key={id} value={id} data-tab={id}>
               {label}
+              {id === 'links' &&
+              (linkServerError ||
+                contracts.issues.some(
+                  (issue) => issue.key !== 'links.checking',
+                ))
+                ? ' — есть ошибки'
+                : ''}
             </TabsTrigger>
           ))}
         </TabsList>
@@ -1046,6 +1156,7 @@ export function AuthorEditorPage({
           <FocusField target={focusTarget} onFocused={setFocusTarget} />
           {captured ? (
             <ColumnsEditor
+              triggers={links.map((link) => link.trigger_column)}
               value={presentation}
               onChange={changePresentation}
               error={presentationIssue}
@@ -1073,8 +1184,32 @@ export function AuthorEditorPage({
             onInvalid={presentationFailure}
           />
         </TabsContent>
+        <TabsContent
+          value="links"
+          data-author-panel="links"
+          className="py-6 min-w-0"
+        >
+          <AuthorLinks
+            links={links}
+            columns={presentation.columns}
+            captured={!!captured}
+            targets={contracts.targets}
+            issues={contracts.issues}
+            catalog={contracts.catalog}
+            catalogLoaded={contracts.catalogLoaded}
+            catalogFailed={contracts.catalogFailed}
+            cursor={contracts.cursor}
+            checking={contracts.pending}
+            checked={contracts.checked}
+            serverError={linkServerError}
+            onChange={changeLinks}
+            onTarget={contracts.remember}
+            onCheck={() => void contracts.check()}
+          />
+          <FocusField target={focusTarget} onFocused={setFocusTarget} />
+        </TabsContent>
         {tabs
-          .filter(([id]) => id === 'links' || id === 'acl')
+          .filter(([id]) => id === 'acl')
           .map(([id, label]) => (
             <TabsContent
               key={id}
@@ -1133,6 +1268,8 @@ export function AuthorEditorPage({
               onClick={() => {
                 if (server) {
                   setDraft(server)
+                  setLinks(server.links)
+                  setLinkServerError(false)
                   setSql(server.sql_text)
                   setRows(parameterRows(server.parameters))
                   setPresentation(presentationFrom(server))

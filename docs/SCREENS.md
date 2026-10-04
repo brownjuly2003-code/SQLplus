@@ -191,6 +191,21 @@ driver или provider message. `details.message_key` из API выбирает 
 | `output_alias_required` | «Задайте явное имя каждой колонки результата.» |
 | `invalid_sort_contract` | «Сортировка ссылается на отсутствующую колонку.» |
 | `invalid_link_source` | «Проверьте колонки, используемые в связях.» |
+| `links.source_invalid` | «Колонка-триггер или колонка-источник параметра отсутствует, скрыта или содержит чувствительные данные.» |
+| `links.unavailable` | «Цель не опубликована или недоступна этому автору.» |
+| `links.contract_changed` | «Контракт параметров цели изменился. Обновите контракт связи.» |
+| `links.mapping_invalid` | «Проверьте параметры цели: имя параметра неизвестно или обязательный параметр не связан с колонкой.» |
+| `links.check_failed` | «Не удалось проверить контракты связей. Повторите проверку.» |
+| `links.catalog_failed` | «Не удалось загрузить опубликованные цели. Повторите проверку.» |
+| `links.checking` | «Проверка контрактов связей…» |
+| `links.checked` | «Контракты связей проверены.» |
+| `links.trigger_required` | «Выберите видимую колонку без чувствительных данных.» |
+| `links.target_required` | «Выберите опубликованную цель.» |
+| `links.required_mapping` | «Обязательный параметр без значения по умолчанию нужно связать с колонкой.» |
+| `links.mapping_required` | «Свяжите хотя бы один параметр цели с колонкой.» |
+| `links.label_invalid` | «Введите подпись связи длиной от 1 до 256 символов.» |
+| `links.duplicate` | «Связь с этой колонкой, целью и подписью уже существует.» |
+| `links.empty` | «Связей пока нет. Добавьте переход к опубликованному отчёту.» |
 | `preview.key_columns_not_unique` | «В предпросмотре есть повторяющиеся значения ключевых колонок.» |
 | `draft.conflict` | «Черновик изменён в другой сессии. Перезагрузите его перед сохранением.» |
 | `seal.sort_contract_required` | «Задайте полный контракт сортировки и tie-breaker для всех ключевых колонок на вкладке „Колонки“.» |
@@ -461,6 +476,42 @@ active tab. CodeMirror доступен как textbox с label. Validation focu
 | `GET /api/v1/reports/{slug}/acl` | Lazy load вкладки ACL при `can_manage_acl` |
 | `GET /api/v1/reports/{slug}/acl/principals` | Debounced active-user picker внутри ACL tab |
 | `PUT /api/v1/reports/{slug}/acl` | Подтверждённая полная замена ACL; 409 не меняет локальную source of truth |
+
+S7b1: `/authoring/$slug?tab=links` показывает ordered links с trigger label/name,
+target title/slug, mapping «параметр ← колонка», label и Add/Edit/Remove.
+Без capture — `draft.empty_columns`; при пустом списке — `links.empty`.
+Форма предлагает для trigger/mapping только visible columns с sensitivity none.
+Target picker получает первую страницу при первом открытии вкладки, поиск
+debounced (300 мс), «Показать ещё» использует cursor. Выбор цели читает GET report
+и её текущие parameters/hash; mode всегда navigate. Нужен непустой mapping;
+required parameter без default требует source. Label — 1..256 characters после
+trim; duplicate (trigger, target id, label) отклоняется. Ошибки формы связаны
+с полями через aria-describedby и фокусируют первое неверное.
+
+Существующие target ids разрешаются через published catalog: limit 100, до
+10 страниц, до нахождения всех ids. Ненайденная цель показывается с id и
+`links.unavailable`. При загрузке draft с links и каждом открытии вкладки
+проверяются current published target/hash, имена и обязательность parameters,
+а source eligibility пересчитывается при каждом изменении Columns/Preview.
+Неуспешный сетевой check показывается отдельно от unavailable, с повтором.
+Отказ первой страницы каталога показывает `links.catalog_failed` и повтор даже
+без связей; picker не объявляет каталог пустым, пока он не загружен.
+Ошибка — текст в строке таблицы; tab label содержит «есть ошибки».
+«Обновить контракт» повторно читает цель, оставляет mapping для сохранившихся
+parameters и открывает форму с новым hash для заполнения недостающих.
+
+Links входят в общий Save/Ctrl+S и optimistic conflict flow. PUT не содержит
+link_id; is_link_trigger вычисляется ровно по текущим links, без ручного выбора.
+При ошибке Save/Seal не отправляют запись, переходят на Links, фокусируют первую
+ошибочную строку и объявляют причину через aria-live. Перед Save и открытием/
+подтверждением Seal выполняется актуальный check. PUT 400 для links показывает
+invalid_link_source; серверный 400 без field при наличии links также предлагает
+проверить источники (API не раскрывает причину body validation).
+Seal resource.conflict читает draft и проверяет цели снова: несовместимая link
+открывает Links; иначе применяется прежний draft conflict dialog. Отказы
+sort/preview/presentation/SQL/permissions сохраняют свои сообщения и focus.
+На narrow viewport таблица links имеет собственную горизонтальную прокрутку.
+Drill и kind=drill относятся к S8.
 
 После SQL/parameter/column-shape change UI очищает captured preview state,
 пока сервер не вернёт новый draft/preview. Preview `truncated` — честное

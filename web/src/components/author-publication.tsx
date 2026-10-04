@@ -33,6 +33,8 @@ export function AuthorPublication({
   onFailure,
   onAnnounce,
   onBusy,
+  onBeforeSeal,
+  onSealBlocked,
 }: {
   slug: string
   draft: EditorDraft
@@ -42,6 +44,8 @@ export function AuthorPublication({
   onFailure: (error: unknown, action: PublicationAction) => void
   onAnnounce: (text: string) => void
   onBusy: (busy: boolean) => void
+  onBeforeSeal: () => Promise<boolean>
+  onSealBlocked: () => void
 }) {
   const [report, setReport] = useState<ReportCard | null>(null)
   const [revisions, setRevisions] = useState<HistoryPage['items']>([])
@@ -58,6 +62,7 @@ export function AuthorPublication({
     null,
   )
   const opening = useRef(false)
+  const blockedSeal = useRef(false)
   const refreshedDraft = useRef<EditorDraft | null>(null)
   const dirtyRef = useRef(dirty)
   dirtyRef.current = dirty
@@ -89,14 +94,15 @@ export function AuthorPublication({
 
   async function open(next: PublicationAction) {
     if (busy || submitting.current || opening.current) return
-    if (next === 'seal' && dirty) {
-      onAnnounce('Сначала сохраните изменения перед Seal.')
-      document.querySelector<HTMLButtonElement>('[data-author-save]')?.focus()
-      return
-    }
     setError(null)
     opening.current = true
     try {
+      if (next === 'seal' && !(await onBeforeSeal())) return
+      if (next === 'seal' && dirtyRef.current) {
+        onAnnounce('Сначала сохраните изменения перед Seal.')
+        document.querySelector<HTMLButtonElement>('[data-author-save]')?.focus()
+        return
+      }
       const { report, items } = await refresh()
       if (next === 'retire' && !report.published_revision_id) {
         onAnnounce('Опубликованной ревизии нет: отчёт уже снят с публикации.')
@@ -132,9 +138,20 @@ export function AuthorPublication({
       onAnnounce('Сначала сохраните изменения перед Seal.')
       return
     }
+    submitting.current = true
+    setPending(true)
+    if (action === 'seal' && !(await onBeforeSeal())) {
+      blockedSeal.current = true
+      submitting.current = false
+      setPending(false)
+      setAction(null)
+      return
+    }
     const revisionId =
       action === 'retire' ? report?.published_revision_id : selected
     if (action !== 'seal' && !revisionId) {
+      submitting.current = false
+      setPending(false)
       setAction(null)
       onAnnounce(
         action === 'retire'
@@ -143,9 +160,7 @@ export function AuthorPublication({
       )
       return
     }
-    submitting.current = true
     confirmed.current = true
-    setPending(true)
     setError(null)
     const key = crypto.randomUUID()
     const body =
@@ -265,6 +280,10 @@ export function AuthorPublication({
           onCloseAutoFocus={(event) => {
             event.preventDefault()
             trigger.current?.focus()
+            if (blockedSeal.current) {
+              blockedSeal.current = false
+              onSealBlocked()
+            }
             if (refreshedDraft.current) {
               const next = refreshedDraft.current
               refreshedDraft.current = null

@@ -123,7 +123,7 @@ Columns SHALL показывать captured columns в исходном поря
 position не редактируются. Label SHALL содержать 1..256 Unicode characters;
 format choices SHALL соответствовать pg_type, decimals — целое 0..6 только для
 number/percent, «Нет» — null. Visible, sortable, is_key и sensitivity редактируются;
-is_link_trigger показан read-only false до S7b. До capture SHALL отображаться
+is_link_trigger показан read-only и в S7b1 вычисляется по links. До capture SHALL отображаться
 `draft.empty_columns`.
 
 Sort contract SHALL поддерживать добавление, удаление и изменение порядка.
@@ -183,7 +183,9 @@ SHALL объявлять revision number/id, возвращать фокус к 
 `seal.invalid_presentation` — во вкладку «Визуализация», отсутствующий или
 устаревший Preview — к действию Preview. SQL/parameter ошибки SHALL сохранять
 серверную позицию и переводить фокус в Design/editor. Seal `conflict` SHALL
-использовать существующий диалог загрузки актуального draft.
+использовать существующий диалог загрузки актуального draft; в S7b1
+resource.conflict сначала перечитывает draft и проверяет связи, переходя на
+Links при несовместимости цели, иначе сохраняя этот диалог.
 Изменение version при повторном чтении после успешного действия SHALL также
 открывать этот диалог после закрытия подтверждения; локальный текст и expected
 version SHALL NOT незаметно заменяться данными другой сессии.
@@ -197,3 +199,61 @@ version SHALL NOT незаметно заменяться данными дру�
 - **GIVEN** editor не имеет `can_manage_acl`
 - **WHEN** открывают и сохраняют ACL editor прямым URL и API
 - **THEN** GET/PUT дают HTTP 403 и `error_class=denied`; ACL не раскрыт и не изменён; UI `/authoring/$slug?tab=acl` показывает denied, не форму
+
+## Requirement: S7b1 — редактор связей
+Вкладка Links SHALL редактировать ordered draft.links общим Save/Ctrl+S,
+full-replacement PUT и optimistic version/conflict flow. PUT SHALL исключать
+response link_id; mode SHALL быть navigate. Trigger и mapping sources SHALL
+выбираться только из captured visible columns с sensitivity none.
+is_link_trigger SHALL быть true ровно для trigger хотя бы одной текущей связи
+и false для остальных, без ручного выбора. Duplicate tuple
+(trigger_column, target_report_id, label) SHALL отклоняться до Save; self-link
+и несколько links одного trigger с различными labels SHALL оставаться допустимыми.
+Label SHALL иметь 1..256 characters после trim. Mapping SHALL быть непустым;
+required parameter без default SHALL быть mapped; optional/default параметры
+MAY оставаться unmapped. Ошибка формы SHALL иметь aria-describedby и фокус.
+
+Target picker SHALL загружаться при первом открытии вкладки, использовать
+debounced published search и cursor. Выбор SHALL читать current GET report
+parameters/param_contract_hash. Существующие ids SHALL разрешаться по published
+catalog с limit 100 и максимум 10 страниц до нахождения всех целей. При загрузке
+draft с links и открытии вкладки SHALL проверяться published availability,
+совпадение hash, mapping keys и required без default. Отсутствующая цель SHALL
+показываться как «не опубликована или недоступна» с id. Сетевой отказ SHALL
+показывать невозможность проверки, а не утверждать отсутствие цели.
+Отказ загрузки каталога SHALL показывать `links.catalog_failed` с повтором даже
+при пустых links; picker SHALL NOT объявлять незагруженный каталог пустым.
+Missing/hidden/pii/secret trigger или source SHALL давать текстовую ошибку
+при изменении текущих columns, сохраняя link до явного исправления/удаления.
+
+«Обновить контракт» SHALL повторно читать цель, брать новый hash, оставлять
+mapping только сохранившихся parameters и запрашивать недостающий mapping.
+Пока есть ошибка link, Save и Seal SHALL NOT отправлять PUT/POST seal и SHALL
+переводить на Links с фокусом первой ошибочной строки и aria-live reason;
+название вкладки SHALL содержать текст ошибки. Seal SHALL перепроверять links
+перед подтверждённой записью. PUT 400 invalid_request для links SHALL показывать
+invalid_link_source. Seal 409 conflict/resource.conflict SHALL перечитать draft
+и проверить current targets: несовместимость SHALL открывать Links, иначе SHALL
+сохранять S7a4 conflict dialog. Порядок server seal validation и остальные
+S7a4 refusals SHALL NOT ослабляться. Drill остаётся S8.
+
+### Scenario: S7b1 — flags, duplicate и eligibility
+- **GIVEN** captured visible none trigger, hidden/pii/secret sources и published target
+- **WHEN** создают две links одного trigger с разными labels, пытаются повторить tuple, затем удаляют последнюю link; отдельно скрывают используемую source без удаления
+- **THEN** допустимые links сохраняются ordered; duplicate получает field error; flags следуют links; hidden/pii/secret отсутствуют в choices; скрытие сохраняет link с текстовой ошибкой и блокирует запись; forced pii PUT даёт 400 invalid_request без изменения version
+
+### Scenario: S7b1 — несовместимый target до Seal и обновление контракта
+- **GIVEN** сохранённая link с hash опубликованной цели
+- **WHEN** цель повторно publish с другим name/type/required contract либо retired; отдельно mapping содержит неизвестное имя или не заполняет required без default
+- **THEN** current check показывает текстовую ошибку в таблице; Save/Seal не отправляют запись и фокусируют link на Links; обновление контракта сохраняет surviving mapping, требует missing required mapping и после общего Save позволяет Seal
+
+### Scenario: S7b1 — server refusal не заменяется успехом
+- **GIVEN/WHEN/THEN** при пустых links первая загрузка каталога завершается сетевым отказом; UI показывает links.catalog_failed с повтором, не сообщает отсутствие целей; после успешного повтора создание связи доступно
+- **GIVEN** локальный check прошёл, но PUT отказал с link invalid_request либо target retired между check и POST seal
+- **WHEN** API возвращает 400 invalid_request или 409 conflict/resource.conflict
+- **THEN** 400 показывает invalid_link_source на Links; 409 перечитывает draft/targets и фокусирует несовместимую link; при совместимых links остаётся прежний conflict dialog; sort/preview/presentation/SQL/permissions refusals сохраняются
+
+### Scenario: S7b1 — FALSE-REJECT CONTROL
+- **GIVEN** два target parameters, один mapped, другой optional или required с default; отдельно неизменившиеся target contract и captured columns
+- **WHEN** Save/Seal, reload и новый Preview тех же columns; отдельно self-link и две links одного trigger с различными labels
+- **THEN** допустимые links сохраняются и Seal создаёт revision с target hash; reload/Preview не показывают ложной ошибки; self-link и разные labels не запрещаются UI
