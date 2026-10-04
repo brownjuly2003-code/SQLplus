@@ -16,3 +16,21 @@ export async function scrollBottomUntil(page: Page, reached: Locator) {
     await expect(reached).toBeAttached({ timeout: 500 })
   }).toPass({ timeout: 15_000 })
 }
+
+/**
+ * Sets the report grid scroll position until the expected effect is observed.
+ * A single assignment can be lost while AG Grid's scrollbar is still hidden.
+ */
+export async function scrollTopUntil(
+  page: Page,
+  top: number,
+  effect: () => Promise<void>,
+) {
+  const viewport = page.locator('.ag-body-vertical-scroll-viewport')
+  await expect(async () => {
+    await viewport.evaluate((element, value) => {
+      element.scrollTop = value
+    }, top)
+    await effect()
+  }).toPass({ timeout: 15_000 })
+}

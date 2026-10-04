@@ -2,7 +2,7 @@ import { writeFile } from 'node:fs/promises'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { screenshotPath } from './screenshots'
-import { scrollBottomUntil } from './grid-scroll'
+import { scrollBottomUntil, scrollTopUntil } from './grid-scroll'
 import {
   reportSearch,
   parseSearch,
@@ -82,14 +82,9 @@ test('S6a URL: new tab, Back and reload preserve params, nulls, path and viewpor
   await expect(
     page.getByRole('columnheader', { name: 'Сумма продаж' }),
   ).toHaveAttribute('aria-sort', 'descending')
-  await page
-    .locator('.ag-body-vertical-scroll-viewport')
-    .evaluate((element) => {
-      element.scrollTop = 32 * 34
-    })
-  await expect
-    .poll(() => Number(new URL(page.url()).searchParams.get('offset')))
-    .toBe(32)
+  await scrollTopUntil(page, 32 * 34, async () => {
+    expect(Number(new URL(page.url()).searchParams.get('offset'))).toBe(32)
+  })
   const saved = page.url()
   const firstKey = await page
     .locator('[row-id="32"] [col-id="month"]')

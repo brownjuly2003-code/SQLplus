@@ -1095,6 +1095,8 @@ RPO 24 ч и RTO 2 ч (`ARCHITECTURE.md` §10, `plan.md` S14b) — эксплу�
 
 ## Журнал
 
+- 2026-10-04 — S7a завершён: `web/tests/authoring-acceptance.spec.ts` доказывает UX-1/UI-9, создавая через UI `order_lines_ui`, `orders_by_month_category_ui`, `sales_by_month_category_ui` на `conn_nw`, папка `Northwind`, без связей (§4.5). ACL viewer — единственная API-запись при подготовке; afterEach восстанавливает ACL и снимает публикации через UI Retire также после неуспешного теста, чтобы сохранить общий каталог fixtures. Проверены DoD negatives, имена и содержимое web/src, неизменность SHA-256 дерева web/ и git status. Снимки `docs/img/s7a-authoring-{light,dark,mobile}.png` находятся в docs/img и перезаписываются только с `SQLPLUS_UPDATE_SCREENSHOTS=1`. Далее LOC1, затем S7b.
+
 - 2026-09-12 — S1c: evidence S1b сохранил численные пороги. M-CANCEL теперь
   связывает run по cursor name и PID и допускает active `FETCH`; M-MEM-VIEW
   требует server wire bound до psycopg; M-SHUTDOWN принадлежит приложению и

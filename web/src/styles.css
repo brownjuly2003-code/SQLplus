@@ -153,6 +153,14 @@
   gap: 0.5rem;
   min-width: 10rem;
 }
+.author-publication {
+  display: contents;
+}
+.author-publication > p,
+.author-publication > a,
+.author-publication > [data-message-key] {
+  flex-basis: 100%;
+}
 .author-workspace {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);

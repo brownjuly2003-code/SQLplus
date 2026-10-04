@@ -1,11 +1,13 @@
 # HANDOFF — SQLplus
 
+S7a завершён 2026-10-04: S7a5 доказывает UX-1/UI-9 и DoD negatives через редактор автора; снимки — в docs/img. Актуальное состояние и порядок LOC1 → S7b — [docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md).
+
 Обновлено 2026-10-03. S7a4 завершён: Seal, Publish и Retire в редакторе автора. Коммит `22fbad9`, push сделан; полный gate GREEN без повторов: 194 корневых, API 1225 passed и 1 skipped на iMac плюс `test_loop.py` на Windows, 138 браузерных тестов. Перед ним: TPORT1 — `3e44ecd` (API-тесты берут адрес цели из admin URL, весь API-набор gate выполняет на iMac), S7a3 — `137ca48`, S7a2 — `7ba3d8a`. Актуальная передача — [docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md); архив ниже описывает прежние этапы.
 
 ## Следующий слайс
 
-Порядок: S7a5 → LOC1. Работа идёт через MyFlow: `/myflow_new продолжи` → `$MF continue` → `$MF next --new-turn --task <id>` (detail сначала сверить с HEAD).
-- S7a5 — приёмка UX-1/UI-9 через интерфейс автора: три эталонных отчёта, скриншоты, документы. Заметки оркестратора лежат в `.myflow/orchestrator/S7a5-orch-notes.md` и дописаны в detail задачи. Три PNG делает оркестратор на iMac (`imac_e2e.sh --update-screenshots`, раздел «Gate» ниже).
+Порядок после S7a5: LOC1 → S7b. Работа идёт через MyFlow: `/myflow_new продолжи` → `$MF continue` → `$MF next --new-turn --task <id>` (detail сначала сверить с HEAD).
+- S7a5 завершён: приёмка доказывает UX-1/UI-9 через три `_ui` эталона, DoD negatives, неизменность дерева web/ и выравнивание publication; cleanup через Retire/ACL сохраняет общий каталог. Снимки редактора находятся в docs/img; актуальная передача — [docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md).
 - LOC1 — регистронезависимый поиск, уникальность и порядок каталога без зависимости от локали: `assist` создана с `LOCALE 'C'`, и `lower()` сворачивает только ASCII.
 
 Писатель glm-5.3 xhigh (владелец, 2026-10-02 и 2026-10-03). Недельный лимит z.ai исчерпан до 2026-10-04 17:57 местного времени; до сброса контроллер сам переходит на sol-high (Codex, gpt-6.1-sol) и пишет `writer_fallback` в журнал. Ревьюер Codex gpt-6-astra, резерв opus-cli. Каждая команда Bash начинается с `source D:/SQLplus/.myflow/orchestrator/env.sh` (PATH, `SQLPLUS_WEB_URL`, `$MF`). Замеры ×1M и приёмочные замеры на iMac относятся к S13/S15.

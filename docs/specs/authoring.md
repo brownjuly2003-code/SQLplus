@@ -62,8 +62,8 @@ Save и preview SHALL требовать role author/admin, `can_edit` и connec
 
 ### Scenario: UX-1 — три эталона через UI, diff web/ пуст
 - **GIVEN** роль `acc_author`; дерево `web/` зафиксировано хешем относительно HEAD слайса
-- **WHEN** в `/authoring` создают `REF-3`, `REF-2`, `REF-1` по `docs/ACCEPTANCE.md` §4 без `revision_link`, делают preview, seal и publish; `acc_viewer` открывает каталог и `/r/sales_by_month_category`
-- **THEN** ни один файл под `web/` не изменён; viewer видит три title; `/r/sales_by_month_category` рендерит грид колонок §4.1, не 404 и не заглушку; seal без `sort_contract` даёт HTTP 422 и `error_class=sql_rejected` и не создаёт `report_revision`
+- **WHEN** в `/authoring` создают `REF-3`, `REF-2`, `REF-1` по `docs/ACCEPTANCE.md` §4 без `revision_link`, со slug `order_lines_ui`, `orders_by_month_category_ui`, `sales_by_month_category_ui` (§4.5), делают preview, seal и publish; `acc_viewer` открывает каталог и `/r/sales_by_month_category_ui`
+- **THEN** ни один файл под `web/` не изменён; viewer видит три title; `/r/sales_by_month_category_ui` рендерит грид колонок §4.1, не 404 и не заглушку; seal без `sort_contract` даёт HTTP 422 и `error_class=sql_rejected` и не создаёт `report_revision`
 
 ## Requirement: preview соблюдает disclosure даже для author без can_view_pii
 Author preview SHALL маскировать `secret` всегда и `pii` при отсутствии `can_view_pii`. Raw sentinel SHALL NOT попадать в editor state и logs (`docs/SECURITY.md` SI-06; `docs/EXEC_PIPELINE.md` §5).

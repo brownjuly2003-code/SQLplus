@@ -58,8 +58,25 @@
   `.myflow/orchestrator/imac_e2e.sh`; подробности — раздел «Gate: что где
   выполняется» в [HANDOFF.md](../HANDOFF.md).
 
-Дальше по порядку: S7a5 (приёмка UX-1/UI-9 через интерфейс автора,
-скриншоты), LOC1 (локаль `assist`). Работа идёт
+- S7a5 завершён: `web/tests/authoring-acceptance.spec.ts` доказывает UX-1/UI-9.
+  Создание REF-3 → REF-2 → REF-1
+  с `_ui` slug на conn_nw в Northwind идёт через UI без связей;
+  API пишет только ACL в отдельной сессии. Viewer проверяет каталог,
+  грид REF-1, chart toggle и masked ship_name REF-2. DoD negatives:
+  Seal без sort и без revision, позиция парсера, 409 второго editor
+  с SQL победителя. UI-9 проверяет имена и содержимое web/src, равенство
+  SHA-256 дерева web/ и git status до/после. afterEach восстанавливает ACL и выполняет
+  UI Retire даже после ошибки, чтобы не менять общий каталог.
+- Статус, ссылка на отчёт и ошибка publication занимают отдельные строки под
+  действиями; spec проверяет выравнивание статуса с Save на desktop/mobile.
+  Снимки `docs/img/s7a-authoring-{light,dark,mobile}.png` находятся в docs/img
+  и перезаписываются только с `SQLPLUS_UPDATE_SCREENSHOTS=1` через S7a0 helper.
+- Viewport-тест `web/tests/report-integration.spec.ts` задаёт позицию через
+  `scrollTopUntil` (`web/tests/grid-scroll.ts`): одиночное присваивание терялось,
+  пока полоса прокрутки AG Grid оставалась скрытой.
+
+Дальше: LOC1 (локаль `assist`), затем S7b
+(связи, ACL, история). Работа идёт
 через MyFlow (`/myflow_new`, состояние в `.myflow/`): писатель glm-5.3 xhigh
 (решение владельца), до сброса недельного лимита z.ai 2026-10-04 17:57 —
 запасной sol-high; ревьюер Codex (gpt-6-astra). Перед `next` сверить detail
@@ -153,7 +170,7 @@ alpha 255), затем скрывает страницу под диалогом
 
 ## Следующий атомарный этап
 
-Следующий этап — S7a5, затем LOC1 (раздел выше).
+Следующий этап — LOC1, затем S7b (раздел выше).
 ×1M и приёмочные замеры на iMac остаются S13/S15, их показатели не проверены. Cap 500; пользователь
 задаёт действующий бюджет проверок в AGENTS.md. Drill/export/admin позднее, `/ask` скрыт.
 Production deployment не настроен: CSP/HSTS доказаны на Vite preview;

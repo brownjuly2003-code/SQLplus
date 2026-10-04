@@ -193,7 +193,7 @@ export function AuthorPublication({
   const labels = { seal: 'Seal', publish: 'Publish', retire: 'Retire' }
   return (
     <>
-      <div className="space-y-2">
+      <div className="author-publication">
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
             <Button ref={trigger} variant="outline" disabled={busy || pending}>

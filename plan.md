@@ -173,9 +173,10 @@ graph TD
 - Проверка: ECharts 6.1.0, safe bar/line mapping по загруженным строкам, точное decimal/percent rendering, таблица доступна при ошибке графика. Полная браузерная приёмка — 81/81, включая семь отдельных state tests, catalog regression, keyboard и WCAG 2.2 A/AA. Build/typecheck, api:check, Prettier и Ruff fixtures прошли; light/dark/mobile screenshots проверены. M-FIRST Windows ×100k: 101 285 строк, 3 прогрева +20, nearest-rank p95 клиента 622 мс ≤1000 и сервера 35 мс ≤300. Выборка и provenance — `docs/evidence/s6b-m-first-windows-100k.json`; ×1M/iMac остаются S13/S15.
 - Зависимости: S6a.
 
-### S7a — Редактор автора · L · **R2: `/cxkm` ревью diff**
+### S7a — Редактор автора · L · **завершён 2026-10-04** · **R2: `/cxkm` ревью diff**
 - `/authoring/$slug`: CodeMirror 6 с PostgreSQL-подсветкой, параметры, предпросмотр (`ReportGrid` с preview-бюджетом), захват колонок → метаданные (label, format, visible, sortable, sensitivity, key), `sort_contract` с обязательным tie-breaker, визуализация и `chart_config` формой, seal и publish с подтверждением; конфликт версий → диалог.
 - DoD: `ACCEPTANCE.md` п.1 через UI: автор создаёт три эталонных отчёта Northwind без деплоя; seal без `sort_contract` → понятная ошибка; ошибка парсера показана с позицией; второй редактор получает 409 и видит чужие изменения.
+- Проверка: `web/tests/authoring-acceptance.spec.ts` доказывает UX-1/UI-9: REF-3 → REF-2 → REF-1 `_ui` через author UI, viewer catalog/grid/chart/PII, Seal без sort без revision, позицию парсера и 409 с чужим SQL; отсутствие reference slug в именах и коде web/src, неизменность SHA-256 дерева web/ и git status, выравнивание статуса под действиями на desktop/mobile. Снимки редактора — `docs/img/s7a-authoring-{light,dark,mobile}.png`.
 - Зависимости: S6b.
 
 ### S7b — Связи, ACL, история ревизий · M
@@ -261,6 +262,8 @@ graph TD
 | Внешний NL-сервис меняет контракт | версия в URL, стаб в тестах, трек X1 вне релиза | X1 |
 
 ## Журнал
+
+- 2026-10-04 — S7a завершён: `web/tests/authoring-acceptance.spec.ts` доказывает UX-1/UI-9 и DoD negatives; helpers переиспользованы без правки существующих specs. Отчёты `_ui` в Northwind без связей; после проверок UI Retire и восстановление ACL. Исправлено выравнивание строк publication под кнопками; снимки light/dark/mobile находятся в docs/img и перезаписываются только с `SQLPLUS_UPDATE_SCREENSHOTS=1`. Далее LOC1, затем S7b.
 - 2026-09-12 — S1c завершён: 17 расхождений пяти spike README сведены в `docs/EVIDENCE.md` и перенесены в контракты. Выбраны TypeScript 6.0.3 и `argon2-cffi-bindings==25.1.0`; `reaper_grace_ms=5000` сохранён; S14a повышен M→L. ADR-C2=4, ADR-C5=5, Custom axis B=114; kill не сработал, GO на S2a. Остаётся 1 S + 16 M + 4 L: 28,5–48,5 дня номинально, 35–59 с резервом. R1b — targeted self-review по accuracy, coverage, evidence, plan consistency и format.
 - 2026-09-12 — S1aR завершён: полный R1 Astra xhigh и focused verification PASS; 13 findings исправлены, R1-A07 отложен до реализации S6b/S7a с причиной и blocking DoD выше. CONTRACTS_INDEX: 51 endpoint, 19 таблиц/189 полей. Mac: env 13/13, DDL 38/38, pytest 144 passed/1 Windows skip; локальный Windows-specific test 1 passed. Доказательства — docs/reviews/REVIEW_astra_R1.md. Следующий слайс S1b1; product code до S1c запрещён.
 - 2026-09-12 — по новому указанию владельца R1 выполняет Astra xhigh; локальное окружение WSL/Docker не разворачивать, проверки Unix выполнять на Mac. Решения по контрактам и экранам делегированы оркестратору; evidence gate S1c остаётся обязательным.

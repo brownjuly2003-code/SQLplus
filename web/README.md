@@ -34,6 +34,27 @@ catalog status, опубликованную ревизию и draft version. Re
 replay и WCAG light/dark описаны в `tests/authoring-publish.spec.ts`; браузерный
 gate выполняет контроллер на iMac. Links/ACL остаются следующим этапом.
 
+S7a5 завершён: `tests/authoring-acceptance.spec.ts` содержит 6 тестов (проверено
+`node node_modules/@playwright/test/cli.js test tests/authoring-acceptance.spec.ts --list`). Автор создаёт
+REF-3 → REF-2 → REF-1 с `_ui` slug на Northwind через UI, включая параметры,
+preview, metadata, полный sort, formats и chart_config, seal/publish.
+Viewer проверяет каталог, грид, переключение графика и маскирование ship_name.
+API-записи используются только для ACL (редактор ACL — S7b), в отдельной
+сессии. После проверок, в том числе неуспешных, afterEach снимает публикации
+через Retire и восстанавливает ACL, сохраняя общий каталог для других specs.
+В том же spec — отсутствие reference slug в именах файлов/каталогов и содержимом
+web/src, неизменность `git status --porcelain -- web/` и SHA-256 отсортированного
+списка путей с байтами файлов web/ (удалённый файл вносит фиксированный маркер),
+отсутствие revision при Seal без sort, позиция парсера и конфликт двух editors.
+Отдельный тест проверяет выравнивание статуса с Save под кнопками на desktop/mobile
+и одну строку кнопок на desktop; bounding boxes приложены к отчёту теста.
+
+Код снимает все три вкладки в light/dark/mobile; attachments идут в test-results.
+Три представительных снимка находятся в
+`docs/img/s7a-authoring-{light,dark,mobile}.png`: Design с preview в light,
+Columns в dark, Visualization на 390×844. Они перезаписываются только с
+`SQLPLUS_UPDATE_SCREENSHOTS=1` через S7a0 helper. Далее LOC1, затем S7b.
+
 Нужны Node 24.x и Python-окружение backend из [api/README.md](../api/README.md).
 Системный Node 22 на Windows заменять не требуется:
 
@@ -91,7 +112,7 @@ Playwright открывает видимый Chromium, запускает нас
 
 Тесты проверяют настоящие сессии и cookie, CSRF после reload, logout-all,
 безопасные redirect, очистку cache при 401, ACL-поиск, темы и клавиатуру.
-Набор включает 109 тестов: в том числе папки за первой страницей, фильтры и Back,
+Набор проверяет папки за первой страницей, фильтры и Back,
 сохранение видимых строк при пагинации после cold reload, пустые состояния,
 schema drift и reset success/expiry/replay с очисткой fragment/cache/CSRF.
 40 проверок отчёта покрывают metadata, wire types, URL/new tab/reload/Back,
