@@ -141,6 +141,57 @@
 .muted {
   color: var(--muted-foreground);
 }
+.author-acl-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+}
+.author-acl-table {
+  width: 100%;
+  min-width: 64rem;
+  border-collapse: collapse;
+}
+.author-acl-table th,
+.author-acl-table td {
+  padding: 0.75rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+.author-acl-table th[scope='row'] {
+  min-width: 16rem;
+  overflow-wrap: anywhere;
+}
+.author-acl-check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+}
+.author-acl-check input {
+  width: 1.5rem;
+  height: 1.5rem;
+  accent-color: var(--primary);
+}
+.author-acl-choices,
+.author-acl-summary {
+  overflow-wrap: anywhere;
+}
+.author-acl-choices li {
+  margin-block: 0.5rem;
+}
+.author-acl-user {
+  max-width: 100%;
+  height: auto;
+  min-height: 2.25rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.author-acl-save[aria-disabled='true'] {
+  opacity: 0.5;
+}
 .author-page {
   min-width: 0;
 }

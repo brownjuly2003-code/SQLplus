@@ -13,6 +13,7 @@ from psycopg.conninfo import conninfo_to_dict
 from psycopg.types.json import Jsonb
 from sqlplus.app import create_app
 from sqlplus.loop import loop_factory
+from sqlplus.passwords import Passwords
 from test_targets_s2c2 import _northwind_password
 
 SALES = """SELECT date_trunc('month', o.order_date)::date AS month,
@@ -73,6 +74,25 @@ def seed_reports(url: str, target_url: str) -> None:
         )
         target.execute("GRANT SELECT ON s7a2_sensitive TO northwind_ro")
     with psycopg.connect(url) as conn:
+        acl_password = Passwords().hash("SQLplus-browser-fixture-2026")
+        conn.execute(
+            "INSERT INTO app_user (login, display_name, role, password_hash) "
+            "VALUES ('acc_acl_manager', 'Управляющий ACL', 'author', %s)",
+            (acl_password,),
+        )
+        conn.execute(
+            "INSERT INTO app_user (login, display_name, role, password_hash, is_active) "
+            "VALUES ('acc_acl_inactive', 'Неактивный пользователь', 'viewer', %s, false)",
+            (acl_password,),
+        )
+        conn.cursor().executemany(
+            "INSERT INTO app_user (login, display_name, role, password_hash) "
+            "VALUES (%s, %s, 'viewer', %s)",
+            [
+                (f"zzz_acl_{number:03}", f"Кандидат {number:03}", acl_password)
+                for number in range(101)
+            ],
+        )
         users = dict(conn.execute("SELECT login, id FROM app_user").fetchall())
         connections = {}
         for database in ("northwind", "northwind_100k"):

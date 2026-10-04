@@ -25,6 +25,9 @@ import {
 import { StatusMessage } from '@/components/status-message'
 
 export function AuthorPublication({
+  report,
+  onReport,
+  onRefresh,
   slug,
   draft,
   dirty,
@@ -36,6 +39,9 @@ export function AuthorPublication({
   onBeforeSeal,
   onSealBlocked,
 }: {
+  report: ReportCard
+  onReport: (report: ReportCard | ((current: ReportCard) => ReportCard)) => void
+  onRefresh: () => Promise<ReportCard>
   slug: string
   draft: EditorDraft
   dirty: boolean
@@ -47,7 +53,6 @@ export function AuthorPublication({
   onBeforeSeal: () => Promise<boolean>
   onSealBlocked: () => void
 }) {
-  const [report, setReport] = useState<ReportCard | null>(null)
   const [revisions, setRevisions] = useState<HistoryPage['items']>([])
   const [publishedNumber, setPublishedNumber] = useState<number | null>(null)
   const [selected, setSelected] = useState('')
@@ -68,7 +73,7 @@ export function AuthorPublication({
   dirtyRef.current = dirty
 
   async function refresh() {
-    const view = await api.report(slug)
+    const report = await onRefresh()
     const items: HistoryPage['items'] = []
     let cursor: string | null = null
     do {
@@ -76,14 +81,12 @@ export function AuthorPublication({
       items.push(...page.items)
       cursor = page.next_cursor
     } while (cursor)
-    setReport(view.report)
     setPublishedNumber(
-      items.find(
-        (i) => i.revision.revision_id === view.report.published_revision_id,
-      )?.revision.revision_no ?? null,
+      items.find((i) => i.revision.revision_id === report.published_revision_id)
+        ?.revision.revision_no ?? null,
     )
     setRevisions(items)
-    return { report: view.report, items }
+    return { report, items }
   }
   useEffect(() => {
     void refresh().catch(setError)
@@ -176,7 +179,7 @@ export function AuthorPublication({
               ?.revision.revision_no
       const outcome = `Ревизия ${number ?? result.revision_id} (id ${result.revision_id}) · ${action === 'seal' ? 'запечатана' : action === 'publish' ? 'published' : 'retired'}`
       if (action !== 'seal') {
-        setReport((current) =>
+        onReport((current) =>
           current
             ? {
                 ...current,

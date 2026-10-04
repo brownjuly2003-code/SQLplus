@@ -11,7 +11,7 @@ ECharts строит bar/line-график по уже загруженным с
 при ошибке графика. Форматирование сохраняет точность bigint/numeric.
 S6b принят: актуальные доказательства — в [передаче](../docs/SESSION_HANDOFF.md).
 
-Редактор S7a1/S7a2/S7a3/S7a4/S7b1: author/admin создаёт отчёт через `/authoring/new` с безопасным выбором источника и редактирует SQL в CodeMirror 6 PostgreSQL на `/authoring/$slug`. Save и Ctrl+S отправляют SQL, параметры, presentation и links одним full-replacement PUT с optimistic version. Preview/Ctrl+Enter сохраняет изменения, загружает ограниченный NDJSON в AG Grid, показывает captured columns/fingerprint и читает новую version только после trailer и EOF. Значения Preview восстанавливаются из URL; SQL-ошибки отмечены в редакторе, маскирование выполняется до React state. SQL и параметры очищают устаревший результат; presentation-only правки сохраняют capture. Правки сохраняются при незавершённом запросе. Конфликт Save или Preview блокирует запись до загрузки серверной версии. Несохранённые изменения требуют подтверждения выхода; вкладки сохраняются в URL. ACL — следующий этап. CodeMirror использует Shadow DOM и constructable stylesheets, сохраняя CSP `style-src 'self'` без inline style tags.
+Редактор S7a1/S7a2/S7a3/S7a4/S7b1/S7b2: author/admin создаёт отчёт через `/authoring/new` с безопасным выбором источника и редактирует SQL в CodeMirror 6 PostgreSQL на `/authoring/$slug`. Save и Ctrl+S отправляют SQL, параметры, presentation и links одним full-replacement PUT с optimistic version. Preview/Ctrl+Enter сохраняет изменения, загружает ограниченный NDJSON в AG Grid, показывает captured columns/fingerprint и читает новую version только после trailer и EOF. Значения Preview восстанавливаются из URL; SQL-ошибки отмечены в редакторе, маскирование выполняется до React state. SQL и параметры очищают устаревший результат; presentation-only правки сохраняют capture. Правки сохраняются при незавершённом запросе. Конфликт Save или Preview блокирует запись до загрузки серверной версии. Несохранённые изменения требуют подтверждения выхода; вкладки сохраняются в URL. CodeMirror использует Shadow DOM и constructable stylesheets, сохраняя CSP `style-src 'self'` без inline style tags.
 
 Колонки редактируются в порядке capture: подписи, совместимые formats, visible/sortable/is_key и sensitivity; имена, типы и position фиксированы, link trigger показан read-only по текущим links. Контракт сортировки упорядочен, tie-breaker доступен только ключевой колонке; его отсутствие предупреждает о невозможности seal, но не блокирует Save. Визуализация сохраняет закрытый chart_config даже при виде «Таблица», предлагает только eligible колонки и использует общий ReportChart по строкам последнего Preview с таблицей рядом. После reload строки требуют нового Preview. Бюджеты и export_allowed находятся под параметрами Design; пустые caps используют profile defaults, числовые caps могут только ужесточать их. S7a3 проверяется `web/tests/authoring-columns.spec.ts` (real API/REF-1, WCAG/CSP и narrow layout) и focused контрактными тестами `tests/test_authoring_presentation_s7a3.py`.
 
@@ -32,7 +32,7 @@ S7a4 добавляет меню Seal, Publish и Retire с подтвержде
 серверные отказы показываются с фокусом на исправлении. Заголовок показывает
 catalog status, опубликованную ревизию и draft version. Real API сценарии,
 replay и WCAG light/dark описаны в `tests/authoring-publish.spec.ts`; браузерный
-gate выполняет контроллер на iMac. ACL остаётся следующим этапом.
+gate выполняет контроллер на iMac.
 
 S7b1 реализует Links на `/authoring/$slug?tab=links`: Add/Edit/Remove,
 debounced published target picker с cursor, mapping parameters и label.
@@ -49,6 +49,36 @@ Real API проверки находятся в новом `tests/authoring-link
 gate на iMac остаётся обязательным. В его axe audit unreviewed incomplete
 считается ошибкой; Radix focusable-modal-open проверяется обходом фокуса и
 попытками фокусировки перечисленных фоновых узлов. Drill относится к S8.
+
+S7b2 добавляет ленивую вкладку ACL только для `can_manage_acl`: таблицу шести
+прав, поиск активных пользователей с debounce 300 мс и страницами по 20
+(пустой поиск показывает подсказку без запроса) и отдельную подтверждённую
+полную замену. Имена строк разрешаются страницами по 100, максимум 10 страниц.
+Правки сохраняются между вкладками и не входят в Save черновика; unsaved ACL
+включает подтверждение выхода и beforeunload.
+Неактивная ACL-вкладка не выводит содержимое в DOM, сохраняя состояние до выхода.
+409 показывает `acl.last_manager`,
+сохраняет форму; «Перечитать» доступно после 409/400 или failed load.
+403 очищает ACL; после успеха перечитываются capabilities для ACL и Publish/Retire.
+Потеря только управления оставляет «ACL сохранён.» рядом с denied, потеря
+доступа к отчёту или `can_edit` переводит на `/403` без подтверждения выхода,
+в том числе при сохранённых `can_view` и `can_manage_acl`.
+Статус успеха очищается при новой правке, подтверждении следующего сохранения,
+перечитывании ACL и уходе с вкладки. Report reads используют общий счётчик
+запросов: поздний snapshot не отменяет свежий denied.
+Полностью добавленная страница поиска с cursor показывает `acl.page_in_table`
+и продолжение; пустой текст допустим только без cursor.
+Ошибки чтения ACL и справочника имеют retry; прочие ошибки проверки прав —
+«Повторить проверку прав». Добавление и удаление передают фокус соседним контролам.
+Новый `tests/authoring-acl.spec.ts` содержит 27 сценариев (`--list`): реальные
+grants и server refusals, независимость draft/ACL, выход и self-removal,
+keyboard/focus/WCAG в обеих темах и узкий экран.
+Браузерные проверки этого среза запускает гейт на iMac.
+В ACL-аудите `aria-hidden-focus` / `focusable-modal-open` проверяется попыткой
+фокуса каждого указанного фонового узла и удержанием Tab/Shift+Tab в AlertDialog.
+`color-contrast` / `elmPartiallyObscuring` проверяется тем же способом, что в Seal:
+непрозрачность поверхности и повторное измерение каждого спорного текста при
+скрытой фоновой странице, без violations/incomplete. Прочие `incomplete` остаются ошибкой.
 
 S7a5 завершён: `tests/authoring-acceptance.spec.ts` содержит 6 тестов (проверено
 `node node_modules/@playwright/test/cli.js test tests/authoring-acceptance.spec.ts --list`). Автор создаёт

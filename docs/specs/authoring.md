@@ -200,6 +200,118 @@ version SHALL NOT незаметно заменяться данными дру�
 - **WHEN** открывают и сохраняют ACL editor прямым URL и API
 - **THEN** GET/PUT дают HTTP 403 и `error_class=denied`; ACL не раскрыт и не изменён; UI `/authoring/$slug?tab=acl` показывает denied, не форму
 
+## Requirement: S7b2 — редактор ACL отчёта
+Вкладка `/authoring/$slug?tab=acl` SHALL существовать как форма только при
+`can_manage_acl` из GET report. Без права SHALL показывать `run.denied` без
+формы и SHALL NOT отправлять GET ACL либо principals. ACL SHALL загружаться
+лениво при первом открытии, отдельно от draft loader. Любой ACL 403 denied
+SHALL удалять entries и directory/picker data из памяти и показывать denied.
+ACL SHALL иметь независимые исходный список, dirty state и подтверждённый
+PUT full replacement с CSRF; Save draft SHALL NOT отправлять ACL, Save ACL
+SHALL NOT отправлять draft. Смена вкладки SHALL сохранять локальные ACL edits.
+Неактивная вкладка ACL SHALL ничего не добавлять на страницу; её состояние SHALL сохраняться до выхода из редактора.
+Unsaved ACL SHALL также включать подтверждение выхода из редактора и
+beforeunload; чистые draft и ACL SHALL NOT требовать подтверждения.
+Принудительный forbidden/not-found SHALL NOT спрашивать подтверждение.
+Dirty draft, Save и Seal SHALL оставаться независимыми от dirty ACL.
+
+Таблица SHALL иметь principal, шесть capabilities, доступное имя каждой
+checkbox и удаление строки. Уже добавленные роли/users SHALL NOT предлагаться
+повторно. Имена SHALL разрешаться через active-user directory с limit=100,
+максимум 10 страниц до нахождения ids; отсутствующий после успешного чтения
+user SHALL показываться по id как неактивный или недоступный. Отказ directory
+SHALL показывать ошибку с повтором, а не отсутствие пользователя. Picker SHALL
+не отправлять запрос и не показывать список при пустом после trim search,
+показывая «Введите имя или login пользователя.» через aria-describedby.
+Непустой search SHALL иметь debounce 300 мс, limit=20, cursor и «Показать ещё»
+по 20; отказ любой страницы
+SHALL иметь повтор без ложного пустого состояния.
+Если все пользователи загруженных страниц уже добавлены, но есть cursor,
+picker SHALL показывать `acl.page_in_table` — «Все найденные на этой странице
+пользователи уже в таблице.» — и «Показать ещё». «Нет пользователей для
+добавления.» SHALL появляться только без cursor и доступных пользователей.
+После добавления роли/user фокус SHALL получать «Просмотр» новой строки;
+после удаления — «Удалить» следующей, иначе предыдущей строки, иначе role select.
+Picker и summary SHALL NOT иметь внутреннюю вертикальную прокрутку.
+
+«Сохранить ACL» SHALL быть доступно только при отличии от исходного ACL.
+AlertDialog SHALL назвать количества и имена added/removed/changed principals,
+не более 10 имён на группу, затем «и ещё N», с точным общим количеством,
+предупредить о полной замене, удерживать фокус и отменяться Escape без PUT.
+Двойное подтверждение SHALL отправлять один PUT. Успешный response SHALL стать
+исходным ACL, объявляться aria-live и возвращать фокус к Save ACL. Затем GET
+report SHALL обновить capabilities и Publish/Retire; потеря can_manage_acl
+SHALL скрыть форму и очистить данные, сохранив объявление «ACL сохранён.».
+Объявление успеха SHALL очищаться при первой новой правке (checkbox, add,
+remove), подтверждении следующего save, начале перечитывания ACL и уходе с
+вкладки; возвращение SHALL NOT объявлять старый успех заново.
+403 denied при GET report или 200 без can_edit SHALL очищать ACL и переводить
+на `/403` без подтверждения выхода, даже при сохранённых can_view/can_manage_acl;
+404 — на not-found, остальные ошибки обновления прав SHALL иметь повтор,
+сохраняя новый исходный ACL после успешного PUT.
+Все report reads, обновляющие editor state (публикация и ACL), SHALL проходить
+через одного владельца с ticket при старте запроса; ответ старше последнего
+применённого SHALL игнорироваться. Локальный onDenied SHALL считаться новым
+состоянием. Публикация SHALL применять report до чтения history.
+409 PUT ACL SHALL показывать `acl.last_manager`:
+«Сохранение отклонено: в ACL должен остаться хотя бы один действующий автор или администратор с правом «Управление ACL». Право у зрителей и у неактивных пользователей не считается.», сохраняя исходный ACL и edits;
+«Перечитать» SHALL заменять их только успешным серверным чтением. 400 SHALL
+показывать request.invalid без смены исходного состояния; 404 SHALL использовать
+обычный not-found редактора. Подсказка о пустом наборе manager rights MAY
+предупреждать, но SHALL NOT заменять серверную проверку effective manager.
+Подсказка SHALL говорить «Ни у кого не отмечено право «Управление ACL». Сервер отклонит такое сохранение.»
+«Перечитать» SHALL появляться только после 409/400 сохранения или failed load.
+
+### Scenario: S7b2 — ленивое чтение и независимая форма
+- **GIVEN** editor имеет can_manage_acl; отдельно editor имеет только can_edit
+- **WHEN** первый открывает ACL tab, меняет права и переключается на Design и обратно; второй открывает прямой URL tab=acl
+- **THEN** первый GET ACL происходит только при открытии вкладки, имена разрешены и edits сохранены; Save draft не меняет ACL; второй видит run.denied без формы и без ACL requests; SEC-S7-04 остаётся обязательным
+
+### Scenario: S7b2 — подтверждённая замена и пересчёт прав
+- **GIVEN** опубликованный отчёт, owner и другой effective manager
+- **WHEN** owner через picker добавляет viewer с can_view и подтверждает; отдельно снимает собственные can_manage_acl/can_publish, сохраняя другого manager
+- **THEN** один PUT с CSRF сохраняет grants без записи draft, viewer видит отчёт в каталоге и /r/$slug; успех объявлен и фокус возвращён; свежие capabilities скрывают ACL form и отключают Publish/Retire после self-revocation, сохраняя «ACL сохранён.»; удаление собственной строки с потерей доступа даёт GET report 403 и `/403` без подтверждения выхода
+
+### Scenario: S7b2 — отказы сохраняют честное состояние
+- **GIVEN** loaded ACL и локальные edits
+- **WHEN** снимают последнее effective can_manage_acl; отдельно API отказывает 400, право снято другой сессией до PUT (403) либо отчёт отсутствует (404); отдельно GET ACL/directory завершается сетевым отказом
+- **THEN** 409 acl.last_manager не меняет stored/loaded ACL, edits остаются и «Перечитать» восстанавливает server state; 400 request.invalid сохраняет edits; 403 очищает ACL и показывает denied; 404 показывает not-found; failed GET имеет русский текст и повтор, без утверждения об отсутствии данных
+
+### Scenario: S7b2 — viewer не является effective manager
+- **GIVEN** owner — последний effective manager
+- **WHEN** снимают его can_manage_acl, но отмечают это право у «Все зрители»
+- **THEN** подсказки о пустом наборе прав нет; сервер даёт 409, UI показывает acl.last_manager, stored/loaded ACL не меняется и edits остаются
+
+### Scenario: S7b2 — подтверждение выхода и чистый control
+- **GIVEN** clean draft и одна unsaved ACL edit; отдельно clean draft и clean ACL
+- **WHEN** переходят в «Каталог»; в первом случае отменяют, затем подтверждают
+- **THEN** отмена оставляет редактор и edit, подтверждение открывает каталог; clean control открывает каталог без диалога
+
+### Scenario: S7b2 — статус относится к последнему сохранению
+- **GIVEN** успешный PUT и статус «ACL сохранён.»
+- **WHEN** снимают последнее can_manage_acl и подтверждают save; отдельно уходят на Design и возвращаются
+- **THEN** первая правка сразу очищает статус; 409 показывает acl.last_manager с пустым статусом; возвращение на вкладку не объявляет старый успех
+
+### Scenario: S7b2 — потеря редактирования при сохранённом просмотре
+- **GIVEN** published report; owner имеет can_view/can_edit/can_manage_acl и другой manager обеспечивает cleanup
+- **WHEN** owner снимает только свой can_edit и сохраняет ACL
+- **THEN** PUT 200 и GET report 200 с can_view/can_manage_acl, но без can_edit, переводят на `/403`, очищают ACL и не спрашивают подтверждение выхода
+
+### Scenario: S7b2 — summary и восстановление после отказов
+- **GIVEN** 11 удалённых principals, одна добавленная роль и одна изменённая строка; отдельно server 400 или сетевой отказ GET report после PUT 200
+- **WHEN** открывают summary и отменяют; отдельно перечитывают после 400 либо повторяют проверку прав после сетевого отказа
+- **THEN** summary показывает точные counts всех трёх групп, десять имён удалённых и «и ещё 1», имена added/changed, отмена не отправляет PUT; 400 имеет «Перечитать» с восстановлением server state; retry прав сохраняет успешный ACL и убирает ошибку
+
+### Scenario: S7b2 — поздний snapshot не возвращает право
+- **GIVEN** publication refresh удерживает report response с can_manage_acl; другая сессия снимает это право
+- **WHEN** ACL GET даёт 403 и UI показывает denied; затем доставляется старый report response
+- **THEN** denied остаётся, таблицы нет и request log содержит ровно один GET ACL
+
+### Scenario: S7b2 — уже добавленная страница поиска
+- **GIVEN** zzz_acl_000 … zzz_acl_019 уже в stored ACL
+- **WHEN** ищут zzz_acl_0, затем выбирают «Показать ещё»
+- **THEN** первая страница показывает acl.page_in_table и продолжение без ложного пустого текста; следующая предлагает zzz_acl_020
+
 ## Requirement: S7b1 — редактор связей
 Вкладка Links SHALL редактировать ordered draft.links общим Save/Ctrl+S,
 full-replacement PUT и optimistic version/conflict flow. PUT SHALL исключать

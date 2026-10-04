@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useBlocker } from '@tanstack/react-router'
+import { useBlocker, useNavigate } from '@tanstack/react-router'
 import {
   api,
   ApiError,
   type CreateReportBody,
   type EditorDraft,
   type PutDraftBody,
+  type ReportCard,
 } from '@/api/client'
 import type { AuthorSearch, AuthorTab } from '@/lib/authoring-state'
 import { SqlEditor } from '@/components/sql-editor'
@@ -23,6 +24,8 @@ import {
 } from '@/components/parameter-fields'
 import { PreviewResult } from '@/components/preview-result'
 import { AuthorPublication } from '@/components/author-publication'
+import { AuthorAcl } from '@/components/author-acl'
+import { ResultPage } from '@/pages/result'
 import { AuthorLinks } from '@/components/author-links'
 import {
   useLinkContracts,
@@ -311,18 +314,46 @@ export function AuthorEditorPage({
   slug,
   title,
   initialDraft,
+  initialReport,
   search,
   onNavigate,
 }: {
   slug: string
   title: string
   initialDraft: EditorDraft
+  initialReport: ReportCard
   search: AuthorSearch
   onNavigate: (
     search: AuthorSearch | ((previous: AuthorSearch) => AuthorSearch),
   ) => void
 }) {
   const [draft, setDraft] = useState(initialDraft)
+  const [report, setReport] = useState(initialReport)
+  const currentReport = useRef(initialReport)
+  const reportSequence = useRef(0)
+  const appliedReport = useRef(0)
+  function updateReport(
+    next: ReportCard | ((current: ReportCard) => ReportCard),
+  ) {
+    appliedReport.current = ++reportSequence.current
+    currentReport.current =
+      typeof next === 'function' ? next(currentReport.current) : next
+    setReport(currentReport.current)
+  }
+  async function refreshReport() {
+    const ticket = ++reportSequence.current
+    const view = await api.report(slug)
+    if (ticket > appliedReport.current) {
+      appliedReport.current = ticket
+      currentReport.current = view.report
+      setReport(view.report)
+    }
+    return currentReport.current
+  }
+  const [notFound, setNotFound] = useState(false)
+  const [aclDirty, setAclDirty] = useState(false)
+  const forcedExit = useRef(false)
+  const navigate = useNavigate()
   const [links, setLinks] = useState(initialDraft.links)
   const linkEdits = useRef(0)
   const lastLinkFailure = useRef<LinkIssue | null>(null)
@@ -593,10 +624,12 @@ export function AuthorEditorPage({
   }, [])
   useBlocker({
     shouldBlockFn: ({ current, next }) =>
-      dirty &&
+      !forcedExit.current &&
+      !notFound &&
+      (dirty || aclDirty) &&
       current.pathname !== next.pathname &&
       !window.confirm('Есть несохранённые изменения. Покинуть редактор?'),
-    enableBeforeUnload: dirty,
+    enableBeforeUnload: !forcedExit.current && !notFound && (dirty || aclDirty),
   })
   async function loadConflict() {
     setServer(null)
@@ -867,6 +900,7 @@ export function AuthorEditorPage({
     return () => window.removeEventListener('keydown', key)
   }, [dialog])
   const active = search.tab ?? 'design'
+  if (notFound) return <ResultPage />
   return (
     <section className="author-page space-y-5">
       <header className="flex flex-wrap items-start justify-between gap-4">
@@ -900,6 +934,9 @@ export function AuthorEditorPage({
             {previewPending ? 'Предпросмотр…' : 'Предпросмотр'}
           </Button>
           <AuthorPublication
+            report={report}
+            onReport={updateReport}
+            onRefresh={refreshReport}
             slug={slug}
             draft={draft}
             dirty={dirty}
@@ -1208,21 +1245,36 @@ export function AuthorEditorPage({
           />
           <FocusField target={focusTarget} onFocused={setFocusTarget} />
         </TabsContent>
-        {tabs
-          .filter(([id]) => id === 'acl')
-          .map(([id, label]) => (
-            <TabsContent
-              key={id}
-              value={id}
-              data-author-panel={id}
-              className="py-6"
-            >
-              <h2>{label}</h2>
-              <p className="muted">
-                Этот раздел будет реализован на следующем этапе.
-              </p>
-            </TabsContent>
-          ))}
+        <TabsContent
+          value="acl"
+          data-author-panel="acl"
+          className="py-6"
+          forceMount
+          hidden={active !== 'acl'}
+        >
+          <AuthorAcl
+            slug={slug}
+            active={active === 'acl'}
+            allowed={report.capabilities.can_manage_acl}
+            onDenied={() =>
+              updateReport((current) => ({
+                ...current,
+                capabilities: {
+                  ...current.capabilities,
+                  can_manage_acl: false,
+                },
+              }))
+            }
+            onNotFound={() => setNotFound(true)}
+            onForbidden={() => {
+              forcedExit.current = true
+              setAclDirty(false)
+              void navigate({ to: '/403', replace: true })
+            }}
+            onDirty={setAclDirty}
+            onRefresh={refreshReport}
+          />
+        </TabsContent>
       </Tabs>
       <Dialog open={dialog} onOpenChange={setDialog}>
         <DialogContent

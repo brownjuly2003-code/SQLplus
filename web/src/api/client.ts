@@ -49,6 +49,24 @@ export type HistoryPage = {
   next_cursor: string | null
 }
 
+// ACL endpoints also expose unknown bodies in OpenAPI; reuse generated fields.
+export type ReportAclEntry = ReportCard['capabilities'] & {
+  role: User['role'] | null
+  user_id: User['user_id'] | null
+}
+export type ReportAcl = {
+  report_id: ReportCard['report_id']
+  entries: ReportAclEntry[]
+}
+export type AclPrincipalChoice = Pick<
+  User,
+  'user_id' | 'login' | 'display_name' | 'role'
+>
+export type AclPrincipalPage = {
+  items: AclPrincipalChoice[]
+  next_cursor: string | null
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -150,6 +168,28 @@ async function request<T>(
 }
 
 export const api = {
+  reportAcl: (slug: string, signal?: AbortSignal) =>
+    request<ReportAcl>(`/reports/${encodeURIComponent(slug)}/acl`, { signal }),
+  saveReportAcl: (slug: string, entries: ReportAclEntry[]) =>
+    request<ReportAcl>(`/reports/${encodeURIComponent(slug)}/acl`, {
+      method: 'PUT',
+      body: { entries },
+    }),
+  aclPrincipals: (
+    slug: string,
+    search: string,
+    cursor?: string,
+    signal?: AbortSignal,
+    limit = 100,
+  ) => {
+    const query = new URLSearchParams({ limit: String(limit) })
+    if (search) query.set('search', search)
+    if (cursor) query.set('cursor', cursor)
+    return request<AclPrincipalPage>(
+      `/reports/${encodeURIComponent(slug)}/acl/principals?${query}`,
+      { signal },
+    )
+  },
   history: (slug: string, cursor?: string) =>
     request<HistoryPage>(
       `/reports/${encodeURIComponent(slug)}/history?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,

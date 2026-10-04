@@ -297,7 +297,7 @@ const editorRoute = createRoute({
     try {
       const draft = await api.draft(params.slug, abortController.signal)
       const view = await api.report(params.slug, abortController.signal)
-      return { draft, title: view.report.title }
+      return { draft, title: view.report.title, report: view.report }
     } catch (error) {
       if (
         error instanceof ApiError &&
@@ -312,7 +312,7 @@ const editorRoute = createRoute({
   component: AuthorScreen,
 })
 function AuthorScreen() {
-  const { draft, title } = editorRoute.useLoaderData()
+  const { draft, title, report } = editorRoute.useLoaderData()
   const { slug } = editorRoute.useParams()
   const search = editorRoute.useSearch()
   const navigate = editorRoute.useNavigate()
@@ -323,6 +323,7 @@ function AuthorScreen() {
         slug={slug}
         title={title}
         initialDraft={draft}
+        initialReport={report}
         search={search}
         onNavigate={(next) => {
           void navigate({ search: next, replace: true })
