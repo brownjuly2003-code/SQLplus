@@ -300,7 +300,7 @@ p95 ≤1000/300 ms, iMac ≤2000/600 ms; масштаб ×1M — по §7.6.
 | `POST /api/v1/reports/{slug}/retire` | report, report_acl, report_revision, report_draft, draft_*/revision_*, publication_event, connection, connection_acl | DATA_MODEL Seal/Publish; seal использует §§2–5 validation | SI-02, SI-08; §7.6 | §6 Author, §7 History | UX-1/UX-3/UX-8; S4b/S7a/S7b |
 | `GET /api/v1/reports/{slug}/acl` | report, report_acl, app_user | Нет target SQL | SI-02; SEC-S4B-02 | §6 Author ACL | UX-8; S4b/S7b |
 | `GET /api/v1/reports/{slug}/acl/principals` | report, report_acl, app_user | Нет target SQL | SI-02; SEC-S4B-02 | §6 Author ACL | UX-8; S4b/S7b |
-| `PUT /api/v1/reports/{slug}/acl` | report, report_acl, app_user | Нет target SQL | SI-02; SEC-S4B-02 | §6 Author ACL | UX-8; S4b/S7b |
+| `PUT /api/v1/reports/{slug}/acl` | report, report_acl, app_user | Нет target SQL | SI-02; SEC-S4B-02 | §6 Author ACL | UX-8; S4b/S7b/ACL1 |
 | `GET /api/v1/reports/{slug}/history` | report, report_acl, report_revision, revision_parameter, revision_column, revision_link, publication_event | Нет target SQL | SI-02, SI-17; §7.6 | §7 History | UX-1/UX-8; S4b/S7b |
 | `GET /api/v1/reports/{slug}/revisions/{revision_id}` | report, report_acl, report_revision, revision_parameter, revision_column, revision_link, publication_event | Нет target SQL | SI-02, SI-17; §7.6 | §7 History | UX-1/UX-8; S4b/S7b |
 | `GET /api/v1/reports/{slug}/revisions/{revision_id}/diff` | report, report_acl, report_revision, revision_parameter, revision_column, revision_link, publication_event | Нет target SQL | SI-02, SI-17; §7.6 | §7 History | UX-1/UX-8; S4b/S7b |

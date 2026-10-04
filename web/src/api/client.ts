@@ -170,10 +170,14 @@ async function request<T>(
 export const api = {
   reportAcl: (slug: string, signal?: AbortSignal) =>
     request<ReportAcl>(`/reports/${encodeURIComponent(slug)}/acl`, { signal }),
-  saveReportAcl: (slug: string, entries: ReportAclEntry[]) =>
+  saveReportAcl: (
+    slug: string,
+    entries: ReportAclEntry[],
+    expected: ReportAclEntry[],
+  ) =>
     request<ReportAcl>(`/reports/${encodeURIComponent(slug)}/acl`, {
       method: 'PUT',
-      body: { entries },
+      body: { entries, expected_entries: expected },
     }),
   aclPrincipals: (
     slug: string,

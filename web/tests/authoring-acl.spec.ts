@@ -1565,3 +1565,234 @@ test('narrow viewport confines horizontal ACL scrolling to its region', async ({
   await page.keyboard.press('End')
   await expect(region).toBeFocused()
 })
+
+test('ACL1 stale save keeps edits, refuses lost update and rereads on demand', async ({
+  page,
+  browser,
+  acl,
+}) => {
+  await acl.write([
+    ...acl.original,
+    { ...empty, role: null, user_id: acl.manager, can_manage_acl: true },
+  ])
+  await open(page, acl)
+  const loaded = await acl.read()
+  const urls: string[] = []
+  const bodies: { entries: Entry[]; expected_entries: Entry[] }[] = []
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname
+    if (path !== `/api/v1/reports/${acl.slug}/acl`) return
+    urls.push(`${request.method()} ${path}`)
+    if (request.method() === 'PUT') bodies.push(request.postDataJSON())
+  })
+  const other = await browser.newContext({ baseURL: baseURLFor(page) })
+  try {
+    const auth = await other.request.post('/api/v1/auth/login', {
+      data: {
+        login: 'acc_acl_manager',
+        password: 'SQLplus-browser-fixture-2026',
+      },
+    })
+    expect(auth.status(), 'other manager login').toBe(200)
+    const remote = await other.request.put(`/api/v1/reports/${acl.slug}/acl`, {
+      headers: { 'x-csrf-token': (await auth.json()).csrf_token },
+      data: {
+        entries: loaded.map((entry) =>
+          entry.user_id === acl.owner
+            ? { ...entry, can_view_pii: false }
+            : entry,
+        ),
+      },
+    })
+    expect(remote.status(), 'other manager revokes PII').toBe(200)
+    const remoteEntries = (await remote.json()).entries as Entry[]
+    const remoteRows = await stored(acl.slug)
+    const exportControl = page.getByRole('checkbox', {
+      name: 'Олег Волков (acc_author): Экспорт',
+      exact: true,
+    })
+    const piiControl = page.getByRole('checkbox', {
+      name: 'Олег Волков (acc_author): Просмотр персональных данных',
+      exact: true,
+    })
+    await exportControl.uncheck()
+    const refused = await saveAcl(page, acl.slug)
+    expect(refused.status(), 'stale form is refused').toBe(409)
+    expect(
+      (await refused.json()).details.message_key,
+      'precondition refusal key',
+    ).toBe('acl.changed')
+    await expect(page.locator('[data-message-key="acl.changed"]')).toHaveText(
+      'ACL отчёта изменён после загрузки формы. Перечитайте список и повторите правки.',
+    )
+    expect(
+      await stored(acl.slug),
+      'refusal preserves other manager rows',
+    ).toEqual(remoteRows)
+    await expect(exportControl, 'local export edit remains').not.toBeChecked()
+    await expect(piiControl, 'loaded state has not been replaced').toBeChecked()
+    await expect(
+      page.getByRole('button', { name: 'Перечитать', exact: true }),
+    ).toBeVisible()
+    expect(urls, `no pre-dialog GET; observed ${urls.join(', ')}`).toEqual([
+      `PUT /api/v1/reports/${acl.slug}/acl`,
+    ])
+    expect(bodies[0]?.expected_entries, 'PUT carries loaded ACL').toEqual(
+      loaded,
+    )
+    await page.getByRole('button', { name: 'Перечитать', exact: true }).click()
+    await expect(
+      piiControl,
+      'reread shows remote PII revocation',
+    ).not.toBeChecked()
+    await expect(
+      exportControl,
+      'reread discards local export edit',
+    ).toBeChecked()
+    await expect(page.locator('[data-message-key="acl.changed"]')).toHaveCount(
+      0,
+    )
+    await expect(
+      page.getByRole('button', { name: 'Сохранить ACL', exact: true }),
+    ).toBeDisabled()
+    await exportControl.uncheck()
+    const saved = await saveAcl(page, acl.slug)
+    expect(saved.status(), 'edit after reread succeeds').toBe(200)
+    expect(bodies[1]?.expected_entries, 'next PUT uses reread ACL').toEqual(
+      remoteEntries,
+    )
+    await expect(
+      page.locator('[data-author-panel="acl"] [role="status"]'),
+    ).toHaveText('ACL сохранён.')
+    expect(
+      await acl.read(),
+      'saved ACL contains local edit and remote revocation',
+    ).toEqual(
+      remoteEntries.map((entry) =>
+        entry.user_id === acl.owner ? { ...entry, can_export: false } : entry,
+      ),
+    )
+    expect(urls, `ACL requests after recovery: ${urls.join(', ')}`).toEqual([
+      `PUT /api/v1/reports/${acl.slug}/acl`,
+      `GET /api/v1/reports/${acl.slug}/acl`,
+      `PUT /api/v1/reports/${acl.slug}/acl`,
+    ])
+  } finally {
+    await other.close()
+  }
+})
+
+test('ACL1 consecutive saves use GET then successful PUT entries as preconditions', async ({
+  page,
+  acl,
+}) => {
+  await open(page, acl)
+  const loaded = await acl.read()
+  const urls: string[] = []
+  const bodies: { entries: Entry[]; expected_entries: Entry[] }[] = []
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname
+    if (path !== `/api/v1/reports/${acl.slug}/acl`) return
+    urls.push(`${request.method()} ${path}`)
+    if (request.method() === 'PUT') bodies.push(request.postDataJSON())
+  })
+  const exportControl = page.getByRole('checkbox', {
+    name: 'Олег Волков (acc_author): Экспорт',
+    exact: true,
+  })
+  await exportControl.uncheck()
+  const first = await saveAcl(page, acl.slug)
+  expect(first.status(), 'first save accepts loaded GET precondition').toBe(200)
+  const firstEntries = (await first.json()).entries as Entry[]
+  expect(
+    bodies[0]?.expected_entries,
+    'first request sends loaded GET entries',
+  ).toEqual(loaded)
+  await expect(
+    page.getByRole('button', { name: 'Сохранить ACL', exact: true }),
+  ).toBeDisabled()
+  await exportControl.check()
+  const second = await saveAcl(page, acl.slug)
+  expect(second.status(), 'second save accepts prior PUT precondition').toBe(
+    200,
+  )
+  expect(
+    bodies[1]?.expected_entries,
+    'second request sends first PUT response',
+  ).toEqual(firstEntries)
+  await expect(
+    page.locator('[data-author-panel="acl"] [role="status"]'),
+  ).toHaveText('ACL сохранён.')
+  expect(await acl.read(), 'two saves restore original ACL').toEqual(loaded)
+  expect(urls, `consecutive save requests: ${urls.join(', ')}`).toEqual([
+    `PUT /api/v1/reports/${acl.slug}/acl`,
+    `PUT /api/v1/reports/${acl.slug}/acl`,
+  ])
+})
+
+test('ACL1 retry after a lost PUT response is refused as changed and reread shows the saved rows', async ({
+  page,
+  acl,
+}) => {
+  await open(page, acl)
+  const loaded = await acl.read()
+  const wanted = loaded.map((entry) =>
+    entry.user_id === acl.owner ? { ...entry, can_export: false } : entry,
+  )
+  const exportControl = page.getByRole('checkbox', {
+    name: 'Олег Волков (acc_author): Экспорт',
+    exact: true,
+  })
+  await exportControl.uncheck()
+  const matcher = (url: URL) =>
+    url.pathname === `/api/v1/reports/${acl.slug}/acl`
+  let lost = false
+  await page.route(matcher, async (route) => {
+    if (lost || route.request().method() !== 'PUT') return route.continue()
+    lost = true
+    const response = await route.fetch()
+    expect(response.status(), 'server commits the first save').toBe(200)
+    return route.abort('connectionfailed')
+  })
+  try {
+    await page
+      .getByRole('button', { name: 'Сохранить ACL', exact: true })
+      .click()
+    await page
+      .getByRole('alertdialog')
+      .getByRole('button', { name: 'Подтвердить', exact: true })
+      .click()
+    await expect(
+      page.locator(
+        '[data-author-panel="acl"] [data-message-key="service.unavailable"]',
+      ),
+    ).toBeVisible()
+    expect(lost, 'the first PUT response was dropped').toBe(true)
+    expect(await acl.read(), 'the save without a response is stored').toEqual(
+      wanted,
+    )
+    await expect(exportControl, 'edit stays in the form').not.toBeChecked()
+    const refused = await saveAcl(page, acl.slug)
+    expect(refused.status(), 'retry of the same form is refused').toBe(409)
+    expect(
+      (await refused.json()).details.message_key,
+      'retry refusal key',
+    ).toBe('acl.changed')
+    expect(
+      refused.request().postDataJSON().expected_entries,
+      'retry carries the list loaded before the lost save',
+    ).toEqual(loaded)
+    await expect(page.locator('[data-message-key="acl.changed"]')).toHaveText(
+      'ACL отчёта изменён после загрузки формы. Перечитайте список и повторите правки.',
+    )
+    expect(await acl.read(), 'refused retry writes nothing').toEqual(wanted)
+  } finally {
+    await page.unroute(matcher)
+  }
+  await page.getByRole('button', { name: 'Перечитать', exact: true }).click()
+  await expect(page.locator('[data-message-key="acl.changed"]')).toHaveCount(0)
+  await expect(exportControl, 'reread shows the saved edit').not.toBeChecked()
+  await expect(
+    page.getByRole('button', { name: 'Сохранить ACL', exact: true }),
+  ).toBeDisabled()
+})

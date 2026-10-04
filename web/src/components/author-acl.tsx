@@ -337,7 +337,13 @@ export function AuthorAcl({
       signature([e]) !== signature([previous.get(key(e))!]),
   )
   async function submit() {
-    if (submitting.current || confirmed.current || denied.current || !dirty)
+    if (
+      submitting.current ||
+      confirmed.current ||
+      denied.current ||
+      loaded === null ||
+      !dirty
+    )
       return
     confirmed.current = true
     submitting.current = true
@@ -345,7 +351,7 @@ export function AuthorAcl({
     setError(null)
     setAnnouncement('')
     try {
-      const result = await api.saveReportAcl(slug, entries)
+      const result = await api.saveReportAcl(slug, entries, loaded)
       if (denied.current) return
       setLoaded(result.entries)
       setEntries(result.entries)
@@ -641,12 +647,19 @@ export function AuthorAcl({
               )}
               {error !== null &&
                 (error instanceof ApiError && error.status === 409 ? (
-                  <p role="alert" data-message-key="acl.last_manager">
-                    Сохранение отклонено: в ACL должен остаться хотя бы один
-                    действующий автор или администратор с правом «Управление
-                    ACL». Право у зрителей и у неактивных пользователей не
-                    считается.
-                  </p>
+                  error.envelope.details.message_key === 'acl.changed' ? (
+                    <p role="alert" data-message-key="acl.changed">
+                      ACL отчёта изменён после загрузки формы. Перечитайте
+                      список и повторите правки.
+                    </p>
+                  ) : (
+                    <p role="alert" data-message-key="acl.last_manager">
+                      Сохранение отклонено: в ACL должен остаться хотя бы один
+                      действующий автор или администратор с правом «Управление
+                      ACL». Право у зрителей и у неактивных пользователей не
+                      считается.
+                    </p>
+                  )
                 ) : (
                   <StatusMessage error={error} />
                 ))}

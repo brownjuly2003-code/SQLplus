@@ -23,11 +23,20 @@ streaming — `EXEC_PIPELINE.md`. При обнаружении расхожде
 | Данные target PostgreSQL, включая `pii` и `secret` | Конфиденциальность по зоне подключения и disclosure policy; целостность через минимальные grants и `BEGIN READ ONLY` |
 | Пароли target, `extension.auth_ref`, master keys и keyring backup | Никогда не раскрывать через API, UI, export или logs; шифровать authenticated envelope; восстанавливать вместе с keyring |
 | Пароли пользователей, session/CSRF/reset tokens | Хранить только предусмотренные hash/signature; предотвращать replay, fixation и межсессионное использование |
-| `report_draft`, sealed revisions, links, ACL и publication history | Авторизованные изменения, optimistic locking, immutable sealed aggregate и append-only events |
+| `report_draft`, sealed revisions, links, ACL и publication history | Авторизованные изменения, optimistic locking draft и report ACL с `expected_entries`, immutable sealed aggregate и append-only events |
 | `assist`, `run` journal, trace и retention metadata | Целостность аудита, fail-closed до обращения к target, доступ к общему журналу только admin |
 | SQL, параметры и metadata отчёта | Не допускать подмену; не считать validator sandbox; не раскрывать значения параметров в logs |
 | Доступность API, target pools и отдельных зон | Ограниченные body, budgets, очередь, concurrency, deadline, cancellation и reaper |
 | Обмен с внешним NL service | Передавать только явно разрешённый контекст; не раскрывать browser/connection secrets; не доверять ответу |
+
+PUT report ACL защищает от потерянного изменения каждый клиент, передающий
+`expected_entries`: отдельное чтение под блокировкой report после повторной
+проверки can_manage_acl сравнивает только principals и шесть прав.
+Устаревший список даёт 409 `acl.changed` без записи; manager, лишённый права
+до получения блокировки, получает 403 `denied`, а не `acl.changed`. UI всегда передаёт
+исходный ACL из GET/последнего успешного PUT. Поле optional для совместимости:
+клиенты без него остаются unconditional и этой защитой не покрыты.
+Display name, active flag и ACL другого report не являются версией ACL.
 
 ### 1.2 Акторы и уровень доверия
 
@@ -107,7 +116,7 @@ SQLplus. Любой новый обход этих четырёх потоков
 | STRIDE | Угроза | Control и источник | Остаточный риск | Проверки |
 |---|---|---|---|---|
 | Spoofing | Украденная или зафиксированная cookie выдаёт себя за user | Opaque rotating session, hash в БД, idle/absolute expiry, revoke; `ARCHITECTURE.md` §7, `API.md` «Session, CSRF…» | Компрометация browser/host до expiry; bearer cookie нельзя отличить от владельца | SEC-S2B-01, SEC-S2B-03, SEC-S2B-04 |
-| Tampering | Подмена body, CSRF, cursor, sort, link/target или optimistic version | Strict DTO/duplicate-key rejection, session-bound CSRF, allowlists, immutable link lookup, version checks; `API.md` «Конвенции», `EXEC_PIPELINE.md` §§2–5 | Скомпрометированный author действует в пределах своей зоны | SEC-S2B-06, SEC-S3A-01, SEC-S4A-02, SEC-S8-01 |
+| Tampering | Подмена body, CSRF, cursor, sort, link/target или optimistic version | Strict DTO/duplicate-key rejection, session-bound CSRF, allowlists, immutable link lookup, version checks; report ACL: сравнение `expected_entries` под report lock; `API.md` «Конвенции», `EXEC_PIPELINE.md` §§2–5 | Скомпрометированный author действует в пределах своей зоны; report ACL без optional precondition остаётся unconditional | SEC-S2B-06, SEC-S3A-01, SEC-S4A-02, SEC-S8-01; report ACL — сценарии «ACL1 — …» в `docs/specs/publication.md` |
 | Repudiation | User отрицает изменение или запуск | Response/structured log `trace_id`, actor IDs, `publication_event`, `run`; `DATA_MODEL.md` «Run state machine» | Host operator может изменить внешние logs; tamper-evident log store не входит в v1 | SEC-S4B-05, SEC-S10-03 |
 | Information disclosure | ACL bypass, raw PII/secret в response, URL, error, cache или DOM | Guard order, uniform disclosure, safe envelope, no sensitive links/URL; `ARCHITECTURE.md` §§4.2, 5, 7 | Browser с законным raw PII может сохранить его вне SQLplus | SEC-S6-01, SEC-S6-02, SEC-S9-02 |
 | Denial of service | Большое body, тяжёлый SQL, очередь или lockout abuse | Request caps, per-user/connection limits, timeout, queue, row/byte/cell caps; `EXEC_PIPELINE.md` §§4.3, 6–9 | Распределённый flood и намеренный lockout требуют ingress controls | SEC-S2B-02, SEC-S3B-03, SEC-S3B-04 |

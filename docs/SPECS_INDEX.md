@@ -21,8 +21,8 @@
 | sql-validation | docs/specs/sql-validation.md | S3a, S12 |
 | execution | docs/specs/execution.md | S3b, S12, S13 |
 | catalog | docs/specs/catalog.md | S4a, S5b |
-| authoring | docs/specs/authoring.md | S4a, S7a, S7b |
-| publication | docs/specs/publication.md | S4b, S7b |
+| authoring | docs/specs/authoring.md | S4a, S7a, S7b, ACL1 |
+| publication | docs/specs/publication.md | S4b, S7b, ACL1 |
 | drill | docs/specs/drill.md | S7b, S8, S12 |
 | export | docs/specs/export.md | S9, S12, S13 |
 | admin | docs/specs/admin.md | S10, S12, S14b |

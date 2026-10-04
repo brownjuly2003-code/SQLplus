@@ -24,6 +24,39 @@ Full replacement ACL, удаляющий последнее effective `can_manag
 - **WHEN** full replacement удаляет последнее такое право
 - **THEN** HTTP 409 и `error_class=conflict`; прежний ACL сохранён
 
+## Requirement: ACL precondition предотвращает потерянное изменение
+PUT report ACL SHALL принимать optional `expected_entries` с теми же strict
+правилами и unique principals, что у `entries`; explicit null SHALL давать
+400 invalid_request. После report row lock и повторного can_manage_acl SHALL
+отдельно читать stored ACL и сравнивать набор principals (role либо integer
+user id) и шесть boolean, игнорируя порядок. Несовпадение SHALL давать
+409 conflict с message_key `acl.changed`, не меняя rows, даже если entries
+равны stored ACL. Проверка SHALL предшествовать lookup user ids из entries
+и проверке последнего manager; expected ids SHALL NOT искаться в app_user.
+Без поля SHALL оставаться unconditional replacement прежних клиентов.
+UI SHALL всегда передавать loaded precondition; GET/PUT responses SHALL
+сохранять ровно report_id и entries. Оба списка SHALL входить в лимит body 1 MiB.
+
+### Scenario: ACL1 — устаревший ACL не возвращает отозванное право
+- **GIVEN** два manager прочитали один ACL, второй уже заменил его: добавил principal, снял одно из шести прав у существующего principal либо удалил principal
+- **WHEN** первый сохраняет с прежним expected_entries; отдельно body равен текущим rows, удаляет последнего manager либо содержит unknown user id
+- **THEN** каждый stale PUT даёт 409 conflict / acl.changed, ACL второго manager сохранён; снятое право и удалённый principal не возвращаются
+
+### Scenario: ACL1 — два конкурентных PUT имеют одного победителя
+- **GIVEN** два manager с отдельными сессиями имеют одинаковый expected_entries; третья транзакция держит report row lock
+- **WHEN** оба PUT с разными entries ожидают Lock в pg_stat_activity, затем holder освобождает report
+- **THEN** ровно один PUT даёт 200, другой 409 conflict / acl.changed; stored rows точно равны ACL победителя
+
+### Scenario: ACL1 — допустимые сохранения не отвергаются
+- **GIVEN** legacy PUT без expected_entries; отдельно свежий GET после чужой замены, иной порядок expected list, entries прошлого PUT, изменение ACL другого report либо display_name/is_active пользователя
+- **WHEN** сохраняют допустимые entries с effective manager
+- **THEN** legacy PUT остаётся unconditional даже после чужой замены; свежая/переставленная precondition и прошлый PUT response принимаются с 200; другой report и user metadata не вызывают конфликт
+
+### Scenario: ACL1 — право, отозванное до блокировки, даёт 403, а не acl.changed
+- **GIVEN** manager прошёл guard; третья транзакция держит report row lock, его PUT с expected_entries ожидает Lock в pg_stat_activity; control отличается только тем, что право не отзывают
+- **WHEN** прямым UPDATE снимают его can_manage_acl, затем holder освобождает report
+- **THEN** control даёт HTTP 200; negative даёт HTTP 403 и `error_class=denied`, а не 409 acl.changed; rows равны состоянию после отзыва
+
 ## Requirement: несовместимый target param contract блокирует publish
 Publish target revision, чей `param_contract_hash` не совпадает с published source `revision_link`, SHALL давать HTTP 409 и `error_class=conflict` с safe slugs и SHALL NOT менять current publication (`docs/DATA_MODEL.md` Seal; `docs/API.md` Publish).
 

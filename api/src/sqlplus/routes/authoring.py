@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable, Mapping
 from time import monotonic
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -299,18 +299,52 @@ class ReportAclEntry(_Input):
 
 class PutReportAclRequest(_Input):
     entries: list[ReportAclEntry]
+    expected_entries: list[ReportAclEntry] | None = None
+
+    @field_validator("expected_entries", mode="before")
+    @classmethod
+    def non_null_expected_entries(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("expected ACL entries must be a list")
+        return value
 
     @model_validator(mode="after")
     def unique_principals(self) -> PutReportAclRequest:
-        principals = [
-            ("role", entry.role)
-            if entry.role is not None
-            else ("user_id", entry.user_id)
-            for entry in self.entries
-        ]
-        if len(principals) != len(set(principals)):
-            raise ValueError("duplicate ACL principal")
+        for entries in (self.entries, self.expected_entries):
+            if entries is None:
+                continue
+            principals = [
+                ("role", entry.role)
+                if entry.role is not None
+                else ("user_id", entry.user_id)
+                for entry in entries
+            ]
+            if len(principals) != len(set(principals)):
+                raise ValueError("duplicate ACL principal")
         return self
+
+
+_ACL_RIGHTS = (
+    "can_view",
+    "can_view_pii",
+    "can_export",
+    "can_edit",
+    "can_publish",
+    "can_manage_acl",
+)
+
+
+def _acl_signature(
+    entries: Iterable[Mapping[str, object]],
+) -> dict[tuple[str, object], tuple[object, ...]]:
+    return {
+        ("role", entry["role"])
+        if entry["role"] is not None
+        else ("user_id", int(str(entry["user_id"]))): tuple(
+            entry[right] for right in _ACL_RIGHTS
+        )
+        for entry in entries
+    }
 
 
 async def _draft_stage(request: Request, principal: Principal) -> None:
@@ -543,6 +577,11 @@ async def put_report_acl(
         ).fetchone()
         if allowed is None:
             raise access_denied()
+        if body.expected_entries is not None:
+            stored = await _report_acl_entries(conn, report_id)
+            expected = [entry.model_dump() for entry in body.expected_entries]
+            if _acl_signature(expected) != _acl_signature(stored):
+                raise ApiError(409, "conflict", "Конфликт", "acl.changed")
         user_ids = {int(entry.user_id) for entry in body.entries if entry.user_id}
         if user_ids:
             users = await (

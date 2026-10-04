@@ -131,6 +131,13 @@ trailer `draft_conflict`. В обоих случаях run=`failed/draft_conflic
 захвата metadata нет. Успешный preview атомарно фиксирует columns/fingerprint,
 `last_preview_at`, `version + 1` и terminal succeeded run; UI перечитывает draft.
 
+`PUT /api/v1/reports/{slug}/acl` принимает optional `expected_entries` — ACL,
+прочитанный клиентом. После блокировки report и повторной проверки
+`can_manage_acl` отдельное чтение сравнивает его с текущим stored ACL.
+Несовпадение даёт `409 conflict`, `message_key=acl.changed`, без записи.
+UI всегда передаёт precondition; отсутствие поля сохраняет unconditional
+replacement для прежних клиентов. Это защита только клиентов, передающих поле.
+
 ### Pagination
 
 Metadata lists используют opaque `cursor` и `limit`: default 50, range
@@ -224,7 +231,7 @@ target. Snapshot между requests не удерживается; `complete` �
 | csrf | 403 | `X-CSRF-Token` отсутствует, не совпадает с session или истёк вместе с ней |
 | denied | 403 | Role, ownership, report ACL, connection ACL, published state или immutable drill link не разрешает действие |
 | not_found | 404 | Path identifier malformed на router boundary либо ресурс не существует после applicable guard-проверок; ответ не раскрывает чужой ресурс |
-| conflict | 409 | Optimistic version, slug/name, current publication, link compatibility или иной resource-state precondition конфликтует |
+| conflict | 409 | Optimistic version, slug/name, current publication, link compatibility или иной resource-state precondition конфликтует; PUT report ACL: `acl.changed` при stale precondition, `resource.conflict` при снятии последнего effective manager |
 | schema_drift | 409 | Descriptor published execution не совпал с sealed `schema_fingerprint`; run=`failed` |
 | draft_conflict | 409 | Version preview изменилась между target execution и assist update; run=`failed`; до header JSON 409, после header HTTP 200 с error trailer |
 | idempotency_conflict | 409 | Тот же scoped `Idempotency-Key` повторён с другим semantic body |
@@ -263,6 +270,7 @@ JSON object с ключами `K`, а `json` — значение любого J
 
 `ReportAclEntry` добавляет обязательные boolean `can_view`, `can_view_pii`,
 `can_export`, `can_edit`, `can_publish`, `can_manage_acl`.
+Те же strict правила применяются к `entries` и `expected_entries` PUT report ACL.
 `ConnectionAclEntry` добавляет обязательный boolean `can_use`.
 
 ### Budget, sort и presentation
@@ -769,11 +777,27 @@ disclosure policy, поэтому даже privileged author не получае
 `base_revision_id=revision_id`, пустыми preview fields; current publication
 не меняется.
 
-`PutReportAclRequest` содержит единственное обязательное поле
-`entries: ReportAclEntry[]`. Это full replacement. Principal unique; пустой
-набор допустим только если транзакция не удаляет последний effective
-`can_manage_acl`, иначе `409 conflict`. Response:
-`{report_id: id, entries: ReportAclEntry[]}`.
+`PutReportAclRequest` содержит обязательное `entries: ReportAclEntry[]`
+и optional `expected_entries: ReportAclEntry[]`. Это full replacement.
+В каждом списке principal unique, ровно одно из role/user_id не null и все
+шесть прав — strict boolean. Явный `expected_entries: null`, строка либо
+невалидная запись дают `400 invalid_request`; отсутствие поля допустимо для
+обратной совместимости прежних unconditional клиентов. UI всегда передаёт поле.
+Оба списка вместе с остальным JSON body учитываются в общем лимите 1 MiB.
+
+При наличии `expected_entries` сравнение с stored ACL игнорирует порядок:
+совпадают набор principals (роль либо user id как integer) и шесть boolean
+каждого principal. Display name и active flag пользователей не сравниваются;
+ACL другого отчёта не участвует. User ids из expected list не ищутся в directory:
+несуществующий id даёт несовпадение. Даже если `entries` уже равны stored ACL,
+stale precondition даёт `409 conflict`, `message_key=acl.changed`, без записи.
+
+Порядок проверок: guard 404/403 denied → body 400 → блокировка report
+(исчезнувший report: 404) и повторный can_manage_acl 403 → отдельное чтение stored ACL и precondition
+409 acl.changed → поиск user ids из `entries` (unknown id: 400) → replacement
+→ проверка последнего effective `can_manage_acl` (409 conflict,
+`message_key=resource.conflict`, rollback). GET и успешный PUT сохраняют response
+`{report_id: id, entries: ReportAclEntry[]}` без новых полей.
 
 `AclPrincipalChoice` содержит обязательные `user_id`, `login`,
 `display_name`, `role`. Scoped-справочник возвращает только active users и не
