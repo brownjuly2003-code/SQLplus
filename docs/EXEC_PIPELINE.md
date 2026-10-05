@@ -1139,13 +1139,27 @@ type-specific text → formula guard → cell cap → RFC 4180 quoting. Поэт
 | Тип | CSV representation |
 |---|---|
 | NULL | пустое поле |
+| пустая строка | `""` |
 | `numeric` | fixed decimal без exponent и locale separators |
+| `real`, `double precision` | кратчайшая десятичная запись, которая читается обратно в то же значение; exponent возможен (`1e+21`) |
 | `date` | ISO 8601 `YYYY-MM-DD` |
 | timestamp/timestamptz | ISO 8601; timestamptz normalizes to UTC с `Z` |
 | array | PostgreSQL text representation |
-| `bytea` | PostgreSQL hex form `\\x...` |
+| `bytea` | PostgreSQL hex form: `\x` и hex в нижнем регистре |
 | boolean | `true` / `false` |
 | masked | `***` |
+
+Header cell — `revision_column.label` видимой колонки. Array и `bytea`
+приводит к тексту data wrapper на target, до `cell_cap + 1` символов: array —
+`::text`, `bytea` — `'\x' || encode(…, 'hex')`, поэтому hex-форма не зависит
+от `bytea_output`. Элементы array выводятся по настройкам session target.
+Non-finite `real`, `double precision` и `numeric` дают `driver`, как в view.
+
+Field берётся в кавычки, только если содержит `"`, `,`, CR или LF. Record из
+одного NULL-поля записывается как `""`, чтобы не стать пустой строкой файла.
+Field длиннее `cell_cap` у `text`, `varchar`, `json`, `jsonb` обрезается до
+prefix с маркером `…[truncated]`, у остальных типов заменяется маркером;
+обрезанная header cell на completeness не влияет.
 
 Если итоговое textual field начинается с `=`, `+`, `-` или `@`, перед ним
 добавляется ASCII apostrophe. Это делается после numeric/date conversion, но
@@ -1176,6 +1190,11 @@ CSV trailer никогда не добавляется. При mid-stream driver
 run становится failed; клиент не должен импортировать его как успешный. UI
 после закрытия потока всегда читает status endpoint и явно показывает
 truncation/error.
+
+Rows уходят в response частями: serialized rows копятся до границы fetch или
+до 64 KiB, поэтому память процесса не зависит от числа строк. У failed и
+cancelled run `row_count` и `byte_count` считают только отправленные части;
+строки, сериализованные после последней отправленной части, в счёт не входят.
 
 ## 14. Evidence S1b и обязательные product controls
 

@@ -32,6 +32,7 @@ from sqlplus.clock import rfc3339
 from sqlplus.db import assist_connection
 from sqlplus.execution import (
     AssistUnavailable,
+    CsvOptions,
     InvalidParameter,
     InvalidRequest,
     RowLink,
@@ -60,13 +61,19 @@ EXECUTION_ERRORS = (400, 401, 403, 404, 409, 422, 502, 503, 504)
 _ROLES = ("viewer", "author", "admin")
 _VIEW_GUARD = require_guard(*_ROLES, stages=(published_view_stage,))
 _ID = re.compile(f"(?:{BIGINT_REGEX})")
+_NDJSON = "application/x-ndjson; charset=utf-8"
+_CSV = "text/csv; charset=utf-8"
 
 
 class _WatchedStreamingResponse(StreamingResponse):
     def __init__(
-        self, content: AsyncIterator[bytes], watcher: RunWatcher, stream: object
+        self,
+        content: AsyncIterator[bytes],
+        watcher: RunWatcher,
+        stream: object,
+        media_type: str = _NDJSON,
     ):
-        super().__init__(content, media_type="application/x-ndjson; charset=utf-8")
+        super().__init__(content, media_type=media_type)
         self.watcher = watcher
         self.stream = stream
 
@@ -209,13 +216,20 @@ async def _execute(
     sort: Sequence[_RunSortBody],
     offset: int,
     runtime: Mapping[str, object],
+    csv: CsvOptions | None = None,
 ) -> Response:
-    """Run one published revision as `kind`; view and drill share every step."""
+    """Run one published revision as `kind`; view and drill share every step.
+
+    With `csv` the run is an export: the same steps under `export_budget`,
+    and a CSV body without row links.
+    """
     try:
         budget = resolve_budget(
             kind,
             connection_budget=published.connection_budget,
-            revision_budget=published.revision_budget,
+            revision_budget=(
+                published.revision_budget if csv is None else published.export_budget
+            ),
             runtime=runtime,
             offset=offset,
             connection_max_concurrency=published.connection_max_concurrency,
@@ -306,7 +320,8 @@ async def _execute(
             can_view_pii=published.can_view_pii,
             labels=published.labels,
             watcher=watcher,
-            links=published.links,
+            links=() if csv is not None else published.links,
+            csv=csv,
         )
     except StreamError as error:
         await watcher.close()
@@ -327,7 +342,9 @@ async def _execute(
             async for record in stream:
                 yield record
 
-    return _WatchedStreamingResponse(records(), watcher, stream)
+    return _WatchedStreamingResponse(
+        records(), watcher, stream, _NDJSON if csv is None else _CSV
+    )
 
 
 async def run_report(

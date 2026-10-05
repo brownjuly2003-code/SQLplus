@@ -289,6 +289,7 @@ def _projected_columns(
     descriptor: CanonicalDescriptor,
     output_columns: Sequence[OutputColumn],
     can_view_pii: bool,
+    csv_text: bool = False,
 ) -> tuple[list[sql.Composable], tuple[ResultColumn, ...]]:
     metadata = {column.name: column for column in output_columns}
     descriptor_names = {column.name for column in descriptor.columns}
@@ -320,7 +321,7 @@ def _projected_columns(
             expression = sql.SQL("CASE WHEN false THEN {} ELSE NULL END").format(
                 expression
             )
-        bounded = _bounded_projection(expression, descriptor_column.pg_type)
+        bounded = _bounded_projection(expression, descriptor_column.pg_type, csv_text)
         projections.append(
             sql.SQL("{} AS {}").format(bounded, sql.Identifier(descriptor_column.name))
         )
@@ -332,15 +333,31 @@ def _projected_columns(
     return projections, tuple(result_columns)
 
 
-def _bounded_projection(expression: sql.Composable, pg_type: str) -> sql.Composable:
+def _bounded_projection(
+    expression: sql.Composable, pg_type: str, csv_text: bool = False
+) -> sql.Composable:
+    """Bound a variable-width value on the server, in the text its body carries.
+
+    NDJSON takes base64 for `bytea` and a JSON array; CSV takes the PostgreSQL
+    hex form and the PostgreSQL array text (docs/EXEC_PIPELINE.md §13).
+    """
     if pg_type in _VARIABLE_TEXT_TYPES:
         return sql.SQL("left(({})::text, %(__sqlplus_cell_chars)s)").format(expression)
     if pg_type == "bytea":
+        if csv_text:
+            # Spelled out instead of `::text`: independent of `bytea_output`.
+            return sql.SQL(
+                "left(E'\\\\x' || encode(({})::bytea, 'hex'), %(__sqlplus_cell_chars)s)"
+            ).format(expression)
         return sql.SQL(
             "left(replace(encode(({})::bytea, 'base64'), E'\\n', ''), "
             "%(__sqlplus_cell_chars)s)"
         ).format(expression)
     if pg_type.endswith("[]"):
+        if csv_text:
+            return sql.SQL("left(({})::text, %(__sqlplus_cell_chars)s)").format(
+                expression
+            )
         if pg_type in {"json[]", "jsonb[]"}:
             return sql.SQL(
                 "left(to_json(({})::text[])::text, %(__sqlplus_cell_chars)s)"
@@ -382,12 +399,13 @@ def build_data_wrapper(
     *,
     can_view_pii: bool = False,
     bound_values: Mapping[str, object] | None = None,
+    csv_text: bool = False,
 ) -> DataWrapper:
     """Build the bounded, masked data query entirely from safe SQL fragments."""
     if not isinstance(budget, EffectiveBudget) or type(can_view_pii) is not bool:
         raise ValueError("invalid data wrapper")
     projections, result_columns = _projected_columns(
-        descriptor, output_columns, can_view_pii
+        descriptor, output_columns, can_view_pii, csv_text
     )
     order_by = _order_by(
         normalized_sort, {column.name: column.raw_name for column in descriptor.columns}

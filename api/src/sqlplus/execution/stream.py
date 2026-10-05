@@ -1,4 +1,4 @@
-"""Bounded NDJSON service stream over an already committed run row."""
+"""Bounded NDJSON and CSV service streams over an already committed run row."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 import math
+import re
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
@@ -46,6 +47,11 @@ _MARKER = "…[truncated]"
 _MARKER_BYTES = len(_MARKER.encode("utf-8"))
 _REASONS = ("page_size", "row_cap", "byte_cap", "cell_cap")
 _NO_TRAILER = object()
+_TEXT_FAMILY = frozenset({"text", "varchar", "json", "jsonb"})
+_CSV_BOM = b"\xef\xbb\xbf"
+_CSV_FORMULA = ("=", "+", "-", "@")
+_CSV_QUOTED = re.compile('[",\r\n]')
+_CSV_CHUNK_BYTES = 64 * 1024
 
 
 class PreviewHandler(Protocol):
@@ -292,6 +298,91 @@ def serialize_row(
     return values, truncated
 
 
+@dataclass(frozen=True, slots=True)
+class CsvOptions:
+    """Request options of one CSV export."""
+
+    bom: bool = False
+
+
+def _csv_text(value: object, pg_type: str) -> str | None:
+    """Type-specific CSV text of one unmasked value; NULL stays None.
+
+    The export wrapper already sent an array as PostgreSQL text and `bytea`
+    as the hex form; every other type goes through the NDJSON normalization.
+    """
+    if value is None:
+        return None
+    if pg_type.endswith("[]") or pg_type == "bytea":
+        if not isinstance(value, str):
+            raise ValueError
+        return value
+    normalized = _normalize(value, pg_type)
+    if isinstance(normalized, bool):
+        return "true" if normalized else "false"
+    if isinstance(normalized, float):
+        return repr(normalized)
+    return str(normalized)
+
+
+def _csv_field(text: str, cell_cap: int, text_family: bool) -> tuple[str, bool]:
+    """Formula guard, cell cap, then quoting: the apostrophe counts in the cap."""
+    if text.startswith(_CSV_FORMULA):
+        text = "'" + text
+    clipped = len(text.encode("utf-8")) > cell_cap
+    if clipped:
+        if cell_cap < _MARKER_BYTES:
+            raise ValueError
+        text = _string_cap(text, cell_cap)[0] if text_family else _MARKER
+    if not text or _CSV_QUOTED.search(text):
+        # An empty string is quoted, so that only NULL is an empty field.
+        text = '"' + text.replace('"', '""') + '"'
+    return text, clipped
+
+
+def _csv_line(fields: Sequence[str]) -> bytes:
+    # A lone NULL would be a blank line, which CSV readers skip as no record.
+    return ((",".join(fields) or '""') + "\r\n").encode("utf-8")
+
+
+def csv_header(labels: Sequence[str], cell_cap: int, bom: bool) -> bytes:
+    """The header record after an optional BOM; a label is not a trusted text."""
+    try:
+        fields = [_csv_field(label, cell_cap, True)[0] for label in labels]
+        return (_CSV_BOM if bom else b"") + _csv_line(fields)
+    except (ValueError, TypeError, UnicodeError):
+        raise StreamError("driver") from None
+
+
+def csv_record(
+    row: Sequence[object], columns: Sequence[ResultColumn], cell_cap: int
+) -> tuple[bytes, list[int]]:
+    """One CRLF-terminated data record and the positions of its clipped cells.
+
+    Field order: disclosure mask, type text, formula guard, cell cap, quoting.
+    """
+    if len(row) != len(columns):
+        raise StreamError("driver")
+    fields: list[str] = []
+    truncated: list[int] = []
+    try:
+        for index, (raw, column) in enumerate(zip(row, columns, strict=True)):
+            if column.masked:
+                fields.append("***")
+                continue
+            text = _csv_text(raw, column.pg_type)
+            if text is None:
+                fields.append("")
+                continue
+            field, clipped = _csv_field(text, cell_cap, column.pg_type in _TEXT_FAMILY)
+            if clipped:
+                truncated.append(index)
+            fields.append(field)
+        return _csv_line(fields), truncated
+    except (ValueError, TypeError, OverflowError, UnicodeError):
+        raise StreamError("driver") from None
+
+
 def _trailer(
     completeness: str | None,
     duration_ms: int,
@@ -353,6 +444,9 @@ class RunStream:
     Breaking out of ``async for`` alone does not close an iterator.
     """
 
+    # Rows are sent one record at a time; a subclass may batch them.
+    _chunk_bytes = 0
+
     def __init__(
         self,
         *,
@@ -369,6 +463,7 @@ class RunStream:
         watcher: RunWatcher | None = None,
         preview_handler: PreviewHandler | None = None,
         links: Sequence[_BoundLink] = (),
+        prefetched: Sequence[Sequence[object]] | None = None,
     ) -> None:
         self.run = run
         self.budget = budget
@@ -383,6 +478,9 @@ class RunStream:
         self.started = started
         self.watcher = watcher
         self.preview_handler = preview_handler
+        # Rows a preflight already took from the cursor: an empty sequence
+        # means the source has none, None means nothing was fetched yet.
+        self._prefetched = None if prefetched is None else list(prefetched)
         self._iterator = self._records()
         self._closed = False
         self._terminal = False
@@ -506,13 +604,56 @@ class RunStream:
             )
         return descriptors
 
+    def _reserve(self) -> int:
+        """Bytes of `byte_cap` kept for what follows the last row."""
+        return trailer_reserve(self.budget)
+
+    def _row_record(
+        self, row: Sequence[object], count: int
+    ) -> tuple[bytes, Sequence[int]]:
+        """One row as body bytes, and the positions of its clipped cells."""
+        values, cells = serialize_row(row, self.columns, self.budget.cell_cap)
+        record = encode_record(
+            {
+                "type": "row",
+                "index": self.budget.offset + count,
+                "values": values,
+                "links": self._row_links(values, cells),
+                "truncated_cells": cells,
+            }
+        )
+        return record, cells
+
+    def _trailer_record(
+        self,
+        completeness: str | None,
+        count: int,
+        byte_count: int,
+        reasons: Sequence[str],
+        error: StreamError | None,
+    ) -> bytes | None:
+        return encode_record(
+            _trailer(
+                completeness,
+                max(0, int((monotonic() - self.started) * 1000)),
+                count,
+                byte_count,
+                reasons,
+                error,
+            )
+        )
+
     async def _records(self) -> AsyncIterator[bytes]:
         count = 0
         byte_count = len(self.header)
         reasons: set[str] = set()
-        reserve = trailer_reserve(self.budget)
-        buffered: list[Sequence[object]] = []
-        exhausted = False
+        reserve = self._reserve()
+        buffered: list[Sequence[object]] = list(self._prefetched or ())
+        exhausted = self._prefetched is not None and not buffered
+        # Serialized rows not yet handed to the response; the sent counters
+        # move only when a chunk goes out.
+        pending: list[bytes] = []
+        pending_bytes = 0
         try:
             self._sent_bytes = len(self.header)
             yield self.header
@@ -548,16 +689,7 @@ class RunStream:
                         else "page_size"
                     )
                     break
-                values, cells = serialize_row(row, self.columns, self.budget.cell_cap)
-                record = encode_record(
-                    {
-                        "type": "row",
-                        "index": self.budget.offset + count,
-                        "values": values,
-                        "links": self._row_links(values, cells),
-                        "truncated_cells": cells,
-                    }
-                )
+                record, cells = self._row_record(row, count)
                 if byte_count + len(record) + reserve > self.budget.byte_cap:
                     if count == 0:
                         raise StreamError("byte_cap")
@@ -567,37 +699,40 @@ class RunStream:
                     reasons.add("cell_cap")
                 count += 1
                 byte_count += len(record)
+                pending.append(record)
+                pending_bytes += len(record)
+                if not buffered or pending_bytes >= self._chunk_bytes:
+                    self._sent_count = count
+                    self._sent_bytes = byte_count
+                    yield b"".join(pending)
+                    pending.clear()
+                    pending_bytes = 0
+            if pending:
                 self._sent_count = count
                 self._sent_bytes = byte_count
-                yield record
+                yield b"".join(pending)
+                pending.clear()
             completeness = (
                 "truncated" if reasons else ("complete" if count else "complete_empty")
             )
             await self._close_stack()
             self._closed = True
             winning_error = await self._finish(None, count, byte_count, completeness)
+            trailer = None
             if winning_error is None:
-                yield encode_record(
-                    _trailer(
-                        completeness,
-                        max(0, int((monotonic() - self.started) * 1000)),
-                        count,
-                        byte_count,
-                        [reason for reason in _REASONS if reason in reasons],
-                        None,
-                    )
+                trailer = self._trailer_record(
+                    completeness,
+                    count,
+                    byte_count,
+                    [reason for reason in _REASONS if reason in reasons],
+                    None,
                 )
             elif isinstance(winning_error, StreamError):
-                yield encode_record(
-                    _trailer(
-                        None,
-                        max(0, int((monotonic() - self.started) * 1000)),
-                        count,
-                        byte_count,
-                        (),
-                        winning_error,
-                    )
+                trailer = self._trailer_record(
+                    None, count, byte_count, (), winning_error
                 )
+            if trailer is not None:
+                yield trailer
         except asyncio.CancelledError:
             # The canceller owns the terminal cause; the reaper handles orphaned rows.
             self._terminal = True
@@ -617,20 +752,45 @@ class RunStream:
             except Exception:  # noqa: BLE001, S110
                 pass
             self._closed = True
+            # Rows still pending were never sent and are not counted.
+            count, byte_count = self._sent_count, self._sent_bytes
             winning_error = await self._finish(error, count, byte_count)
             if isinstance(winning_error, StreamError):
-                yield encode_record(
-                    _trailer(
-                        None,
-                        max(0, int((monotonic() - self.started) * 1000)),
-                        count,
-                        byte_count,
-                        (),
-                        winning_error,
-                    )
+                trailer = self._trailer_record(
+                    None, count, byte_count, (), winning_error
                 )
+                if trailer is not None:
+                    yield trailer
         finally:
             await self.aclose()
+
+
+class CsvStream(RunStream):
+    """The export body: CSV records in chunks of one fetch, and no trailer.
+
+    The outcome of the run is read from `GET /runs/{trace_id}`; a stream that
+    fails after its first byte leaves an incomplete file.
+    """
+
+    _chunk_bytes = _CSV_CHUNK_BYTES
+
+    def _reserve(self) -> int:
+        return 0
+
+    def _row_record(
+        self, row: Sequence[object], count: int
+    ) -> tuple[bytes, Sequence[int]]:
+        return csv_record(row, self.columns, self.budget.cell_cap)
+
+    def _trailer_record(
+        self,
+        completeness: str | None,
+        count: int,
+        byte_count: int,
+        reasons: Sequence[str],
+        error: StreamError | None,
+    ) -> None:
+        return None
 
 
 async def open_run_stream(
@@ -654,7 +814,14 @@ async def open_run_stream(
     watcher: RunWatcher | None = None,
     preview_handler: PreviewHandler | None = None,
     links: Sequence[RowLink] = (),
+    csv: CsvOptions | None = None,
 ) -> RunStream:
+    """Open the target cursor and return the body stream of one committed run.
+
+    With `csv` the body is a CSV export. Its byte-cap preflight runs here,
+    before any byte of the response: the header and at most one data row are
+    serialized by the code of the stream itself.
+    """
     started = committed_monotonic
     deadline = started + (run.deadline_at - run.started_at).total_seconds()
     stack = AsyncExitStack()
@@ -703,10 +870,47 @@ async def open_run_stream(
             budget,
             can_view_pii=can_view_pii,
             bound_values=bound_values,
+            csv_text=csv is not None,
         )
         await lower_statement_timeout_async(target, budget, deadline)
         cursor = await open_data_cursor_async(target, run.trace_id, wrapper)
         stack.push_async_callback(cursor.close)
+        if csv is not None:
+            header = csv_header(
+                [
+                    (labels or {}).get(column.name, (column.name, None))[0]
+                    for column in wrapper.columns
+                ],
+                budget.cell_cap,
+                csv.bom,
+            )
+            if len(header) > budget.byte_cap:
+                raise StreamError("byte_cap")
+            try:
+                first = list(await cursor.fetchmany(1))
+            except psycopg.Error as error:
+                raise target_error(error, target) from None
+            if first:
+                record, _ = csv_record(first[0], wrapper.columns, budget.cell_cap)
+                if len(header) + len(record) > budget.byte_cap:
+                    raise StreamError("byte_cap")
+            stream: RunStream = CsvStream(
+                run=run,
+                budget=budget,
+                assist_pool=assist_pool,
+                stack=stack,
+                cursor=cursor,
+                target=target,
+                columns=wrapper.columns,
+                header=header,
+                deadline=deadline,
+                started=started,
+                watcher=watcher,
+                prefetched=first,
+            )
+            if watcher is not None:
+                watcher.bind_stream(stream)
+            return stream
         columns = [
             StreamColumn(
                 column.name,

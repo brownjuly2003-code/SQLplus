@@ -20,7 +20,10 @@ _VIEW_SQL = (
     "AND a.can_view AND (a.user_id = %(user_id)s OR a.role = %(role)s)), "
     "EXISTS (SELECT 1 FROM report_acl a WHERE a.report_id = r.id "
     "AND a.can_view_pii AND (a.user_id = %(user_id)s OR a.role = %(role)s)), "
-    "r.id, rev.param_contract_hash "
+    "r.id, rev.param_contract_hash, "
+    "EXISTS (SELECT 1 FROM report_acl a WHERE a.report_id = r.id "
+    "AND a.can_export AND (a.user_id = %(user_id)s OR a.role = %(role)s)), "
+    "rev.export_allowed, rev.export_budget "
     "FROM report r JOIN report_revision rev ON rev.id = r.published_revision_id "
     "JOIN connection c ON c.id = r.connection_id "
 )
@@ -55,6 +58,9 @@ class PublishedView:
     connection_budget: dict[str, object]
     connection_max_concurrency: int
     can_view_pii: bool
+    can_export: bool
+    export_allowed: bool
+    export_budget: dict[str, object]
     parameters: list[ParameterSpec]
     sort_columns: list[RevisionColumn]
     output_columns: list[OutputColumn]
@@ -146,6 +152,9 @@ async def load_published_view(
         connection_budget=dict(row[7]),
         connection_max_concurrency=int(row[8]),
         can_view_pii=bool(row[10]),
+        can_export=bool(row[13]),
+        export_allowed=bool(row[14]),
+        export_budget=dict(row[15]),
         parameters=[
             ParameterSpec(
                 name=str(item[0]),

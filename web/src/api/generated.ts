@@ -557,11 +557,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Not Implemented
-         * @description Scaffolding answer until the owning slice implements the endpoint.
-         */
-        post: operations["not_implemented_api_v1_reports__slug__export_post"];
+        /** Export Report */
+        post: operations["export_report_api_v1_reports__slug__export_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3389,7 +3386,7 @@ export interface operations {
             };
         };
     };
-    not_implemented_api_v1_reports__slug__export_post: {
+    export_report_api_v1_reports__slug__export_post: {
         parameters: {
             query?: never;
             header?: never;

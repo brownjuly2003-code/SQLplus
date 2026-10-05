@@ -753,10 +753,24 @@ Offset/page size отсутствуют. Backend использует current pu
 | `POST /api/v1/reports/{slug}/export` | session → CSRF → role any → `can_view` → `can_export` → `export_allowed=true` | `ExportRequest` | `200 text/csv`; header `X-SQLplus-Trace-Id` | `invalid_request`, `invalid_parameter`, `unauthenticated`, `csrf`, `denied`, `not_found`, `schema_drift`, `sql_rejected`, `byte_cap`, `driver`, `connection`, `queue_timeout`, `service_unavailable`, `timeout` |
 
 CSV — UTF-8, optional BOM, одна header row, RFC 4180 quoting и CRLF records.
+Header cells — labels видимых колонок published revision в порядке колонок.
 Disclosure mask идёт до type text, formula guard, `cell_cap` и quoting.
 Formula guard добавляет ASCII apostrophe к header/data field, начинающемуся
-на `=`, `+`, `-`, `@`. `numeric` не имеет exponent; timestamptz нормализуется
-в UTC `Z`; arrays используют PostgreSQL text; `bytea` — `\\x...`.
+на `=`, `+`, `-`, `@`; он идёт после numeric conversion, поэтому отрицательное
+число выходит как `'-7`. `numeric` не имеет exponent; `real` и
+`double precision` — кратчайшая десятичная запись, которая читается обратно
+в то же значение, exponent возможен (`1e+21`); timestamptz нормализуется в
+UTC `Z`; arrays используют PostgreSQL text; `bytea` — `\x` и hex в нижнем
+регистре; boolean — `true`/`false`.
+
+Field берётся в кавычки, только если содержит `"`, `,`, CR или LF; кавычка
+внутри удваивается. NULL — пустое поле, пустая строка — `""`. Record из
+одного NULL-поля записывается как `""`: иначе он был бы пустой строкой файла.
+Field длиннее `cell_cap` (apostrophe входит в длину) у `text`, `varchar`,
+`json`, `jsonb` обрезается до prefix с маркером `…[truncated]` в пределах
+`cell_cap`, у остальных типов заменяется маркером. Обрезанная data cell даёт
+`truncated`; обрезанная header cell на completeness не влияет.
+`Content-Disposition` не отправляется: имя файла выбирает клиент.
 
 Preflight до HTTP response start сериализует bounded header и не более одной
 bounded первой data row тем же кодом, что stream:
@@ -772,6 +786,9 @@ bounded первой data row тем же кодом, что stream:
 CSV trailer запрещён. Mid-stream driver/connection error оставляет partial
 file и failed run. UI всегда читает `GET /api/v1/runs/{trace_id}` и принимает
 файл только после terminal `succeeded`; `completeness` заранее неизвестна.
+Rows уходят в response частями: часть закрывается на границе fetch (до 500
+rows) или по достижении 64 KiB. `byte_count` включает BOM и header; у failed
+и cancelled run `row_count` и `byte_count` считают только отправленное.
 
 ## Authoring
 
