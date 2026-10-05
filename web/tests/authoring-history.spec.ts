@@ -1055,7 +1055,12 @@ for (const theme of ['light', 'dark']) {
     await expect(
       page.getByRole('tab', { name: 'SQL', exact: true }),
     ).toBeFocused()
+    // Radix moves the roving focus on a timer: a second key sent before the
+    // first has landed is handled by the same tab again.
     await page.keyboard.press('ArrowRight')
+    await expect(
+      page.getByRole('tab', { name: 'Параметры', exact: true }),
+    ).toBeFocused()
     await page.keyboard.press('ArrowRight')
     const columns = page.getByRole('tab', { name: 'Колонки', exact: true })
     await expect(columns).toBeFocused()
