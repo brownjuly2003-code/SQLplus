@@ -1,0 +1,53 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+.cm-editor {
+  border: 1px solid var(--input);
+  border-radius: var(--radius);
+  overflow: hidden;
+  color: var(--foreground);
+  background: var(--card);
+}
+.cm-editor.cm-focused,
+.cm-editor:has(.cm-content:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.cm-editor .cm-content:focus-visible {
+  outline: none;
+}
+/* Long lines scroll inside the view: the text keeps its whitespace. */
+.cm-editor .cm-scroller {
+  max-height: 36rem;
+  overflow: auto;
+  font:
+    14px/1.6 ui-monospace,
+    monospace;
+}
+.cm-editor .cm-gutters {
+  color: var(--muted-foreground);
+  background: var(--muted);
+  border-color: var(--border);
+}
+.cm-editor .cm-content ::selection {
+  background: var(--accent);
+}
+.tok-keyword,
+.tok-operator {
+  color: var(--primary);
+  font-weight: 600;
+}
+.tok-comment {
+  color: var(--muted-foreground);
+}
+.cm-diff-file,
+.cm-diff-hunk {
+  color: var(--muted-foreground);
+}
+.cm-diff-add {
+  background: color-mix(in oklch, var(--primary) 16%, transparent);
+}
+.cm-diff-remove {
+  background: color-mix(in oklch, var(--destructive) 16%, transparent);
+}

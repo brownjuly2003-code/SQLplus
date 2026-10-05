@@ -30,7 +30,13 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { HomePage } from '@/pages/home'
 import { LoginPage } from '@/pages/login'
 import { ResultPage } from '@/pages/result'
-import { authorSearch, newAuthorSearch } from '@/lib/authoring-state'
+import {
+  authorSearch,
+  historyKey,
+  historyPageSize,
+  historySearch,
+  newAuthorSearch,
+} from '@/lib/authoring-state'
 import {
   parseSearch,
   reportSearch,
@@ -50,6 +56,11 @@ const NewReportPage = lazy(() =>
 const AuthorEditorPage = lazy(() =>
   import('@/pages/authoring').then((module) => ({
     default: module.AuthorEditorPage,
+  })),
+)
+const HistoryPage = lazy(() =>
+  import('@/pages/history').then((module) => ({
+    default: module.HistoryPage,
   })),
 )
 
@@ -332,6 +343,70 @@ function AuthorScreen() {
     </Suspense>
   )
 }
+const historyRoute = createRoute({
+  getParentRoute: () => authenticated,
+  path: '/authoring/$slug/history',
+  validateSearch: historySearch,
+  // The loader answers for the rights and the first page once per visit; the
+  // selection and the later pages live in the URL and are read by the screen.
+  gcTime: 0,
+  shouldReload: false,
+  beforeLoad: ({ context, params }) => {
+    if (context.user.role === 'viewer')
+      throw redirect({ to: '/403', replace: true })
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(params.slug)) throw notFound()
+  },
+  loader: async ({ params, context, abortController }) => {
+    const key = historyKey(context.user.user_id, params.slug)
+    context.queryClient.removeQueries({ queryKey: key })
+    try {
+      await context.queryClient.fetchQuery({
+        queryKey: [...key, 'page', null],
+        queryFn: ({ signal }) =>
+          api.history(
+            params.slug,
+            undefined,
+            AbortSignal.any([signal, abortController.signal]),
+            historyPageSize,
+          ),
+        staleTime: Infinity,
+      })
+      const view = await api.report(params.slug, abortController.signal)
+      return { report: view.report }
+    } catch (error) {
+      if (
+        error instanceof ApiError &&
+        error.status === 403 &&
+        error.envelope.error_class === 'denied'
+      )
+        throw redirect({ to: '/403', replace: true })
+      if (error instanceof ApiError && error.status === 404) throw notFound()
+      throw error
+    }
+  },
+  component: HistoryScreen,
+})
+function HistoryScreen() {
+  const { report } = historyRoute.useLoaderData()
+  const { slug } = historyRoute.useParams()
+  const { user } = historyRoute.useRouteContext()
+  const search = historyRoute.useSearch()
+  const navigate = historyRoute.useNavigate()
+  return (
+    <Suspense fallback={<Pending />}>
+      <HistoryPage
+        key={slug}
+        slug={slug}
+        report={report}
+        userId={user.user_id}
+        search={search}
+        onNavigate={(next, replace) => {
+          void navigate({ search: next, replace })
+        }}
+      />
+    </Suspense>
+  )
+}
 const adminRoute = createRoute({
   getParentRoute: () => authenticated,
   path: '/admin/users',
@@ -359,6 +434,7 @@ export const router = createRouter({
       reportRoute,
       authorRoute,
       editorRoute,
+      historyRoute,
       adminRoute,
     ]),
   ]),

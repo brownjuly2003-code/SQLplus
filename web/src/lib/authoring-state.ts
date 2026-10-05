@@ -17,6 +17,52 @@ export function newAuthorSearch(search: Record<string, unknown>) {
     : { connection_id: search.connection_id as string }
 }
 
+export type HistorySearch = {
+  cursor?: string
+  revision_id?: string
+  against_revision_id?: string
+}
+
+export const historyPageSize = 20
+// The route loader and the screen share one cache of history requests.
+export function historyKey(userId: string, slug: string) {
+  return ['history', userId, slug] as const
+}
+
+// The API takes a positive bigint as a decimal string.
+function revisionId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    /^[1-9][0-9]{0,18}$/.test(value) &&
+    BigInt(value) <= 9223372036854775807n
+  )
+}
+
+export function historySearch(search: Record<string, unknown>): HistorySearch {
+  const { cursor, revision_id, against_revision_id } = search
+  if (
+    Object.keys(search).some(
+      (key) => !['cursor', 'revision_id', 'against_revision_id'].includes(key),
+    ) ||
+    (cursor !== undefined && (typeof cursor !== 'string' || !cursor)) ||
+    (revision_id !== undefined && !revisionId(revision_id)) ||
+    (against_revision_id !== undefined &&
+      (!revisionId(against_revision_id) ||
+        revision_id === undefined ||
+        against_revision_id === revision_id))
+  )
+    throw new InvalidSearch()
+  return {
+    ...(cursor !== undefined ? { cursor: cursor as string } : {}),
+    ...(revision_id !== undefined
+      ? { revision_id: revision_id as string }
+      : {}),
+    ...(against_revision_id !== undefined
+      ? { against_revision_id: against_revision_id as string }
+      : {}),
+  }
+}
+
 export function authorSearch(search: Record<string, unknown>): AuthorSearch {
   if (
     Object.keys(search).some((key) => !['tab', 'params'].includes(key)) ||

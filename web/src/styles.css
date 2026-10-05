@@ -1378,6 +1378,145 @@
     scroll-behavior: auto !important;
   }
 }
+/* Revision history: the list beside the selected revision, a selector above
+   it on narrow screens. Long values wrap instead of scrolling the page; a
+   long line of SQL scrolls inside its view, so the columns of the two
+   sections are not sized by their content. */
+.history-page {
+  min-width: 0;
+}
+.history-page h1 {
+  overflow-wrap: anywhere;
+}
+.history-page h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.history-layout {
+  display: grid;
+  grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+.history-list,
+.history-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  min-width: 0;
+}
+.history-list > button,
+.history-rollback > button {
+  justify-self: start;
+}
+.history-select {
+  display: none;
+}
+.history-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+.history-rows > li {
+  display: grid;
+  gap: 0.125rem;
+  padding: 0.625rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.history-rows > li:last-child {
+  border-bottom: 0;
+}
+.history-rows > li[aria-selected='true'] {
+  background: var(--accent);
+}
+.history-rows > li:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.history-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+.history-meta,
+.history-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 0.5rem 1rem;
+  margin: 0;
+}
+.history-meta dt,
+.history-fields dt {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+.history-meta dd,
+.history-fields dd,
+.history-events li {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.history-events,
+.history-records {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.history-events {
+  gap: 0.25rem;
+}
+.history-records > li {
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+.history-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.history-table th,
+.history-table td {
+  padding: 0.5rem 0.625rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.history-table thead th {
+  background: var(--secondary);
+}
+.history-table td > .muted {
+  display: block;
+  font-size: 0.75rem;
+}
+.history-rollback {
+  display: grid;
+}
+@media (width < 1024px) {
+  .history-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .history-select {
+    display: block;
+  }
+  .history-rows {
+    display: none;
+  }
+}
 /* Author links keep the ordered collection readable on narrow screens. */
 .author-links-scroll {
   max-width: 100%;

@@ -63,10 +63,14 @@ function decodeState(value: unknown): unknown {
   }
 }
 
+// Ids are decimal strings beyond the safe integer range: the default codec
+// would turn them into numbers, so they are read and written as they are.
+const idKeys = ['connection_id', 'revision_id', 'against_revision_id']
+
 export function parseSearch(value: string) {
   const parsed = defaultParseSearch(value) as Record<string, unknown>
   const query = new URLSearchParams(value)
-  for (const key of ['params', 'sort', 'path', 'connection_id']) {
+  for (const key of ['params', 'sort', 'path', ...idKeys]) {
     if (query.has(key)) {
       const values = query.getAll(key)
       parsed[key] = values.length === 1 ? values[0] : values
@@ -83,20 +87,31 @@ export function parseSearch(value: string) {
 }
 
 export function stringifySearch(value: Record<string, unknown>) {
-  const { connection_id, ...rest } = value
-  const search = defaultStringifySearch(
+  let search = defaultStringifySearch(
     Object.fromEntries(
-      Object.entries(rest).map(([key, item]) => [
-        key,
-        ['params', 'sort', 'path'].includes(key) && item !== undefined
-          ? encodeState(item)
-          : item,
-      ]),
+      Object.entries(value)
+        .filter(([key]) => !idKeys.includes(key))
+        .map(([key, item]) => [
+          key,
+          ['params', 'sort', 'path'].includes(key) && item !== undefined
+            ? encodeState(item)
+            : item,
+        ]),
     ),
   )
-  if (connection_id === undefined) return search
-  if (typeof connection_id !== 'string') throw new InvalidSearch()
-  return `${search}${search ? '&' : '?'}connection_id=${encodeURIComponent(connection_id)}`
+  for (const key of idKeys) {
+    const id = value[key]
+    if (id === undefined) continue
+    // A repeated key is read from the URL as a list and written back as it
+    // came: the router asks for the text of every location before the route
+    // refuses the search, so this codec must not fail on what it has parsed.
+    const ids: unknown[] = Array.isArray(id) ? id : [id]
+    for (const item of ids) {
+      if (typeof item !== 'string') throw new InvalidSearch()
+      search += `${search ? '&' : '?'}${key}=${encodeURIComponent(item)}`
+    }
+  }
+  return search
 }
 
 function object(value: unknown): value is Record<string, unknown> {

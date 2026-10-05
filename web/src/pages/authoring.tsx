@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useBlocker, useNavigate } from '@tanstack/react-router'
+import { Link, useBlocker, useNavigate } from '@tanstack/react-router'
 import {
   api,
   ApiError,
@@ -48,6 +48,7 @@ import {
 import { readRun, type RunResult } from '@/lib/report-data'
 import { encodeState, wireValid } from '@/lib/report-state'
 import { FormError, messageFor } from '@/lib/messages'
+import { clearRollbackNotice, rollbackNotice } from '@/lib/rollback-notice'
 import type { Parameter, Scalar } from '@/api/report-types'
 import { StatusMessage } from '@/components/status-message'
 import { Button } from '@/components/ui/button'
@@ -386,8 +387,12 @@ export function AuthorEditorPage({
   } | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<unknown>(null)
+  // The history screen opens the editor after a rollback and leaves a notice.
+  const [rolledBack] = useState(() => rollbackNotice(slug))
   const [announcement, setAnnouncement] = useState(
-    `Версия ${initialDraft.version}`,
+    rolledBack === null
+      ? `Версия ${initialDraft.version}`
+      : `Черновик создан из r${rolledBack} · Версия ${initialDraft.version}`,
   )
   const [conflicted, setConflicted] = useState(false)
   const [publicationBusy, setPublicationBusy] = useState(false)
@@ -397,6 +402,7 @@ export function AuthorEditorPage({
   const [conflictError, setConflictError] = useState<unknown>(null)
   const saveRef = useRef<HTMLButtonElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
+  const status = useRef<HTMLDivElement>(null)
   const saving = useRef(false)
   const previewing = useRef(false)
   const controller = useRef<AbortController | null>(null)
@@ -620,8 +626,9 @@ export function AuthorEditorPage({
     setValues({})
   }
   useEffect(() => {
-    heading.current?.focus()
-  }, [])
+    clearRollbackNotice()
+    ;(rolledBack === null ? heading : status).current?.focus()
+  }, [rolledBack])
   useBlocker({
     shouldBlockFn: ({ current, next }) =>
       !forcedExit.current &&
@@ -933,6 +940,11 @@ export function AuthorEditorPage({
           >
             {previewPending ? 'Предпросмотр…' : 'Предпросмотр'}
           </Button>
+          <Button asChild variant="outline">
+            <Link to="/authoring/$slug/history" params={{ slug }} search={{}}>
+              История
+            </Link>
+          </Button>
           <AuthorPublication
             report={report}
             onReport={updateReport}
@@ -1039,7 +1051,7 @@ export function AuthorEditorPage({
         Автор с правом can_use — привилегированный пользователь данных: SQL
         выполняется с правами выбранного источника.
       </p>
-      <div role="status" aria-live="polite">
+      <div ref={status} role="status" aria-live="polite" tabIndex={-1}>
         {announcement}
         {dirty ? ' · Есть несохранённые изменения' : ' · Изменения сохранены'}
       </div>

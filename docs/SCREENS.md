@@ -227,6 +227,16 @@ driver или provider message. `details.message_key` из API выбирает 
 | `run.draft_conflict` | «Версия черновика изменилась во время предпросмотра. Перезагрузите черновик и повторите.» |
 | `draft.empty_columns` | «Сначала выполните предпросмотр, чтобы захватить колонки.» |
 | `history.empty` | «У отчёта пока нет ревизий.» |
+| `history.select_hint` | «Выберите ревизию в списке, чтобы увидеть её содержимое и отличия от предыдущей.» |
+| `history.no_previous` | «Предыдущей ревизии нет: показано полное содержимое ревизии.» |
+| `history.revision_not_found` | «Ревизия не найдена в этом отчёте.» |
+| `history.against_not_found` | «Ревизия для сравнения не найдена в этом отчёте. Выберите другую.» |
+| `history.sql_unchanged` | «Текст SQL не отличается.» |
+| `history.no_changes` | «Отличий нет.» |
+| `history.list_failed` | «Не удалось загрузить список ревизий.» |
+| `history.detail_failed` | «Не удалось загрузить ревизию.» |
+| `history.diff_failed` | «Не удалось загрузить сравнение ревизий.» |
+| `history.rollback_refused` | «Черновик не заменён: его изменили в другой сессии после открытия подтверждения. Повторите действие, чтобы прочитать его версию заново.» |
 | `admin.empty` | «Записей с такими фильтрами нет.» |
 | `extension.none_enabled` | «Доступных расширений нет.» |
 | `extension.no_suggestion` | «Ответ получен без черновика для сохранения.» |
@@ -256,7 +266,7 @@ provider status/body не показываются.
 | Catalog | `common.loading` | `catalog.empty` / `catalog.no_matches` | — | — | — | `request.invalid` | badge `catalog.schema_drift` | — | `common.error` |
 | Report | `common.loading` | `run.empty` | `run.truncated` | `run.timeout` | `run.denied` | `run.invalid_parameter` | `run.schema_drift` | `run.queue_timeout` | соответствующий `run.*`, затем `common.error` |
 | Author editor | `common.loading` | `draft.empty_columns` | `run.truncated` в Preview | `run.timeout` | `run.denied` | `run.invalid_parameter` | —: Preview захватывает новый fingerprint | `run.queue_timeout` | `draft.conflict`, `run.draft_conflict`, остальные `run.*`, `common.error` |
-| Revision history | `common.loading` | `history.empty` | — | — | `run.denied` | `request.invalid` | — | — | `common.error` |
+| Revision history | `common.loading` | `history.empty` | — | — | `run.denied` | `request.invalid` | — | — | `history.list_failed`, `history.detail_failed`, `history.diff_failed`, `history.revision_not_found`, `history.against_not_found`, `resource.conflict` с `history.rollback_refused`, `common.error` |
 | Admin | `common.loading` | `admin.empty` | run-row `truncated` | connection test `run.timeout` | `route.forbidden` / `run.denied` | `request.invalid` | run-row `run.schema_drift` | run-row `run.queue_timeout` | `common.error` |
 | «Спросить» | `common.loading` | `extension.none_enabled` / `extension.no_suggestion` | — | `extension.timeout` | `run.denied` | `request.invalid` | — | — | `extension.unreachable`, `extension.connection_context`, `extension.upstream_error`, `extension.invalid_response`, `common.error` |
 
@@ -618,26 +628,62 @@ events, SQL/metadata diff и безопасный rollback в новый draft. 
 └──────────────────────────┴─────────────────────────────────────────────────┘
 ```
 
-Narrow: revision list становится верхним selector, diff — ниже; unified diff
-имеет horizontal scroll без изменения whitespace. Компоненты: `Breadcrumb`,
-`List`/semantic table, `Select`, CodeMirror 6 read-only diff, `Tabs`,
-`AlertDialog`, `Button`, `Badge`, `Skeleton`, `Alert`.
+Narrow (уже 1024px): revision list становится верхним selector «Ревизия»,
+diff — ниже; unified diff имеет horizontal scroll без изменения whitespace.
+Компоненты: `Breadcrumb`, `List`/semantic table, `Select`, CodeMirror 6
+read-only diff, `Tabs`, `AlertDialog`, `Button`, `Badge`, `Skeleton`, `Alert`.
+В editor header на этот экран ведёт ссылка «История»; несохранённые правки
+editor спрашивают подтверждение выхода и здесь.
 
-Focus: revision list → against selector → diff tabs → rollback. Arrow keys в
-list выбирают row, Enter обновляет typed URL. Rollback dialog сообщает, что
-publication не изменится; после success route заменяется на editor и focus
-идёт к status alert.
+List: страницы по 20, newest first. «Показать ещё» записывает `cursor` в URL и
+добавляет страницу к уже показанным; после загрузки focus идёт к первой новой
+строке. Ссылка с `cursor` показывает страницу этого cursor и кнопку «С начала
+списка», если предыдущих страниц нет в session cache. Badge «Опубликована» —
+у current published revision; «Снята с публикации» — у revision, чьё последнее
+publication event — retire; остальные строки без badge.
+
+Detail: дата и автор seal, исходная draft version, note, publication events,
+selector «Сравнить с» и tabs «SQL», «Параметры», «Колонки», «Связи»,
+«Настройки». SQL tab показывает unified diff и полный SQL revision; каждая
+metadata tab — таблицу отличий (операция, путь, было, стало) и полное
+содержимое revision. Default against — previous revision и в URL не
+записывается: ссылка, называющая её явно, читается как default и приводится к
+той же форме через replace. У первой revision сравнения нет:
+`history.no_previous` и полное содержимое, без error. `revision_id` вне отчёта
+— `history.revision_not_found`, такой `against_revision_id` —
+`history.against_not_found`; list при этом остаётся. Ids в URL — десятичные
+строки до максимума bigint, без округления; неверный search даёт
+`route.invalid_search` без вызовов report API.
+
+Focus: revision list → against selector → diff tabs → rollback. Arrow keys,
+Home и End перемещают focus по rows; Enter или Space выбирает row и обновляет
+typed URL. Rollback: кнопка «Создать черновик из r<n>» сначала читает draft,
+затем AlertDialog называет его version и сообщает, что publication не
+изменится. Подтверждение отправляет эту version: draft, сохранённый другой
+сессией после открытия dialog, не заменяется — `resource.conflict` и
+`history.rollback_refused`, следующая попытка читает version заново. Двойная
+активация отправляет один POST; Escape и «Отмена» не отправляют ничего и
+возвращают focus к кнопке. 403 на rollback при доступном draft (history
+требует только `can_edit`, rollback — ещё и `can_use` источника) показывает
+`run.denied` и оставляет history; потеря самого отчёта ведёт на Forbidden
+page. После success route заменяется на editor, а focus идёт к status line
+«Черновик создан из r<n> · Версия N».
 
 | METHOD PATH | Момент вызова |
 |---|---|
-| `GET /api/v1/reports/{slug}/history` | Loader и «Показать ещё» по cursor |
+| `GET /api/v1/reports/{slug}/history` | Loader (первая страница) и «Показать ещё» по cursor, `limit=20` |
+| `GET /api/v1/reports/{slug}` | Loader после history: title и `published_revision_id` для badge |
 | `GET /api/v1/reports/{slug}/revisions/{revision_id}` | Выбор revision для полного read-only detail |
-| `GET /api/v1/reports/{slug}/revisions/{revision_id}/diff` | После выбора revision/against; default against — previous |
-| `GET /api/v1/reports/{slug}/draft` | Перед rollback получает current optimistic version |
+| `GET /api/v1/reports/{slug}/revisions/{revision_id}/diff` | После выбора revision/against; default against — previous, без query |
+| `GET /api/v1/reports/{slug}/draft` | При открытии подтверждения rollback: current optimistic version |
 | `POST /api/v1/reports/{slug}/rollback` | Явное подтверждение; создаёт новый draft workspace, не publish |
 
 Empty history — `history.empty`; 403 — отдельная Forbidden page, не пустой
-list. Diff всегда escaped text; ни одна revision не имеет write endpoint.
+list. Неуспешный запрос — не пустой ответ. Сбой первой страницы в loader даёт
+общую route error с «Повторить»; сбой следующей страницы, detail или diff —
+своё сообщение (`history.list_failed`, `history.detail_failed`,
+`history.diff_failed`) и «Повторить», уже показанные части экрана остаются.
+Diff всегда escaped text; ни одна revision не имеет write endpoint.
 
 ## 8. Экран 6 — Admin
 

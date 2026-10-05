@@ -44,9 +44,62 @@ export type PublicationAction = 'seal' | 'publish' | 'retire'
 export type PublicationBody =
   | { version: PutDraftBody['version']; note: string | null }
   | { revision_id: ReportCard['published_revision_id']; note: string | null }
+export type PublicationEvent = {
+  event_id: string
+  action: 'publish' | 'retire'
+  actor_id: User['user_id']
+  at: string
+  note: string | null
+}
+type RevisionSeal = {
+  sql_hash: string
+  param_contract_hash: string
+  schema_fingerprint: string
+  sealed_by: User['user_id']
+  sealed_at: string
+  note: string | null
+}
+export type HistoryItem = {
+  revision: Pick<Revision, 'revision_id' | 'revision_no'> & RevisionSeal
+  publication_events: PublicationEvent[]
+}
 export type HistoryPage = {
-  items: { revision: Pick<Revision, 'revision_id' | 'revision_no'> }[]
+  items: HistoryItem[]
   next_cursor: string | null
+}
+// The history screen prints a revision as text, so the collections stay
+// untyped records: no field of them is trusted to have a shape.
+export type RevisionDetail = SealedRevision &
+  RevisionSeal & {
+    sql_text: PutDraftBody['sql_text']
+    visualization: unknown
+    chart_config: unknown
+    sort_contract: unknown
+    budget: unknown
+    export_budget: unknown
+    export_allowed: unknown
+    parameters: Record<string, unknown>[]
+    columns: Record<string, unknown>[]
+    links: Record<string, unknown>[]
+  }
+export type RevisionChange = {
+  op: 'add' | 'remove' | 'replace'
+  path: string
+  before: unknown
+  after: unknown
+}
+export type RevisionDiff = {
+  from_revision_id: Revision['revision_id']
+  to_revision_id: Revision['revision_id']
+  sql_unified_diff: string
+  changes: Record<
+    'parameters' | 'columns' | 'links' | 'settings',
+    RevisionChange[]
+  >
+}
+export type RollbackBody = {
+  version: PutDraftBody['version']
+  revision_id: Revision['revision_id']
 }
 
 // ACL endpoints also expose unknown bodies in OpenAPI; reuse generated fields.
@@ -194,14 +247,31 @@ export const api = {
       { signal },
     )
   },
-  history: (slug: string, cursor?: string) =>
+  history: (slug: string, cursor?: string, signal?: AbortSignal, limit = 100) =>
     request<HistoryPage>(
-      `/reports/${encodeURIComponent(slug)}/history?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+      `/reports/${encodeURIComponent(slug)}/history?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+      { signal },
     ),
-  revision: (slug: string, id: string) =>
-    request<SealedRevision>(
+  revision: (slug: string, id: string, signal?: AbortSignal) =>
+    request<RevisionDetail>(
       `/reports/${encodeURIComponent(slug)}/revisions/${encodeURIComponent(id)}`,
+      { signal },
     ),
+  revisionDiff: (
+    slug: string,
+    id: string,
+    against?: string,
+    signal?: AbortSignal,
+  ) =>
+    request<RevisionDiff>(
+      `/reports/${encodeURIComponent(slug)}/revisions/${encodeURIComponent(id)}/diff${against ? `?against_revision_id=${encodeURIComponent(against)}` : ''}`,
+      { signal },
+    ),
+  rollback: (slug: string, body: RollbackBody) =>
+    request<EditorDraft>(`/reports/${encodeURIComponent(slug)}/rollback`, {
+      method: 'POST',
+      body,
+    }),
   async publication(
     slug: string,
     action: PublicationAction,
