@@ -1,12 +1,17 @@
 import { expect, test } from '@playwright/test'
 import type { Parameter, Revision } from '../src/api/report-types'
 import {
+  drillSearch,
   encodeState,
+  frameSearch,
+  maxDepth,
   parseSearch,
   reportSearch,
+  searchFits,
   stringifySearch,
   validateRevisionSearch,
   wireValid,
+  type ReportSearch,
 } from '../src/lib/report-state'
 
 test('S6a codec: full canonical state preserves Unicode, nulls and path', () => {
@@ -48,6 +53,83 @@ test('S6a codec: full canonical state preserves Unicode, nulls and path', () => 
       ],
     }),
   ).toThrow()
+})
+
+test('S8b frames: a drill pushes the state it leaves and a frame restores exactly that state', () => {
+  const sort = [
+    { column: 'month', direction: 'desc' as const, nulls: 'last' as const },
+  ]
+  const source = {
+    params: { from_date: '1996-07-01', text: 'é', empty: null },
+    sort,
+    offset: 120,
+  }
+  const first = drillSearch(source, 'top', { category_id: 1 })
+  // The target starts from its own defaults: no sort and no block of the
+  // source goes with the drill.
+  expect(first).toEqual({
+    params: { category_id: 1 },
+    path: [{ slug: 'top', ...source }],
+  })
+  const second = drillSearch({ ...first, sort, offset: 7 }, 'middle', {})
+  expect(second).toEqual({
+    path: [
+      { slug: 'top', ...source },
+      { slug: 'middle', params: { category_id: 1 }, sort, offset: 7 },
+    ],
+  })
+  const plain = drillSearch({}, 'plain', {})
+  expect(plain).toEqual({
+    path: [{ slug: 'plain', params: {}, sort: [], offset: 0 }],
+  })
+  for (const search of [first, second, plain])
+    expect(reportSearch(parseSearch(stringifySearch(search)))).toEqual(search)
+
+  // The breadcrumb builds the URL that Back returns to.
+  expect(frameSearch(second.path!, 0)).toEqual(source)
+  expect(stringifySearch(frameSearch(second.path!, 0))).toBe(
+    stringifySearch(source),
+  )
+  expect(frameSearch(second.path!, 1)).toEqual({ ...first, sort, offset: 7 })
+  expect(stringifySearch(frameSearch(second.path!, 1))).toBe(
+    stringifySearch({ ...first, sort, offset: 7 }),
+  )
+  expect(frameSearch(plain.path!, 0)).toEqual({})
+  expect(stringifySearch(frameSearch(plain.path!, 0))).toBe('')
+
+  // A state has one URL whatever order its keys were set in: a sort made in
+  // a drill target is added after the path it came with.
+  const mixed = stringifySearch({ ...first, offset: 7, sort })
+  expect(mixed).toBe(stringifySearch({ sort, offset: 7, ...first }))
+  expect(mixed).toMatch(/^\?params=[^&]+&sort=[^&]+&offset=7&path=[^&]+$/)
+  expect(stringifySearch({ tab: 'sql', params: { a: 1 } })).toBe(
+    stringifySearch({ params: { a: 1 }, tab: 'sql' }),
+  )
+})
+
+test('S8b frames: the path holds five frames and the URL limit is known before a drill', () => {
+  let search: ReportSearch = {}
+  for (let depth = 1; depth <= maxDepth; depth++) {
+    search = drillSearch(search, `level_${depth}`, { level: depth })
+    expect(reportSearch(parseSearch(stringifySearch(search)))).toEqual(search)
+  }
+  expect(maxDepth).toBe(5)
+  expect(search.path).toHaveLength(5)
+  expect(() =>
+    reportSearch(parseSearch(stringifySearch(drillSearch(search, 'six', {})))),
+  ).toThrow()
+
+  // The frame repeats the parameters that are left, so a state that the URL
+  // still carries can have no room for one more frame.
+  const wide = { params: { text: 'x'.repeat(65480) } }
+  expect(searchFits(wide)).toBe(true)
+  expect(reportSearch(parseSearch(stringifySearch(wide)))).toEqual(wide)
+  const next = drillSearch(wide, 'source', { id: 1 })
+  expect(searchFits(next)).toBe(false)
+  expect(() => reportSearch(parseSearch(stringifySearch(next)))).toThrow()
+  expect(searchFits(drillSearch({ params: { text: 'x' } }, 'source', {}))).toBe(
+    true,
+  )
 })
 
 test('S6a codec: revision budget rejects offsets at the real view cap', () => {

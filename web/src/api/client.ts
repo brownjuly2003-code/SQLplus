@@ -1,5 +1,11 @@
 import type { components, paths } from './generated'
-import type { Parameter, Revision, RunBody, Scalar } from './report-types'
+import type {
+  DrillBody,
+  Parameter,
+  Revision,
+  RunBody,
+  Scalar,
+} from './report-types'
 
 export type User = components['schemas']['UserSelf']
 export type ReportCard = components['schemas']['ReportCard']
@@ -382,6 +388,13 @@ export const api = {
     request<ReportView>(`/reports/${encodeURIComponent(slug)}`, { signal }),
   run: (slug: string, body: RunBody, signal: AbortSignal) =>
     requestResponse(`/reports/${encodeURIComponent(slug)}/run`, {
+      method: 'POST',
+      body,
+      signal,
+      accept: 'application/x-ndjson',
+    }),
+  drill: (slug: string, body: DrillBody, signal: AbortSignal) =>
+    requestResponse(`/reports/${encodeURIComponent(slug)}/drill`, {
       method: 'POST',
       body,
       signal,

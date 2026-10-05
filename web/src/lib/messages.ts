@@ -5,7 +5,9 @@ export class FormError extends Error {
     public key:
       | 'auth.password_policy'
       | 'auth.password_mismatch'
-      | 'run.invalid_parameter',
+      | 'run.invalid_parameter'
+      | 'report.drill_depth_limit'
+      | 'report.drill_state_limit',
     public parameter?: string,
   ) {
     super(key)
@@ -57,6 +59,9 @@ const messages: Record<string, string> = {
   'run.driver_error': 'Источник не смог вернуть результат.',
   'run.byte_cap_too_small': 'Результат не помещается в установленный лимит.',
   'run.sql_rejected': 'SQL не прошёл проверку.',
+  'report.drill_depth_limit': 'Достигнута максимальная глубина переходов: 5.',
+  'report.drill_state_limit':
+    'Цепочка переходов не помещается в адрес страницы. Вернитесь на уровень выше.',
   parse_error: 'Ошибка синтаксиса SQL.',
   one_select_statement_required: 'Нужен один запрос SELECT.',
   multiple_statements_not_allowed: 'Допустим только один SQL-запрос.',

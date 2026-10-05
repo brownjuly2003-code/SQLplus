@@ -26,6 +26,7 @@ const row = (index: number, ...values: unknown[]) => ({
   index,
   values,
   truncated_cells: [],
+  links: [],
 })
 
 test('S6b chart data: series align to categories, NULL remains a gap and tooltip retains wire precision', () => {

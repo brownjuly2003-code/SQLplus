@@ -655,6 +655,20 @@
   margin-top: 8px;
   margin-bottom: 18px;
 }
+.report-trail {
+  margin-top: 8px;
+  margin-bottom: 18px;
+}
+.report-trail ol {
+  font-size: 12px;
+}
+.report-trail a {
+  display: inline-flex;
+  align-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  color: var(--primary);
+}
 .report-heading .eyebrow {
   margin-bottom: 8px;
 }
@@ -801,6 +815,33 @@
 }
 .report-cell-truncated {
   text-decoration: underline dotted;
+}
+/* The button takes the line of its cell: the value keeps its place in the
+   row and is clipped inside the button, which stays a target of full row
+   height. A one-digit value is still a target of 24px. */
+.report-cell-link {
+  display: inline-block;
+  min-width: 24px;
+  max-width: 100%;
+  height: 100%;
+  overflow: hidden;
+  vertical-align: top;
+  color: var(--primary);
+  font: inherit;
+  line-height: inherit;
+  text-align: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.report-cell-link:hover {
+  text-decoration-thickness: 2px;
+}
+.report-cell-link:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
 }
 .report-run-status {
   display: flex;

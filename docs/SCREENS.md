@@ -84,6 +84,14 @@ navigation commit. Infinite scroll обновляет `offset` через `repla
 `report.drill_depth_limit`; frontend никогда не отбрасывает старый frame
 молча. Browser Back и breadcrumb восстанавливают frame без локального store.
 
+Ответ `/drill` — первый block target: grid target показывает его без второго
+запроса. Следующие blocks, сортировку, Back, Forward, reload, breadcrumb и
+открытие того же URL в другой сессии выполняет `/run`. Ключи state пишутся в
+URL в одном порядке `params`, `sort`, `offset`, `path`, поэтому URL frame в
+breadcrumb побайтно совпадает с URL, на который возвращает Back. Если state с
+новым frame не помещается в 64 KiB, drill запрещён до запроса с
+`report.drill_state_limit`.
+
 ## 2. Общая оболочка
 
 После login все экраны используют один shell. Header остаётся видимым, sidebar
@@ -246,6 +254,7 @@ driver или provider message. `details.message_key` из API выбирает 
 | `extension.upstream_error` | «Сервис подсказок вернул ошибку. Повторите позже.» |
 | `extension.invalid_response` | «Сервис подсказок вернул неподдерживаемый ответ.» |
 | `report.drill_depth_limit` | «Достигнута максимальная глубина переходов: 5.» |
+| `report.drill_state_limit` | «Цепочка переходов не помещается в адрес страницы. Вернитесь на уровень выше.» |
 
 Для `503 connection` extension proxy frontend нормативно отображает
 `details.reason`: `unreachable` → `extension.unreachable`, `timeout` →
@@ -430,6 +439,18 @@ export. AG Grid использует стандартные arrows/Home/End/Page
 drill; при нескольких links этой ячейки открывает keyboard menu; `Escape`
 закрывает его. После run focus остаётся на initiator,
 а alert объявляется live. NULL trigger не является link.
+
+Ячейка с link показывает своё значение кнопкой. Подсказка кнопки — label
+единственной связи либо «Переходы»; при нескольких связях labels становятся
+пунктами menu в порядке `links[]`. Menu не модальное: оно не блокирует
+страницу, клик вне menu закрывает его и оставляет focus там, куда его поставил
+указатель. Кнопка занимает высоту строки и не уже 24px. Кнопка не входит в
+Tab order: с клавиатуры её заменяет `Enter` на ячейке.
+Успешный drill переносит focus на `h1` target, отказ оставляет focus на
+ячейке и показывает alert над grid; строки и URL source при отказе не
+меняются. Пока drill выполняется, второй не запускается. Breadcrumb
+появляется при непустом `path`: «Каталог», названия отчётов frames и текущий
+отчёт; без `path` остаётся ссылка «Каталог».
 
 | METHOD PATH | Момент вызова |
 |---|---|

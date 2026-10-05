@@ -1,5 +1,11 @@
 import { expect, test } from '@playwright/test'
-import { readRun } from '../src/lib/report-data'
+import type { IDatasource, IGetRowsParams } from 'ag-grid-community'
+import { drillNavigation, keepDrillBlock } from '../src/lib/drill-block'
+import {
+  readRun,
+  reportDatasource,
+  type GridResult,
+} from '../src/lib/report-data'
 import type { Column } from '../src/api/report-types'
 
 const columns: Column[] = [
@@ -172,4 +178,234 @@ test('S6a NDJSON: a terminal error drains the response and rejects trailing reco
   await expect(
     readRun(response([header, row, errorTrailer, row]), 10, 100, columns),
   ).rejects.toMatchObject({ envelope: { error_class: 'connection' } })
+})
+
+const link = {
+  revision_link_id: '9223372036854775807',
+  trigger_column: 'text',
+  label: 'К цели',
+  target_slug: 'target-report_1',
+  params: { category: 7, empty: null },
+}
+
+test('S8b NDJSON: a row keeps its link descriptors and a malformed one rejects the block', async () => {
+  const links = [link, { ...link, revision_link_id: '1', params: {} }]
+  const result = await readRun(
+    response([header, { ...row, links }, trailer]),
+    10,
+    100,
+    columns,
+  )
+  expect(result.rows[0]!.links).toEqual(links)
+  for (const broken of [
+    { ...link, target: 'other' },
+    Object.fromEntries(Object.entries(link).filter(([key]) => key !== 'label')),
+    { ...link, trigger_column: 'missing' },
+    { ...link, revision_link_id: 7 },
+    { ...link, revision_link_id: '07' },
+    { ...link, revision_link_id: '-1' },
+    { ...link, revision_link_id: '1'.repeat(20) },
+    { ...link, label: null },
+    { ...link, target_slug: '../admin' },
+    { ...link, target_slug: '' },
+    { ...link, params: [] },
+    { ...link, params: null },
+    'link',
+    null,
+  ])
+    await expect(
+      readRun(
+        response([header, { ...row, links: [link, broken] }, trailer]),
+        10,
+        100,
+        columns,
+      ),
+      JSON.stringify(broken),
+    ).rejects.toMatchObject({ envelope: { error_class: 'connection' } })
+  for (const value of [undefined, null, {}, 'links'])
+    await expect(
+      readRun(
+        response([header, { ...row, links: value }, trailer]),
+        10,
+        100,
+        columns,
+      ),
+      JSON.stringify(value),
+    ).rejects.toMatchObject({ envelope: { error_class: 'connection' } })
+})
+
+test('S8b NDJSON: the answer to a drill names the columns of its target and has no warnings', async () => {
+  const answer = [
+    {
+      ...header,
+      page: { offset: 0, size: 100 },
+      columns: [
+        { name: 'id', pg_type: 'integer', wire_type: 'number', masked: false },
+        { name: 'name', pg_type: 'text', wire_type: 'text', masked: false },
+      ],
+    },
+    {
+      type: 'row',
+      index: 0,
+      values: [1, 'Beverages'],
+      links: [{ ...link, trigger_column: 'name' }],
+      truncated_cells: [],
+    },
+    trailer,
+  ]
+  const result = await readRun(response(answer), 0, 100, undefined, false)
+  expect(result.columns.map((column) => [column.name, column.pg_type])).toEqual(
+    [
+      ['id', 'integer'],
+      ['name', 'text'],
+    ],
+  )
+  expect(result.warnings).toEqual([])
+  expect(result.rows[0]!.values).toEqual([1, 'Beverages'])
+  expect(result.rows[0]!.links[0]!.trigger_column).toBe('name')
+  // The trigger is checked against the columns the answer itself names.
+  await expect(
+    readRun(
+      response([
+        answer[0],
+        { ...answer[1], links: [{ ...link, trigger_column: 'text' }] },
+        trailer,
+      ]),
+      0,
+      100,
+      undefined,
+      false,
+    ),
+  ).rejects.toMatchObject({ envelope: { error_class: 'connection' } })
+  // A preview is read without columns as well, and it must bring warnings.
+  await expect(readRun(response(answer), 0, 100)).rejects.toMatchObject({
+    envelope: { error_class: 'connection' },
+  })
+  const preview = await readRun(
+    response([{ ...answer[0], warnings: ['w'] }, answer[1], trailer]),
+    0,
+    100,
+  )
+  expect(preview.warnings).toEqual(['w'])
+})
+
+test('S8b drill block: the answer opens the grid of its target once and is given to nothing else', async () => {
+  const runs: { offset: number; page_size: number }[] = []
+  const original = globalThis.fetch
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/auth/csrf'))
+      return new Response(JSON.stringify({ csrf_token: 'token' }), {
+        headers: { 'Content-Type': 'application/json' },
+      })
+    const body = JSON.parse(String(init!.body)) as (typeof runs)[number]
+    runs.push(body)
+    return response([
+      { ...header, page: { offset: body.offset, size: body.page_size } },
+      { ...row, index: body.offset, values: ['run'] },
+      trailer,
+    ])
+  }) as typeof fetch
+  try {
+    const block = await readRun(
+      response([
+        { ...header, page: { offset: 0, size: 100 } },
+        { ...row, index: 0, values: ['drill'] },
+        { ...row, index: 1, values: ['drill 2'] },
+        { ...trailer, stats: { ...trailer.stats, row_count: 2 } },
+      ]),
+      0,
+      100,
+      undefined,
+      false,
+    )
+    const results: GridResult[] = []
+    const options: Parameters<typeof reportDatasource>[0] = {
+      slug: 'target',
+      search: { params: { id: 1 } },
+      columns,
+      rowCap: 500,
+      baseOffset: 0,
+      onResult: (value) => results.push(value),
+      onError: () => {},
+    }
+    const load = (datasource: IDatasource) =>
+      new Promise<string[] | null>((resolve) =>
+        datasource.getRows({
+          startRow: 0,
+          endRow: 100,
+          successCallback: (rows: { values: string[] }[]) =>
+            resolve(rows.map((item) => item.values[0]!)),
+          failCallback: () => resolve(null),
+          sortModel: [],
+          filterModel: null,
+        } as unknown as IGetRowsParams),
+      )
+    const open = (change: Partial<typeof options> = {}) =>
+      load(reportDatasource({ ...options, ...change }))
+    const keep = () => {
+      keepDrillBlock('target', { id: 1 }, block)
+      // The router reports the navigation of the drill itself.
+      drillNavigation()
+    }
+
+    keep()
+    expect(await open()).toEqual(['drill', 'drill 2'])
+    expect(runs).toEqual([])
+    expect(results.at(-1)).toMatchObject({
+      traceId: block.traceId,
+      start: 0,
+      end: 2,
+      loadedCount: 2,
+    })
+    // The answer is spent: the same state opened again runs the report.
+    expect(await open()).toEqual(['run'])
+    expect(runs).toMatchObject([{ offset: 0, page_size: 100 }])
+
+    // A grid in another state runs its own report and spends the answer too.
+    for (const change of [
+      { slug: 'other' },
+      { search: { params: { id: 2 } } },
+      { search: {} },
+      {
+        search: {
+          params: { id: 1 },
+          sort: [
+            {
+              column: 'text',
+              direction: 'asc' as const,
+              nulls: 'last' as const,
+            },
+          ],
+        },
+      },
+      { baseOffset: 100 },
+      { rowCap: 1 },
+      { columns: [{ ...columns[0]!, pg_type: 'integer' as const }] },
+    ]) {
+      keep()
+      const before = runs.length
+      await open(change)
+      expect(runs.length, JSON.stringify(change)).toBe(before + 1)
+      expect(await open(), JSON.stringify(change)).toEqual(['run'])
+    }
+
+    // Only the request that opens a grid may take the answer.
+    const grid = reportDatasource(options)
+    await load(grid)
+    keep()
+    let before = runs.length
+    await load(grid)
+    expect(runs.length).toBe(before + 1)
+    expect(await open()).toEqual(['drill', 'drill 2'])
+    expect(runs.length).toBe(before + 1)
+
+    // Any navigation after the one of the drill releases the answer.
+    keep()
+    drillNavigation()
+    before = runs.length
+    expect(await open()).toEqual(['run'])
+    expect(runs.length).toBe(before + 1)
+  } finally {
+    globalThis.fetch = original
+  }
 })

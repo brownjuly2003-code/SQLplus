@@ -50,6 +50,20 @@ export type RunBody = {
   offset: number
   page_size: number
 }
+export type RowLink = {
+  revision_link_id: string
+  trigger_column: string
+  label: string
+  target_slug: string
+  params: Record<string, unknown>
+}
+export type DrillBody = {
+  source_revision_id: string
+  link_id: string
+  values: Record<string, unknown>
+  offset: number
+  page_size: number
+}
 import type { components } from './generated'
 
 export type ChartConfig = components['schemas']['ChartConfig']

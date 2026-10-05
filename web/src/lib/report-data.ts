@@ -1,12 +1,14 @@
 import type { IDatasource } from 'ag-grid-community'
 import { api, ApiError } from '@/api/client'
-import type { Column, ColumnFormat } from '@/api/report-types'
-import type { ReportSearch } from './report-state'
+import type { Column, ColumnFormat, RowLink } from '@/api/report-types'
+import { takeDrillBlock } from './drill-block'
+import { slugPattern, type ReportSearch } from './report-state'
 
 export type DataRow = {
   index: number
   values: unknown[]
   truncated_cells: number[]
+  links: RowLink[]
 }
 export type RunResult = {
   traceId: string
@@ -43,12 +45,39 @@ function connectionError(traceId = '') {
     trace_id: traceId,
   })
 }
+function rowLink(value: unknown, names: Set<string>): value is RowLink {
+  return (
+    object(value) &&
+    Object.keys(value).length === 5 &&
+    typeof value.revision_link_id === 'string' &&
+    /^[1-9][0-9]{0,18}$/.test(value.revision_link_id) &&
+    typeof value.trigger_column === 'string' &&
+    names.has(value.trigger_column) &&
+    typeof value.label === 'string' &&
+    typeof value.target_slug === 'string' &&
+    slugPattern.test(value.target_slug) &&
+    object(value.params)
+  )
+}
+function sameColumns(stream: StreamColumn[], columns: Column[]) {
+  return (
+    stream.length === columns.length &&
+    stream.every(
+      (column, index) =>
+        column.name === columns[index]!.name &&
+        column.pg_type === columns[index]!.pg_type,
+    )
+  )
+}
 
+// Without `columns` the header is taken as it comes: a preview names its own
+// columns and adds warnings, a drill answers with the columns of the target.
 export async function readRun(
   response: Response,
   offset: number,
   size: number,
   columns?: Column[],
+  preview = !columns,
 ): Promise<RunResult> {
   if (
     !response.body ||
@@ -62,6 +91,7 @@ export async function readRun(
   let buffer = ''
   let header = false
   let streamColumns: StreamColumn[] = []
+  let names = new Set<string>()
   let warnings: string[] = []
   let effectiveSize = size
   let result: RunResult | ApiError | undefined
@@ -90,7 +120,7 @@ export async function readRun(
             typeof column.wire_type === 'string' &&
             typeof column.masked === 'boolean',
         ) ||
-        (!columns &&
+        (preview &&
           (!Array.isArray(value.warnings) ||
             !value.warnings.every((warning) => typeof warning === 'string')))
       )
@@ -103,7 +133,8 @@ export async function readRun(
         format: (column.format ?? null) as ColumnFormat | null,
         masked: column.masked,
       }))
-      warnings = !columns ? (value.warnings as string[]) : []
+      names = new Set(streamColumns.map((column) => column.name))
+      warnings = preview ? (value.warnings as string[]) : []
       effectiveSize = value.page.size
       header = true
       return
@@ -115,6 +146,7 @@ export async function readRun(
         !Array.isArray(value.values) ||
         value.values.length !== streamColumns.length ||
         !Array.isArray(value.links) ||
+        !value.links.every((item) => rowLink(item, names)) ||
         !Array.isArray(value.truncated_cells) ||
         !value.truncated_cells.every(
           (index, position, list) =>
@@ -130,6 +162,7 @@ export async function readRun(
           streamColumns[index]!.masked ? '***' : cell,
         ),
         truncated_cells: value.truncated_cells,
+        links: value.links,
       })
       return
     }
@@ -236,6 +269,7 @@ export function reportDatasource(options: {
   const loadedRows = new Set<number>()
   let destroyed = false
   let terminalEnd: number | undefined
+  let opened = false
   return {
     getRows(params) {
       if (destroyed) {
@@ -248,6 +282,20 @@ export function reportDatasource(options: {
         options.rowCap,
         terminalEnd ?? Infinity,
       )
+      // The answer to the drill that opened this grid is its first page: the
+      // target is not run again for the rows it has just returned.
+      let kept = opened
+        ? undefined
+        : takeDrillBlock(options.slug, options.search.params ?? {})
+      opened = true
+      if (
+        kept &&
+        (start !== 0 ||
+          options.search.sort !== undefined ||
+          kept.rows.length > end ||
+          !sameColumns(kept.columns, options.columns))
+      )
+        kept = undefined
       if (start >= end) {
         params.successCallback([], end - options.baseOffset)
         return
@@ -262,19 +310,26 @@ export function reportDatasource(options: {
         try {
           while (next < end) {
             const size = end - next
-            const response = await api.run(
-              options.slug,
-              {
-                parameters: options.search.params ?? {},
-                ...(options.search.sort !== undefined
-                  ? { sort: options.search.sort }
-                  : {}),
-                offset: next,
-                page_size: size,
-              },
-              controller.signal,
-            )
-            const page = await readRun(response, next, size, options.columns)
+            const page =
+              kept ??
+              (await readRun(
+                await api.run(
+                  options.slug,
+                  {
+                    parameters: options.search.params ?? {},
+                    ...(options.search.sort !== undefined
+                      ? { sort: options.search.sort }
+                      : {}),
+                    offset: next,
+                    page_size: size,
+                  },
+                  controller.signal,
+                ),
+                next,
+                size,
+                options.columns,
+              ))
+            kept = undefined
             if (destroyed || controller.signal.aborted) return
             rows.push(...page.rows)
             for (const reason of page.reasons) reasons.add(reason)

@@ -18,7 +18,9 @@ export type ReportSearch = {
   path?: PathFrame[]
 }
 const limit = 64 * 1024
-const slugPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
+/** The frames a path may hold: no drill goes deeper. */
+export const maxDepth = 5
+export const slugPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
 
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
@@ -66,6 +68,9 @@ function decodeState(value: unknown): unknown {
 // Ids are decimal strings beyond the safe integer range: the default codec
 // would turn them into numbers, so they are read and written as they are.
 const idKeys = ['connection_id', 'revision_id', 'against_revision_id']
+// A report state has one spelling: its keys are written in this order however
+// the object was built, so Back and the breadcrumb of a frame share one URL.
+const stateKeys = ['params', 'sort', 'offset', 'path']
 
 export function parseSearch(value: string) {
   const parsed = defaultParseSearch(value) as Record<string, unknown>
@@ -91,6 +96,7 @@ export function stringifySearch(value: Record<string, unknown>) {
     Object.fromEntries(
       Object.entries(value)
         .filter(([key]) => !idKeys.includes(key))
+        .sort(([a], [b]) => stateKeys.indexOf(a) - stateKeys.indexOf(b))
         .map(([key, item]) => [
           key,
           ['params', 'sort', 'path'].includes(key) && item !== undefined
@@ -125,7 +131,7 @@ function scalar(value: unknown): value is Scalar {
     (typeof value === 'number' && Number.isFinite(value))
   )
 }
-function paramsValid(value: unknown): value is Record<string, Scalar> {
+export function paramsValid(value: unknown): value is Record<string, Scalar> {
   return (
     object(value) &&
     Object.entries(value).every(
@@ -177,7 +183,7 @@ export function reportSearch(search: Record<string, unknown>): ReportSearch {
   if (
     path !== undefined &&
     (!Array.isArray(path) ||
-      path.length > 5 ||
+      path.length > maxDepth ||
       !path.every(
         (frame) =>
           object(frame) &&
@@ -200,9 +206,44 @@ export function reportSearch(search: Record<string, unknown>): ReportSearch {
       ? { path: path as PathFrame[] }
       : {}),
   }
-  if (new TextEncoder().encode(canonical(result)).length > limit)
-    throw new InvalidSearch()
+  if (!searchFits(result)) throw new InvalidSearch()
   return result
+}
+
+/** Whether the URL can carry the search: the codec refuses a longer one. */
+export function searchFits(search: ReportSearch): boolean {
+  return new TextEncoder().encode(canonical(search)).length <= limit
+}
+
+/** The search of a drill target: the state that is left becomes a frame. */
+export function drillSearch(
+  from: ReportSearch,
+  slug: string,
+  params: Record<string, Scalar>,
+): ReportSearch {
+  return {
+    ...(Object.keys(params).length ? { params } : {}),
+    path: [
+      ...(from.path ?? []),
+      {
+        slug,
+        params: from.params ?? {},
+        sort: from.sort ?? [],
+        offset: from.offset ?? 0,
+      },
+    ],
+  }
+}
+
+/** The search a frame was left with: Back and the breadcrumb share its URL. */
+export function frameSearch(path: PathFrame[], index: number): ReportSearch {
+  const frame = path[index]!
+  return {
+    ...(Object.keys(frame.params).length ? { params: frame.params } : {}),
+    ...(frame.sort.length ? { sort: frame.sort } : {}),
+    ...(frame.offset ? { offset: frame.offset } : {}),
+    ...(index ? { path: path.slice(0, index) } : {}),
+  }
 }
 
 export function wireValid(parameter: Parameter, value: Scalar): boolean {

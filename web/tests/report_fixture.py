@@ -1,4 +1,8 @@
-"""Publish acceptance reports through the real S4b API, without row links."""
+"""Publish acceptance reports through the real S4b API.
+
+The reports of S6 and S7 have no row links; the drill carriers get theirs
+through the same API.
+"""
 
 from __future__ import annotations
 
@@ -40,6 +44,23 @@ od.unit_price AS unit_price, od.quantity AS quantity, od.discount AS discount,
 FROM order_details AS od JOIN products AS p ON p.product_id = od.product_id
 JOIN categories AS c ON c.category_id = p.category_id
 WHERE od.order_id = COALESCE(:order_id, od.order_id)"""
+# Drill carriers. The LEFT JOIN leaves odd_id NULL for the even categories:
+# a NULL trigger is not a link.
+DRILL_CATEGORIES = """SELECT c.category_id AS category_id,
+c.category_name AS category_name, odd.category_id AS odd_id
+FROM categories AS c
+LEFT JOIN (SELECT category_id FROM categories WHERE category_id % 2 = 1) AS odd
+ON odd.category_id = c.category_id
+WHERE c.category_id >= COALESCE(:from_id, c.category_id)"""
+DRILL_PRODUCTS = """SELECT p.product_id AS product_id, p.product_name AS product_name,
+p.category_id AS category_id, p.unit_price AS unit_price
+FROM products AS p WHERE p.category_id = :category_id"""
+DRILL_SUPPLIERS = """SELECT s.supplier_id AS supplier_id,
+s.company_name AS company_name, s.country AS country,
+COUNT(*)::integer AS products
+FROM suppliers AS s JOIN products AS p ON p.supplier_id = s.supplier_id
+WHERE p.category_id = :category_id
+GROUP BY s.supplier_id, s.company_name, s.country"""
 
 
 def parameter(name, pg_type, ui_type, default, position, required=True):
@@ -145,6 +166,21 @@ def seed_reports(url: str, target_url: str) -> None:
         assert login.status_code == 200, login.text
         headers = {"X-CSRF-Token": login.json()["csrf_token"]}
 
+        def link(trigger, target, mapping, label):
+            """A link to the published contract of the target."""
+            view = client.get(f"/api/v1/reports/{target}")
+            assert view.status_code == 200, view.text
+            return {
+                "trigger_column": trigger,
+                "target_report_id": view.json()["report"]["report_id"],
+                "target_param_contract_hash": view.json()["revision"][
+                    "param_contract_hash"
+                ],
+                "mapping": mapping,
+                "label": label,
+                "mode": "navigate",
+            }
+
         def publish(
             slug,
             title,
@@ -158,6 +194,7 @@ def seed_reports(url: str, target_url: str) -> None:
             chart_config=None,
             visualization="table",
             formats=None,
+            links=(),
         ):
             created = client.post(
                 "/api/v1/reports",
@@ -222,10 +259,12 @@ def seed_reports(url: str, target_url: str) -> None:
                     ),
                     sortable=column["name"] != "ship_name",
                     is_key=column["name"] in keys,
+                    is_link_trigger=column["name"] in {item[0] for item in links},
                     sensitivity="pii" if column["name"] == "ship_name" else "none",
                 )
                 for column in captured["columns"]
             ]
+            body["links"] = [link(*item) for item in links]
             body["sort_contract"] = [
                 {
                     "column": key,
@@ -267,6 +306,39 @@ def seed_reports(url: str, target_url: str) -> None:
                 path + "/acl", json={"entries": entries}, headers=headers
             )
             assert granted.status_code == 200, granted.text
+            return body
+
+        def relink(slug, body, links):
+            """The next published revision of a report, with these links.
+
+            A link to the report itself is made here: it needs the contract
+            the report has published.
+            """
+            path = f"/api/v1/reports/{slug}"
+            triggers = {item[0] for item in links}
+            body = dict(
+                body,
+                version=client.get(path + "/draft").json()["version"],
+                columns=[
+                    dict(column, is_link_trigger=column["name"] in triggers)
+                    for column in body["columns"]
+                ],
+                links=[link(*item) for item in links],
+            )
+            saved = client.put(path + "/draft", json=body, headers=headers)
+            assert saved.status_code == 200, saved.text
+            sealed = client.post(
+                path + "/seal",
+                json={"version": saved.json()["version"]},
+                headers=dict(headers, **{"Idempotency-Key": f"seal-{slug}-links"}),
+            )
+            assert sealed.status_code == 201, sealed.text
+            published = client.post(
+                path + "/publish",
+                json={"revision_id": sealed.json()["revision_id"]},
+                headers=dict(headers, **{"Idempotency-Key": f"publish-{slug}-links"}),
+            )
+            assert published.status_code == 200, published.text
 
         for database, suffix in (("northwind", ""), ("northwind_100k", "_100k")):
             to_date = "1998-06-01"
@@ -473,6 +545,84 @@ def seed_reports(url: str, target_url: str) -> None:
             ["id"],
             {},
             publish_revision=False,
+        )
+        category = [parameter("category_id", "smallint", "number", 1, 0)]
+        publish(
+            "drill_products",
+            "Товары категории",
+            "northwind",
+            DRILL_PRODUCTS,
+            category,
+            ["product_id"],
+            {
+                "product_id": "Товар",
+                "product_name": "Название",
+                "category_id": "Код категории",
+                "unit_price": "Цена",
+            },
+        )
+        publish(
+            "drill_suppliers",
+            "Поставщики категории",
+            "northwind",
+            DRILL_SUPPLIERS,
+            category,
+            ["supplier_id"],
+            {
+                "supplier_id": "Поставщик",
+                "company_name": "Компания",
+                "country": "Страна",
+                "products": "Товаров",
+            },
+        )
+        # category_id carries two links and opens a menu, odd_id is NULL in
+        # every second row, category_name leads to the report itself.
+        links = [
+            (
+                "category_id",
+                "drill_products",
+                {"category_id": "category_id"},
+                "Товары категории",
+            ),
+            (
+                "category_id",
+                "drill_suppliers",
+                {"category_id": "category_id"},
+                "Поставщики категории",
+            ),
+            (
+                "odd_id",
+                "drill_products",
+                {"category_id": "odd_id"},
+                "Товары нечётной категории",
+            ),
+        ]
+        categories = publish(
+            "drill_categories",
+            "Категории: переходы",
+            "northwind",
+            DRILL_CATEGORIES,
+            [parameter("from_id", "smallint", "number", None, 0, required=False)],
+            ["category_id"],
+            {
+                "category_id": "Код",
+                "category_name": "Категория",
+                "odd_id": "Нечётный код",
+            },
+            links=links,
+        )
+        relink(
+            "drill_categories",
+            categories,
+            [
+                *links,
+                (
+                    "category_name",
+                    "drill_categories",
+                    {"from_id": "category_id"},
+                    "Категории начиная с этой",
+                ),
+            ],
         )
 
     with psycopg.connect(url) as conn:

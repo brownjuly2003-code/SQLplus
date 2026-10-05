@@ -1,4 +1,5 @@
 import {
+  Fragment,
   lazy,
   Suspense,
   useEffect,
@@ -7,15 +8,39 @@ import {
   useState,
   type FormEvent,
 } from 'react'
+import { useQueries } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ArrowLeft, ChartColumn, Play, Table2 } from 'lucide-react'
-import type { ReportView } from '@/api/client'
-import type { Scalar } from '@/api/report-types'
-import { encodeState, wireValid, type ReportSearch } from '@/lib/report-state'
+import { api, type ReportView } from '@/api/client'
+import type { RowLink, Scalar } from '@/api/report-types'
+import {
+  drillSearch,
+  encodeState,
+  frameSearch,
+  maxDepth,
+  paramsValid,
+  searchFits,
+  wireValid,
+  type PathFrame,
+  type ReportSearch,
+} from '@/lib/report-state'
 import { FormError } from '@/lib/messages'
-import type { DataRow, GridResult } from '@/lib/report-data'
+import {
+  readRun,
+  type DataRow,
+  type GridResult,
+  type RunResult,
+} from '@/lib/report-data'
 import { ReportGrid } from '@/components/report-grid'
 import { StatusMessage } from '@/components/status-message'
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from '@/components/ui/breadcrumb'
 import { Button } from '@/components/ui/button'
 import {
   ParameterFields,
@@ -28,15 +53,78 @@ const ReportChart = lazy(() =>
     default: module.ReportChart,
   })),
 )
+// A drill asks for what the target grid asks first: its opening block.
+const drillPage = 100
+
+function Trail({
+  path,
+  title,
+  userId,
+}: {
+  path: PathFrame[]
+  title: string
+  userId: string
+}) {
+  // The frames carry slugs only; the titles come from the reports the route
+  // loader has already read under the same keys.
+  const titles = useQueries({
+    queries: path.map((frame) => ({
+      queryKey: ['report', userId, frame.slug],
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.report(frame.slug, signal),
+      staleTime: Infinity,
+      select: (view: ReportView) => view.report.title,
+    })),
+  })
+  return (
+    <Breadcrumb aria-label="Путь переходов" className="report-trail">
+      <BreadcrumbList>
+        <BreadcrumbItem>
+          <BreadcrumbLink asChild>
+            <Link to="/">Каталог</Link>
+          </BreadcrumbLink>
+        </BreadcrumbItem>
+        {path.map((frame, index) => (
+          <Fragment key={index}>
+            <BreadcrumbSeparator />
+            <BreadcrumbItem>
+              <BreadcrumbLink asChild>
+                <Link
+                  to="/r/$slug"
+                  params={{ slug: frame.slug }}
+                  search={frameSearch(path, index)}
+                >
+                  {titles[index]?.data ?? frame.slug}
+                </Link>
+              </BreadcrumbLink>
+            </BreadcrumbItem>
+          </Fragment>
+        ))}
+        <BreadcrumbSeparator />
+        <BreadcrumbItem>
+          <BreadcrumbPage>{title}</BreadcrumbPage>
+        </BreadcrumbItem>
+      </BreadcrumbList>
+    </Breadcrumb>
+  )
+}
 
 export function ReportPage({
   view,
   search,
+  userId,
   onNavigate,
+  onDrill,
 }: {
   view: ReportView
   search: ReportSearch
+  userId: string
   onNavigate: (search: ReportSearch, replace?: boolean) => void
+  onDrill: (
+    slug: string,
+    search: ReportSearch,
+    block: RunResult,
+  ) => Promise<void>
 }) {
   const { report, revision } = view
   const parameters = [...(revision?.parameters ?? [])].sort(
@@ -73,23 +161,121 @@ export function ReportPage({
     [revision],
   )
   const [execution, setExecution] = useState(0)
+  const [drilling, setDrilling] = useState(false)
+  const [drillError, setDrillError] = useState<unknown>(null)
+  const drillRun = useRef<AbortController | null>(null)
+  const depth = search.path?.length ?? 0
+  // A drill into the same report with the same state is still another frame.
+  const frame = `${identity}:${depth}`
+  const [shown, setShown] = useState(frame)
+  // What a frame has shown is dropped before the next one renders: the grid
+  // of a drill target answers at once, with the page the drill has brought.
+  if (shown !== frame) {
+    setShown(frame)
+    setRunError(null)
+    setResult(null)
+    setChartRows([])
+    setDrilling(false)
+    setDrillError(null)
+  }
+  const current = useRef(search)
+  current.current = search
+  const leaving = useRef(false)
+  // The router builds a location against the one it is loading. Once a drill
+  // navigates, a late sort or scroll of the grid that is still on screen
+  // would be written into the URL of the target, so the frame is frozen.
+  function update(next: ReportSearch, replace?: boolean) {
+    if (!leaving.current) onNavigate(next, replace)
+  }
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     heading.current?.focus()
     setShowChart(revision?.visualization === 'chart')
-  }, [report.report_id])
+  }, [report.report_id, depth])
   useEffect(() => {
     setDraft(fields())
     setFormError(null)
   }, [paramsKey, report.report_id])
-  useEffect(() => {
-    setRunError(null)
-    setResult(null)
-    setChartRows([])
-  }, [identity])
+  // A drill belongs to the frame it was started from.
+  useEffect(
+    () => () => {
+      drillRun.current?.abort()
+      drillRun.current = null
+      leaving.current = false
+    },
+    [frame],
+  )
+
+  function follow(row: DataRow, link: RowLink) {
+    if (!revision || drillRun.current) return
+    const params = link.params
+    if (depth >= maxDepth) {
+      setDrillError(new FormError('report.drill_depth_limit'))
+      return
+    }
+    if (!paramsValid(params)) {
+      setDrillError(new FormError('run.invalid_parameter'))
+      return
+    }
+    if (!searchFits(drillSearch(search, report.slug, params))) {
+      setDrillError(new FormError('report.drill_state_limit'))
+      return
+    }
+    // The row goes back as the server has disclosed it: sensitive and clipped
+    // cells are left out, and no link that is offered depends on them.
+    const values: Record<string, unknown> = {}
+    columns.forEach((column, index) => {
+      if (column.sensitivity === 'none' && !row.truncated_cells.includes(index))
+        values[column.name] = row.values[index]
+    })
+    const controller = new AbortController()
+    drillRun.current = controller
+    setDrillError(null)
+    setDrilling(true)
+    void (async () => {
+      try {
+        const block = await readRun(
+          await api.drill(
+            report.slug,
+            {
+              source_revision_id: revision.revision_id,
+              link_id: link.revision_link_id,
+              values,
+              offset: 0,
+              page_size: drillPage,
+            },
+            controller.signal,
+          ),
+          0,
+          drillPage,
+          undefined,
+          false,
+        )
+        if (controller.signal.aborted) return
+        // The frame is left as it is now: the grid may have been scrolled
+        // while the target was running.
+        const next = drillSearch(current.current, report.slug, params)
+        if (!searchFits(next)) throw new FormError('report.drill_state_limit')
+        leaving.current = true
+        try {
+          await onDrill(link.target_slug, next, block)
+        } finally {
+          leaving.current = false
+        }
+      } catch (error) {
+        if (controller.signal.aborted) return
+        setDrillError(error)
+      }
+      if (drillRun.current === controller) {
+        drillRun.current = null
+        setDrilling(false)
+      }
+    })()
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (leaving.current) return
     const params: Record<string, Scalar> = {}
     for (const parameter of parameters) {
       const value = draft[parameter.name] ?? ''
@@ -111,7 +297,7 @@ export function ReportPage({
     setChartRows([])
     if (encodeState(params) === paramsKey && !(search.offset ?? 0))
       setExecution((value) => value + 1)
-    onNavigate({
+    update({
       ...search,
       params: Object.keys(params).length ? params : undefined,
       offset: undefined,
@@ -128,10 +314,14 @@ export function ReportPage({
     <div className="report-page">
       <div className="report-heading">
         <div>
-          <Link to="/" className="report-back">
-            <ArrowLeft size={15} aria-hidden="true" />
-            Каталог
-          </Link>
+          {search.path?.length ? (
+            <Trail path={search.path} title={report.title} userId={userId} />
+          ) : (
+            <Link to="/" className="report-back">
+              <ArrowLeft size={15} aria-hidden="true" />
+              Каталог
+            </Link>
+          )}
           <span className="eyebrow">{report.folder || 'ОТЧЁТ'}</span>
           <h1 ref={heading} tabIndex={-1}>
             {report.title}
@@ -225,6 +415,7 @@ export function ReportPage({
             </h2>
             <span className="muted">Серверная подгрузка</span>
           </div>
+          {drillError !== null && <StatusMessage error={drillError} />}
           {runError !== null ? (
             <div className="report-feedback">
               <StatusMessage error={runError} />
@@ -246,7 +437,7 @@ export function ReportPage({
             </p>
           ) : (
             <ReportGrid
-              key={`${identity}:${execution}`}
+              key={`${frame}:${execution}`}
               slug={report.slug}
               revision={revision}
               search={search}
@@ -254,14 +445,14 @@ export function ReportPage({
                 setRunError(null)
                 setResult(null)
                 setChartRows([])
-                onNavigate({
+                update({
                   ...search,
                   sort: sort.length ? sort : undefined,
                   offset: undefined,
                 })
               }}
               onOffset={(offset) =>
-                onNavigate({ ...search, offset: offset || undefined }, true)
+                update({ ...search, offset: offset || undefined }, true)
               }
               onResult={(value) => {
                 if (revision.chart_config)
@@ -281,9 +472,11 @@ export function ReportPage({
                 )
               }}
               onError={setRunError}
+              onDrill={follow}
             />
           )}
           <div className="report-run-status" role="status" aria-live="polite">
+            {drilling && <span>Выполняется переход…</span>}
             {result?.completeness === 'complete_empty' ? (
               <span data-message-key="run.empty">
                 Ничего не найдено по заданным параметрам.

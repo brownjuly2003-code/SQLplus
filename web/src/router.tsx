@@ -43,6 +43,7 @@ import {
   stringifySearch,
   validateRevisionSearch,
 } from '@/lib/report-state'
+import { drillNavigation, keepDrillBlock } from '@/lib/drill-block'
 
 const ReportPage = lazyRouteComponent(
   () => import('@/pages/report'),
@@ -245,14 +246,20 @@ function ReportScreen() {
   const view = reportRoute.useLoaderData()
   const search = reportRoute.useSearch()
   const navigate = reportRoute.useNavigate()
+  const { user } = reportRoute.useRouteContext()
   if (view.revision) validateRevisionSearch(search, view.revision)
   return (
     <Suspense fallback={<Pending />}>
       <ReportPage
         view={view}
         search={search}
+        userId={user.user_id}
         onNavigate={(next, replace) => {
           void navigate({ search: next, replace })
+        }}
+        onDrill={(slug, next, block) => {
+          keepDrillBlock(slug, next.params ?? {}, block)
+          return navigate({ to: '/r/$slug', params: { slug }, search: next })
         }}
       />
     </Suspense>
@@ -444,6 +451,7 @@ export const router = createRouter({
   defaultNotFoundComponent: () => <ResultPage />,
   defaultPendingMs: 150,
 })
+router.subscribe('onBeforeNavigate', drillNavigation)
 onUnauthenticated(() => {
   clearSession()
   queryClient.clear()
