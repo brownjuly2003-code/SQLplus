@@ -30,7 +30,7 @@ from sqlplus.execution.sorting import (
     SortContractItem,
     normalize_sort,
 )
-from sqlplus.execution.stream import RunStream, open_run_stream
+from sqlplus.execution.stream import RowLink, RunStream, open_run_stream
 from sqlplus.execution.target import (
     BUILTIN_TYPES,
     CanonicalColumn,
@@ -73,6 +73,7 @@ __all__ = [
     "PreparedParameters",
     "ResultColumn",
     "RevisionColumn",
+    "RowLink",
     "RunCreate",
     "RunRow",
     "RunSortItem",

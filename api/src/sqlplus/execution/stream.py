@@ -97,6 +97,48 @@ class StreamColumn:
     masked: bool
 
 
+@dataclass(frozen=True, slots=True)
+class RowLink:
+    """One immutable `revision_link` the principal may follow from a revision.
+
+    `mapping` holds (target parameter, source column) pairs.
+    """
+
+    link_id: int
+    trigger_column: str
+    label: str
+    target_slug: str
+    mapping: tuple[tuple[str, str], ...]
+    target_report_id: int
+    target_param_contract_hash: str
+
+
+@dataclass(frozen=True, slots=True)
+class _BoundLink:
+    link: RowLink
+    trigger: int
+    sources: tuple[tuple[str, int], ...]
+
+
+def _bind_links(
+    links: Sequence[RowLink], columns: Sequence[ResultColumn]
+) -> tuple[_BoundLink, ...]:
+    """Header positions of each link's columns; a masked or absent one drops it."""
+    positions = {
+        column.name: index for index, column in enumerate(columns) if not column.masked
+    }
+    bound: list[_BoundLink] = []
+    for link in links:
+        trigger = positions.get(link.trigger_column)
+        sources = [
+            (parameter, positions.get(column)) for parameter, column in link.mapping
+        ]
+        if trigger is None or any(index is None for _, index in sources):
+            continue
+        bound.append(_BoundLink(link, trigger, tuple(sources)))
+    return tuple(bound)
+
+
 def wire_type(pg_type: str) -> str:
     return (
         f"array<{wire_type(pg_type[:-2])}>"
@@ -326,6 +368,7 @@ class RunStream:
         started: float,
         watcher: RunWatcher | None = None,
         preview_handler: PreviewHandler | None = None,
+        links: Sequence[_BoundLink] = (),
     ) -> None:
         self.run = run
         self.budget = budget
@@ -334,6 +377,7 @@ class RunStream:
         self._cursor = cursor
         self._target = target
         self.columns = tuple(columns)
+        self._links = tuple(links)
         self.header = header
         self.deadline = deadline
         self.started = started
@@ -439,6 +483,29 @@ class RunStream:
             return _NO_TRAILER
         return error
 
+    def _row_links(
+        self, values: Sequence[object], truncated: Sequence[int]
+    ) -> list[dict[str, object]]:
+        """Descriptors of one row: a NULL trigger or a clipped cell drops the link."""
+        descriptors: list[dict[str, object]] = []
+        for bound in self._links:
+            if values[bound.trigger] is None or bound.trigger in truncated:
+                continue
+            if any(index in truncated for _, index in bound.sources):
+                continue
+            descriptors.append(
+                {
+                    "revision_link_id": str(bound.link.link_id),
+                    "trigger_column": bound.link.trigger_column,
+                    "label": bound.link.label,
+                    "target_slug": bound.link.target_slug,
+                    "params": {
+                        parameter: values[index] for parameter, index in bound.sources
+                    },
+                }
+            )
+        return descriptors
+
     async def _records(self) -> AsyncIterator[bytes]:
         count = 0
         byte_count = len(self.header)
@@ -487,7 +554,7 @@ class RunStream:
                         "type": "row",
                         "index": self.budget.offset + count,
                         "values": values,
-                        "links": [],
+                        "links": self._row_links(values, cells),
                         "truncated_cells": cells,
                     }
                 )
@@ -586,6 +653,7 @@ async def open_run_stream(
     labels: Mapping[str, tuple[str, object]] | None = None,
     watcher: RunWatcher | None = None,
     preview_handler: PreviewHandler | None = None,
+    links: Sequence[RowLink] = (),
 ) -> RunStream:
     started = committed_monotonic
     deadline = started + (run.deadline_at - run.started_at).total_seconds()
@@ -684,6 +752,7 @@ async def open_run_stream(
             started=started,
             watcher=watcher,
             preview_handler=preview_handler,
+            links=_bind_links(links, wrapper.columns),
         )
         if watcher is not None:
             watcher.bind_stream(stream)

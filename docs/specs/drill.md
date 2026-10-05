@@ -28,6 +28,21 @@
 - **WHEN** добавляют unknown `target_report_id`/`mapping` в `DrillRequest`
 - **THEN** HTTP 400 и `error_class=invalid_request`; backend использует только immutable server link
 
+### Scenario: S8a — values называют только раскрываемые колонки source-строки
+- **GIVEN** link с trigger `name` и mapping `category` ← `category_id`; у source есть `pii`-колонка и скрытая колонка; viewer имеет `can_view_pii`
+- **WHEN** POST drill с `values` без trigger либо без mapping source, с NULL в trigger, с неизвестной, `pii` или скрытой колонкой; control добавляет другую раскрываемую колонку строки
+- **THEN** каждый отказ — HTTP 400 и `error_class=invalid_request`, `run` не создан; control даёт HTTP 200
+
+### Scenario: S8a — mapped values проходят adapter параметров target
+- **GIVEN** target с required `category: integer` и optional `label: text` с default; один link отображает только `category`, другой — оба параметра
+- **WHEN** POST drill со строкой вместо integer, с NULL для required-параметра, с NULL для optional-параметра и по link без mapping optional-параметра
+- **THEN** нарушение типа и required — HTTP 400 и `error_class=invalid_parameter` с `details.name` параметра target; mapped NULL даёт HTTP 200 и остаётся NULL; параметр вне mapping получает default
+
+### Scenario: S8a — sort, offset и page_size относятся к target
+- **GIVEN** valid link; target отдаёт три строки и разрешает sort по `id`
+- **WHEN** POST drill с `sort` по `id desc`, `offset=1`, `page_size=1`; отдельно с `offset` не меньше `row_cap`, с `page_size=0`, с полем `timeout_ms` и с sort по несортируемой колонке
+- **THEN** control даёт HTTP 200, `page={offset:1,size:1}`, вторую строку обратного порядка и `truncation_reasons=[page_size]`; `offset`, `page_size` и `timeout_ms` — HTTP 400 и `error_class=invalid_request`; sort — HTTP 400 и `error_class=invalid_parameter`
+
 ## Requirement: sensitive values не входят в drill params и URL
 `pii`/`secret` SHALL NOT быть trigger или mapping source. NULL в триггере SHALL не строить ссылку. `path` SHALL быть ≤ 5 (`docs/SECURITY.md` SI-08; `docs/SCREENS.md` §1.1; `docs/ACCEPTANCE.md` UX-4).
 
@@ -35,6 +50,16 @@
 - **GIVEN** независимые fixtures: valid source `none`; неизвестный source alias; sources `pii` и `secret`; injected dangling и injected sensitive mappings ниже application validation
 - **WHEN** на fresh draft выполняют PUT каждого mapping; valid control затем seal/drill; отдельно seal каждого injected draft
 - **THEN** `none`: PUT HTTP 200, seal HTTP 201, drill HTTP 200; неизвестный alias и `pii`/`secret`: PUT HTTP 400 и `error_class=invalid_request`, version и children неизменны; injected dangling и sensitive seal: HTTP 400 и `error_class=invalid_request`, revision не создана; raw sensitive values отсутствуют в params и URL
+
+### Scenario: S8a — descriptor выдаётся только для исполнимой ссылки
+- **GIVEN** source с links на targets: доступный по user ACL, доступный по role ACL, без `can_view`, с другим `param_contract_hash` и снятый с публикации; отдельно rows с NULL trigger и с обрезанной ячейкой
+- **WHEN** viewer выполняет view-run source, затем меняют ACL и публикацию targets и run повторяют
+- **THEN** HTTP 200; `row.links[]` содержит descriptors только доступных опубликованных targets с exact shape и следует за изменением ACL и публикации; NULL либо обрезанный trigger и обрезанная mapping source убирают только свой descriptor, NULL другой mapping source передаётся как null
+
+### Scenario: S8a — link через sensitive или скрытую колонку не выдаётся и не исполняется
+- **GIVEN** в `revision_link` ниже application validation вставлены links с `pii` либо скрытой колонкой в trigger и в mapping source; рядом valid link; viewers с `can_view_pii` и без него
+- **WHEN** каждый viewer выполняет view-run source и POST drill с `link_id` каждого вставленного link
+- **THEN** run даёт HTTP 200 и descriptor только valid link, raw `pii` в `params` отсутствует; каждый drill по вставленному link — HTTP 403 и `error_class=denied`, `run` не создан
 
 ## Requirement: Back и breadcrumb восстанавливают params/sort/offset из URL
 URL SHALL содержать `slug`, `params`, `sort`, `offset` и `path` (стек ≤ 5). Back и breadcrumb SHALL восстанавливать фильтры, сортировку и блок. Клавиатурный Enter на trigger SHALL инициировать drill (`docs/ACCEPTANCE.md` UX-4, UI-5; `docs/SCREENS.md` Report).

@@ -598,6 +598,26 @@ Backend загружает link, target report и mapping из immutable revisio
 NULL trigger не создаёт link descriptor; произвольный `target` или `mapping`
 в request отклоняется как unknown field.
 
+`values` — object «имя source-колонки → wire value этой строки», в том виде,
+в каком колонка названа в `Header.columns`, а значение пришло в `row.values`.
+Ключом может быть только колонка source revision с `visible=true` и
+`sensitivity=none`. Обязательны trigger-колонка link и каждая source-колонка
+его mapping; остальные такие колонки строки допустимы и не используются.
+Неизвестная, скрытая либо `pii`/`secret` колонка, отсутствие обязательной
+колонки и NULL в trigger дают `400 invalid_request`, run не создаётся.
+Значение sensitive-колонки клиент обратно не отправляет, даже когда видит его
+raw. После mapping значения проходят adapter параметров target: нарушение
+типа, `allowed_values` или `required` — `400 invalid_parameter`, где
+`details.name` — имя параметра target. Mapped NULL остаётся NULL и не
+заменяется `default_value`; параметр target вне mapping получает default по
+общему правилу.
+
+Отказы по ссылке неразличимы. `link_id` другой revision или другого отчёта,
+несуществующий id, `source_revision_id` не текущей published revision,
+target без публикации, с другим `param_contract_hash` либо без `can_view` у
+principal дают один `403 denied` без причины: run не создаётся, target не
+вызывается.
+
 ### NDJSON response
 
 Порядок records фиксирован:
@@ -626,6 +646,17 @@ effective `size`.
   Header.columns, к этой ячейке frontend прикрепляет действие;
 - `truncated_cells: integer[]`: обязательный sorted unique список zero-based
   column positions, `[]` при отсутствии cell truncation.
+
+Descriptor выдаётся для link published revision, чей target опубликован с тем
+же `param_contract_hash` и доступен principal по `can_view`: условия те же,
+что у `POST drill`, поэтому показанная ссылка исполнима, а недоступная не
+раскрывает ни label, ни slug цели. `revision_link_id` — значение для
+`DrillRequest.link_id`; `params` — object «параметр target → wire value
+source-колонки» по immutable mapping. Descriptors строки идут по возрастанию
+`revision_link_id`. NULL либо обрезанный trigger и обрезанная mapping source
+исключают только свой descriptor; NULL в mapping source, не являющейся
+trigger, передаётся как `null`. Rows drill-результата несут links target
+revision; preview всегда отдаёт `links=[]`.
 
 Успешный trailer содержит `completeness: complete|complete_empty|truncated`,
 `stats {duration_ms,row_count,byte_count}`, ordered unique
