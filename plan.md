@@ -179,9 +179,10 @@ graph TD
 - Проверка: `web/tests/authoring-acceptance.spec.ts` доказывает UX-1/UI-9: REF-3 → REF-2 → REF-1 `_ui` через author UI, viewer catalog/grid/chart/PII, Seal без sort без revision, позицию парсера и 409 с чужим SQL; отсутствие reference slug в именах и коде web/src, неизменность SHA-256 дерева web/ и git status, выравнивание статуса под действиями на desktop/mobile. Снимки редактора — `docs/img/s7a-authoring-{light,dark,mobile}.png`.
 - Зависимости: S6b.
 
-### S7b — Связи, ACL, история ревизий · M
+### S7b — Связи, ACL, история ревизий · M · **завершён 2026-10-04**
 - Редактор связей (колонка-триггер → целевой отчёт → mapping на параметры цели, проверка контракта), редактор ACL (только `can_manage_acl`), история ревизий с diff SQL, откат.
 - DoD: несовместимая цель показывается как ошибка до seal; ACL-редактор недоступен без `can_manage_acl`; откат создаёт draft из r1 с тем же `sql_text`.
+- Проверка: `web/tests/authoring-links-acceptance.spec.ts` на трёх носителях `_s7b` с содержимым §4.1–§4.3: связи `REF-1`→`REF-2` и `REF-2`→`REF-3` созданы в редакторе связей и опубликованы — у published-ревизии источника одна связь с trigger, mapping, label и `mode=navigate` из §4 и hash текущего контракта цели, `is_link_trigger` только у триггера. Цель с изменённым до Seal контрактом показана ошибкой во вкладке «Связи», Seal не отправляет запросов и не создаёт ревизию, «Обновить контракт» с полным mapping снимает отказ. Автор с одним `can_edit` видит во вкладке ACL отказ без запросов к ACL, прямой GET — 403 `denied`. Откат `REF-1` к r1 даёт draft с SQL r1 побайтно и без связи, опубликованной остаётся r2. Viewer получает `can_view` через редактор ACL и открывает три отчёта из каталога. Компонентные спеки — `authoring-links.spec.ts`, `authoring-acl.spec.ts`, `authoring-history.spec.ts`; снимки — `docs/img/s7b-{links-light,acl-dark,history-light,history-mobile}.png`.
 - Зависимости: S7a.
 
 ## Фаза 2 — Drill, экспорт, администрирование
@@ -263,6 +264,7 @@ graph TD
 
 ## Журнал
 
+- 2026-10-04 — S7b завершён: вкладки «Связи» (S7b1) и «Права доступа» (S7b2) редактора, предусловие `PUT /acl` (ACL1), экран истории ревизий с diff и откатом (S7b3) и приёмка (S7b4). `web/tests/authoring-links-acceptance.spec.ts` доказывает связи канона через редактор связей и три контроля DoD на носителях `_s7b`, которые спек создаёт через API без связей и после проверок снимает с публикации через UI Retire, восстанавливая ACL. S7b3 и S7b4 сделаны вне контроллера MyFlow, проверки шли на iMac. Далее S8.
 - 2026-10-04 — S7a завершён: `web/tests/authoring-acceptance.spec.ts` доказывает UX-1/UI-9 и DoD negatives; helpers переиспользованы без правки существующих specs. Отчёты `_ui` в Northwind без связей; после проверок UI Retire и восстановление ACL. Исправлено выравнивание строк publication под кнопками; снимки light/dark/mobile находятся в docs/img и перезаписываются только с `SQLPLUS_UPDATE_SCREENSHOTS=1`. Далее LOC1, затем S7b.
 - 2026-09-12 — S1c завершён: 17 расхождений пяти spike README сведены в `docs/EVIDENCE.md` и перенесены в контракты. Выбраны TypeScript 6.0.3 и `argon2-cffi-bindings==25.1.0`; `reaper_grace_ms=5000` сохранён; S14a повышен M→L. ADR-C2=4, ADR-C5=5, Custom axis B=114; kill не сработал, GO на S2a. Остаётся 1 S + 16 M + 4 L: 28,5–48,5 дня номинально, 35–59 с резервом. R1b — targeted self-review по accuracy, coverage, evidence, plan consistency и format.
 - 2026-09-12 — S1aR завершён: полный R1 Astra xhigh и focused verification PASS; 13 findings исправлены, R1-A07 отложен до реализации S6b/S7a с причиной и blocking DoD выше. CONTRACTS_INDEX: 51 endpoint, 19 таблиц/189 полей. Mac: env 13/13, DDL 38/38, pytest 144 passed/1 Windows skip; локальный Windows-specific test 1 passed. Доказательства — docs/reviews/REVIEW_astra_R1.md. Следующий слайс S1b1; product code до S1c запрещён.

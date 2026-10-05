@@ -1095,6 +1095,8 @@ RPO 24 ч и RTO 2 ч (`ARCHITECTURE.md` §10, `plan.md` S14b) — эксплу�
 
 ## Журнал
 
+- 2026-10-04 — S7b завершён: `web/tests/authoring-links-acceptance.spec.ts` создаёт связи `REF-1`→`REF-2` и `REF-2`→`REF-3` по §4.1–§4.2 в редакторе связей и проверяет три контроля DoD S7b. Носители доказательства — не `_ui`, как обещала §4.5: отчёты `_ui` существуют только внутри спека S7a и сняты с публикации в его конце, а канонические API-фикстуры делят спеки экрана отчёта и новых ревизий получать не должны. Спек сам создаёт через API три отчёта с содержимым §4.1–§4.3 — `sales_by_month_category_s7b`, `orders_by_month_category_s7b`, `order_lines_s7b` на `conn_nw`, папка `S7b`, опубликованы без связей; связи, выдача `can_view` viewer и откат выполняются через UI. После проверок спек восстанавливает ACL и снимает три отчёта с публикации через UI Retire, также после неуспешного теста. Drill по связям (S8) этот спек не проверяет; носители drill-сценария §3.2 выбирает S8.
+
 - 2026-10-04 — S7a завершён: `web/tests/authoring-acceptance.spec.ts` доказывает UX-1/UI-9, создавая через UI `order_lines_ui`, `orders_by_month_category_ui`, `sales_by_month_category_ui` на `conn_nw`, папка `Northwind`, без связей (§4.5). ACL viewer — единственная API-запись при подготовке; afterEach восстанавливает ACL и снимает публикации через UI Retire также после неуспешного теста, чтобы сохранить общий каталог fixtures. Проверены DoD negatives, имена и содержимое web/src, неизменность SHA-256 дерева web/ и git status. Снимки `docs/img/s7a-authoring-{light,dark,mobile}.png` находятся в docs/img и перезаписываются только с `SQLPLUS_UPDATE_SCREENSHOTS=1`. Далее LOC1, затем S7b.
 
 - 2026-09-12 — S1c: evidence S1b сохранил численные пороги. M-CANCEL теперь

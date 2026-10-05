@@ -115,6 +115,31 @@ diff и в URL не пишется. Id ревизий в search читаются
 версии и отказ по правам источника, сбои запросов с повтором, страницы
 списка, ссылка из редактора, клавиатура и WCAG в обеих темах, узкий экран.
 
+S7b завершён: `tests/authoring-links-acceptance.spec.ts` содержит 5 тестов
+(`--list`; весь набор — 218 тестов в 22 файлах). Спек создаёт через API три
+носителя `_s7b` с содержимым §4.1–§4.3 `docs/ACCEPTANCE.md` (папка `S7b`,
+опубликованы без связей), а связи, ACL и откат выполняет через UI. Связь §4.2
+на REF-2 и связь §4.1 на REF-1 создаются в редакторе связей и проходят Save,
+Seal и Publish; затем API подтверждает, что у published-ревизии источника
+одна связь с trigger, mapping, label, `mode=navigate` и hash текущего
+контракта цели, а `is_link_trigger` стоит только у триггера.
+Три контроля DoD идут на тех же отчётах. Цель, получившая до Seal источника
+новую published-ревизию с другим контрактом параметров, даёт ошибку во
+вкладке «Связи»: Seal не отправляет ни одного запроса и не создаёт ревизию,
+а «Обновить контракт» требует mapping нового обязательного параметра. Автор
+с одним `can_edit` видит во вкладке ACL отказ без запросов к ACL, прямой GET
+получает 403 `denied`. Откат REF-1 к r1 на экране истории даёт черновик с SQL
+r1 побайтно, без связи и с `base_revision_id` r1; опубликованной остаётся r2.
+`acc_viewer` получает `can_view` во вкладке «Права доступа» и открывает три
+отчёта из каталога. После проверок спек восстанавливает ACL через API и
+снимает носители с публикации через UI Retire, также после неуспешного теста.
+Slug носителей фиксированы: внутри одной базы спек не повторяется
+(`--repeat-each`). Снимки `docs/img/s7b-links-light.png`, `s7b-acl-dark.png`,
+`s7b-history-light.png`, `s7b-history-mobile.png` перезаписываются только с
+`SQLPLUS_UPDATE_SCREENSHOTS=1`. Компонентные спеки S7b по `--list`:
+`tests/authoring-links.spec.ts` — 25, `tests/authoring-acl.spec.ts` — 30,
+`tests/authoring-history.spec.ts` — 14. Drill по этим связям — S8.
+
 S7a5 завершён: `tests/authoring-acceptance.spec.ts` содержит 6 тестов (проверено
 `node node_modules/@playwright/test/cli.js test tests/authoring-acceptance.spec.ts --list`). Автор создаёт
 REF-3 → REF-2 → REF-1 с `_ui` slug на Northwind через UI, включая параметры,
