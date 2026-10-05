@@ -170,8 +170,7 @@ URL в другой сессии выполняют `/run`. Состояние �
 экран не пишет в URL поздние sort, scroll и submit: роутер собрал бы их
 относительно адреса цели.
 
-`tests/report-drill.spec.ts` содержит 8 сценариев (`--list`) на реальном API
-(весь набор после S8b — 231 тест в 23 файлах):
+`tests/report-drill.spec.ts` содержит 8 сценариев (`--list`) на реальном API:
 клик по ссылке даёт один `/drill` без `/run` цели, а Back, Forward и reload
 идут через `/run`; `Enter` на ячейке, меню нескольких связей с клавиатуры и
 мышью, удержанный `Enter` и self-link; отказ 403 с alert `run.denied`, фокусом
@@ -188,6 +187,31 @@ frames, отказ шестого без запроса и breadcrumb, равн�
 `category_name`, добавленным второй ревизией, и цели `drill_products`,
 `drill_suppliers`. Снимки `docs/img/s8b-drill-{light,dark,mobile}.png`
 перезаписываются только с `SQLPLUS_UPDATE_SCREENSHOTS=1`.
+
+S8c завершает S8 приёмкой и продуктовый код не меняет:
+`tests/report-drill-acceptance.spec.ts` содержит 8 сценариев (`--list`) на
+реальном API, весь набор после S8c — 239 тестов в 24 файлах. Спек сам создаёт
+через API три носителя с содержимым и связями канона —
+`sales_by_month_category_s8`, `orders_by_month_category_s8`, `order_lines_s8`
+на `conn_nw`, папка `S8`, — выдаёт `acc_viewer` право `can_view` и в конце
+снимает носители с публикации, также после неуспешного теста. Сценарии:
+читатель проходит REF-1 → REF-2 → REF-3 из каталога с сортировкой и
+`offset=40`, Back дважды и breadcrumb возвращают параметры, сортировку и
+offset; скопированный адрес REF-3 открывает в другой сессии тот же экран одним
+`/run`, а без `can_view` на REF-3 — `/403` без запросов run и drill; после
+снятия `can_view` с цели та же ссылка получает `403 denied` без записи run и
+alert `run.denied`, после перезагрузки ссылки в ячейке нет; `link_id` другой
+ревизии и тело REF-1 на адресе другого отчёта — `403 denied`, поля `target`,
+`target_slug` и `mapping` в теле — `400 invalid_request`, запрос без
+CSRF-токена — `403 csrf`; NULL-триггер не даёт ссылки, тело с его строкой —
+`400 invalid_request`; цепочка до REF-3 проходится одной клавиатурой от
+палитры (`Control+k`) с точным списком остановок Tab до первой ячейки грида;
+публикация ревизии REF-3 с новым обязательным параметром — `409` со списком
+источников в редакторе; `pii`-колонки нет среди вариантов «Колонка-триггер», а
+`PUT draft` со связью на неё — `400 invalid_request`. Отсутствие run в отказах
+drill `denied` и `invalid_request` проверяется ответом `404` на
+`GET /api/v1/runs/{trace_id}`. Спек идёт в режиме `serial`, `--repeat-each`
+для него не годится: slug носителей фиксированы.
 
 S7a5 завершён: `tests/authoring-acceptance.spec.ts` содержит 6 тестов (проверено
 `node node_modules/@playwright/test/cli.js test tests/authoring-acceptance.spec.ts --list`). Автор создаёт

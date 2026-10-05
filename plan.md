@@ -187,9 +187,10 @@ graph TD
 
 ## Фаза 2 — Drill, экспорт, администрирование
 
-### S8 — Drill-down и URL path · M
+### S8 — Drill-down и URL path · M · **завершён 2026-10-05**
 - Backend `kind='drill'`: проверка (source published, target published, `target_param_contract_hash` = текущий контракт цели), иначе `denied`. UI: ячейки-ссылки, меню при нескольких связях, NULL → без ссылки; `path` ≤ 5 шагов, breadcrumb, Back восстанавливает параметры, сортировку и `offset`.
 - DoD: `ACCEPTANCE.md` п.3, 4: три уровня Northwind, Back×2, ссылка из адресной строки открывается коллегой; подмена `target` → 403; публикация цели с новым контрактом при живом источнике → 409 с перечнем источников; `pii`-колонка не предлагается как триггер.
+- Проверка: `web/tests/report-drill-acceptance.spec.ts` на трёх носителях `_s8` с содержимым и связями §4.1–§4.3, 8 сценариев: шесть под `acc_viewer`, публикация цели и выбор триггера — в редакторе под `acc_author`. Три уровня из каталога с сортировкой и `offset=40`, Back×2 и breadcrumb возвращают параметры, сортировку и offset; скопированный адрес `REF-3` открывает в другой сессии тот же экран одним `/run`, без `can_view` — `/403`. Подмена: `link_id` другой ревизии и тело `REF-1` на адресе другого отчёта → 403 `denied`; поля `target`, `target_slug`, `mapping` → 400 `invalid_request` (DTO их не содержит, поэтому отказ — по телу, а не 403); после снятия `can_view` с цели та же ссылка → 403 `denied`. В отказах run не создаётся (`GET /runs/{trace_id}` → 404). NULL-триггер без ссылки; цепочка до `REF-3` одной клавиатурой; Publish ревизии `REF-3` с новым обязательным параметром → 409 со списком источников; `pii`-колонки нет среди триггеров, `PUT draft` со связью на неё → 400. Серверные правила — `api/tests/test_drill_s8a.py`, экран и предел `path` ≤ 5 — `web/tests/report-drill.spec.ts`; снимки — `docs/img/s8b-drill-{light,dark,mobile}.png`.
 - Зависимости: S7b.
 
 ### S9 — Экспорт CSV · M
@@ -264,6 +265,7 @@ graph TD
 
 ## Журнал
 
+- 2026-10-05 — S8 завершён: сервер drill (S8a: `POST /reports/{slug}/drill`, descriptors связей в строках результата), экран (S8b: ячейки-ссылки, меню, `path`, breadcrumb, Back) и приёмка (S8c). `web/tests/report-drill-acceptance.spec.ts` доказывает UX-3, UX-4 и клавиатурный drill UI-5 на носителях `_s8`, которые спек создаёт через API со связями §4.1–§4.2 и в конце снимает с публикации; создание связей редактором доказано в S7b. Продуктовый код S8c не менял. S8a, S8b и S8c сделаны вне контроллера MyFlow, проверки шли на iMac. Далее S9.
 - 2026-10-04 — S7b завершён: вкладки «Связи» (S7b1) и «Права доступа» (S7b2) редактора, предусловие `PUT /acl` (ACL1), экран истории ревизий с diff и откатом (S7b3) и приёмка (S7b4). `web/tests/authoring-links-acceptance.spec.ts` доказывает связи канона через редактор связей и три контроля DoD на носителях `_s7b`, которые спек создаёт через API без связей и после проверок снимает с публикации через UI Retire, восстанавливая ACL. S7b3 и S7b4 сделаны вне контроллера MyFlow, проверки шли на iMac. Далее S8.
 - 2026-10-04 — S7a завершён: `web/tests/authoring-acceptance.spec.ts` доказывает UX-1/UI-9 и DoD negatives; helpers переиспользованы без правки существующих specs. Отчёты `_ui` в Northwind без связей; после проверок UI Retire и восстановление ACL. Исправлено выравнивание строк publication под кнопками; снимки light/dark/mobile находятся в docs/img и перезаписываются только с `SQLPLUS_UPDATE_SCREENSHOTS=1`. Далее LOC1, затем S7b.
 - 2026-09-12 — S1c завершён: 17 расхождений пяти spike README сведены в `docs/EVIDENCE.md` и перенесены в контракты. Выбраны TypeScript 6.0.3 и `argon2-cffi-bindings==25.1.0`; `reaper_grace_ms=5000` сохранён; S14a повышен M→L. ADR-C2=4, ADR-C5=5, Custom axis B=114; kill не сработал, GO на S2a. Остаётся 1 S + 16 M + 4 L: 28,5–48,5 дня номинально, 35–59 с резервом. R1b — targeted self-review по accuracy, coverage, evidence, plan consistency и format.
