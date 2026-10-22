@@ -39,6 +39,16 @@ Export SHALL идти той же published revision, что и view. Он SHALL
 - **WHEN** разрывают client socket и затем читают status
 - **THEN** HTTP n/a; status endpoint HTTP 200 с `status=cancelled` и `error_class=cancelled`; partial file не принимается UI
 
+### Scenario: S9b — подтверждение и проверка файла в браузере
+- **GIVEN** опубликованный отчёт с `can_export` и `export_allowed`
+- **WHEN** пользователь подтверждает экспорт применённых параметров и сортировки
+- **THEN** UI показывает ожидание сразу; EOF ещё не разрешает скачивание;
+  файл принимается после `succeeded`, совпадения revision/trace и byte_count;
+  `truncated` явно помечается, `complete_empty` сохраняет только заголовок
+- **AND** отказ HTTP, ошибка потока или статуса, другая ревизия, неверный размер,
+  `failed`, `cancelled` или `aborted` не создают скачивание; отмена и уход
+  со страницы прерывают запрос и исключают позднее сохранение
+
 ## Requirement: RSS api на CSV ×1M не выше baseline + 100 MiB
 Пиковый RSS процесса api при CSV `REF-3` на ×1M с `export_budget.row_cap=200000` SHALL быть ≤ baseline + 100 × 1024 × 1024 по протоколу `docs/ACCEPTANCE.md` §7.2.
 

@@ -23,13 +23,16 @@ export default defineConfig({
   },
   webServer: [
     {
+      name: 'API fixture',
       command: 'node scripts/e2e-api.mjs',
       url: 'http://127.0.0.1:8765/health/ready',
       timeout: 180_000,
       reuseExistingServer: false,
     },
     {
+      name: 'Vite preview',
       command: `npm run preview -- --host ${previewURL.hostname} --port ${previewURL.port || '80'}`,
+      stdout: 'pipe',
       url: webURL,
       timeout: 60_000,
       reuseExistingServer: true,

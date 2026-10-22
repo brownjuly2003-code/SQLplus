@@ -11,6 +11,20 @@ ECharts строит bar/line-график по уже загруженным с
 при ошибке графика. Форматирование сохраняет точность bigint/numeric.
 S6b принят: актуальные доказательства — в [передаче](../docs/SESSION_HANDOFF.md).
 
+S9b добавляет «Экспорт CSV» при `can_export && export_allowed`: подтверждение,
+необязательный BOM для Excel, ожидание и отмену. Отправляются применённые
+параметры и сортировка из URL без offset/page_size; правки формы учитываются
+после «Выполнить». Скачивание начинается только после EOF и `succeeded`
+с совпадающими trace, revision и byte_count. Пустой CSV сохраняет заголовки,
+усечение явно показано; ошибки и отмена не создают файл. Уход со страницы
+или смена применённых параметров прерывают запрос. Проверки:
+`tests/report-export.spec.ts` и `tests/report-export-acceptance.spec.ts`
+(×1M, PII, formula guard, сортировка); результаты — в
+[передаче S9b](../s9b-export.md).
+Пустое состояние проверяется с клавиатуры и axe в светлой теме при 1440 px
+и тёмной при 390 px; `violations` и `incomplete` должны быть пустыми.
+Слой «Нет строк» остаётся ниже заголовков грида; слой загрузки не меняется.
+
 Редактор S7a1/S7a2/S7a3/S7a4/S7b1/S7b2: author/admin создаёт отчёт через `/authoring/new` с безопасным выбором источника и редактирует SQL в CodeMirror 6 PostgreSQL на `/authoring/$slug`. Save и Ctrl+S отправляют SQL, параметры, presentation и links одним full-replacement PUT с optimistic version. Preview/Ctrl+Enter сохраняет изменения, загружает ограниченный NDJSON в AG Grid, показывает captured columns/fingerprint и читает новую version только после trailer и EOF. Значения Preview восстанавливаются из URL; SQL-ошибки отмечены в редакторе, маскирование выполняется до React state. SQL и параметры очищают устаревший результат; presentation-only правки сохраняют capture. Правки сохраняются при незавершённом запросе. Конфликт Save или Preview блокирует запись до загрузки серверной версии. Несохранённые изменения требуют подтверждения выхода; вкладки сохраняются в URL. CodeMirror использует Shadow DOM и constructable stylesheets, сохраняя CSP `style-src 'self'` без inline style tags.
 
 Колонки редактируются в порядке capture: подписи, совместимые formats, visible/sortable/is_key и sensitivity; имена, типы и position фиксированы, link trigger показан read-only по текущим links. Контракт сортировки упорядочен, tie-breaker доступен только ключевой колонке; его отсутствие предупреждает о невозможности seal, но не блокирует Save. Визуализация сохраняет закрытый chart_config даже при виде «Таблица», предлагает только eligible колонки и использует общий ReportChart по строкам последнего Preview с таблицей рядом. После reload строки требуют нового Preview. Бюджеты и export_allowed находятся под параметрами Design; пустые caps используют profile defaults, числовые caps могут только ужесточать их. S7a3 проверяется `web/tests/authoring-columns.spec.ts` (real API/REF-1, WCAG/CSP и narrow layout) и focused контрактными тестами `tests/test_authoring_presentation_s7a3.py`.
@@ -286,6 +300,9 @@ Playwright открывает видимый Chromium, запускает нас
 Порты 8765 и выбранный порт preview должны быть доступны. По умолчанию preview
 использует 4173; адрес можно выбрать через `SQLPLUS_WEB_URL=http://localhost:5173`.
 Браузер и сервер используют один адрес; работающий preview переиспользуется.
+Журнал различает `[API fixture]` и `[Vite preview]` и показывает адрес запущенного
+preview. Лимит старта API — 180 секунд, preview — 60 секунд. Для подробной
+диагностики готовности серверов задайте `DEBUG=pw:webserver`.
 При аварийном завершении fixture остаток можно убрать командой
 `node scripts/e2e-api.mjs --cleanup`.
 
@@ -341,8 +358,8 @@ M-FIRST ×100k можно повторить отдельно: `npm test -- test
 row cap и cell-only truncation завершают подгрузку. Пустая выборка, неверный
 параметр, таймаут и отсутствие прав имеют отдельные состояния.
 Закрытая chart schema, семь состояний и p95 ×100k Windows проверены в S6b.
-Редактор описан выше (S7a/S7b), drill — в абзаце S8b; экспорт и администрирование — последующие этапы;
-×1M и iMac проверяются в S13/S15.
+Редактор описан выше (S7a/S7b), drill — в абзаце S8b, экспорт — в S9b.
+Администрирование — следующий этап S10; нагрузка и память на ×1M — S13/S15.
 Раздел `/ask` скрыт до реализации опционального NL-трека.
 
 CSRF и reset token хранятся только в памяти; в localStorage записывается тема.

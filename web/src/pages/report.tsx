@@ -32,6 +32,7 @@ import {
   type RunResult,
 } from '@/lib/report-data'
 import { ReportGrid } from '@/components/report-grid'
+import { ReportExport } from '@/components/report-export'
 import { StatusMessage } from '@/components/status-message'
 import {
   Breadcrumb,
@@ -363,6 +364,14 @@ export function ReportPage({
             </Button>
           </form>
           {formError !== null && <StatusMessage error={formError} />}
+          {report.capabilities.can_export && revision.export_allowed && (
+            <ReportExport
+              key={frame}
+              view={view}
+              search={search}
+              ready={ready}
+            />
+          )}
           {revision.chart_config && (
             <div
               className="report-view-switch"

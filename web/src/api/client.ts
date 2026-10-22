@@ -12,7 +12,15 @@ export type ReportCard = components['schemas']['ReportCard']
 export type ReportView = Omit<
   components['schemas']['ReportView'],
   'revision'
-> & { revision: (Revision & { param_contract_hash: string }) | null }
+> & {
+  revision:
+    | (Revision & {
+        param_contract_hash: string
+        export_allowed: boolean
+        export_budget: { byte_cap?: number }
+      })
+    | null
+}
 export type ReportPage = components['schemas']['ReportPage']
 export type ReportFilters = {
   folder?: string
@@ -393,6 +401,19 @@ export const api = {
       signal,
       accept: 'application/x-ndjson',
     }),
+  export: (
+    slug: string,
+    body: Pick<RunBody, 'parameters' | 'sort'> & { bom: boolean },
+    signal: AbortSignal,
+  ) =>
+    requestResponse(`/reports/${encodeURIComponent(slug)}/export`, {
+      method: 'POST',
+      body,
+      signal,
+      accept: 'text/csv',
+    }),
+  runStatus: (traceId: string, signal: AbortSignal) =>
+    request<unknown>(`/runs/${encodeURIComponent(traceId)}`, { signal }),
   drill: (slug: string, body: DrillBody, signal: AbortSignal) =>
     requestResponse(`/reports/${encodeURIComponent(slug)}/drill`, {
       method: 'POST',

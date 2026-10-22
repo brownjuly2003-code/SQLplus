@@ -813,6 +813,11 @@
   outline: 2px solid var(--ring);
   outline-offset: -3px;
 }
+/* Keep the non-modal empty-state overlay below the sticky column headers.
+   Loading overlays retain AG Grid's higher stacking order. */
+.report-grid .ag-overlay:has(.ag-overlay-no-rows-wrapper) {
+  z-index: 1;
+}
 .report-cell-truncated {
   text-decoration: underline dotted;
 }

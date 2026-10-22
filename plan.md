@@ -196,6 +196,8 @@ graph TD
 ### S9 — Экспорт CSV · M
 - `POST /reports/{slug}/export`: `can_export`, `export_budget`, потоковый ответ, disclosure policy, CSV-правила §10 (BOM, `numeric`, ISO 8601 с TZ, arrays/`bytea`, защита от formula injection), `run.kind=export`, отмена при разрыве; `GET /runs/{trace_id}` отдаёт финальную `completeness`; UI — кнопка и уведомление по статусу после завершения.
 - DoD: `ACCEPTANCE.md` п.6; ×1M с `row_cap=200k` → 200 000 строк данных, `GET /runs/{trace_id}` → `truncated`, UI показывает пометку; ячейка `=1+1` экспортируется как `'=1+1`; память процесса не выше baseline + 100 МБ по протоколу S0a; без `can_export` → 403; `pii` без `can_view_pii` замаскирован в файле.
+- S9a: сервер реализован (`b29a7a0`). S9b: интерфейс и UX-6 реализованы; результаты проверки — [s9b-export.md](s9b-export.md).
+- Открытая часть DoD: M-MEM-EXPORT на ×1M по протоколу §7.2 `ACCEPTANCE.md`; выполняется в S13/S15 и не заменяется функциональной приёмкой UX-6.
 - Зависимости: S6b.
 
 ### S10 — Админка, журнал, реестр расширений · M · `opus-high`

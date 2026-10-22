@@ -432,8 +432,8 @@ unsafe integer либо повторная пара (x, series) отключае
 числовая ось использует finite Number, safe integer проверяется отдельно.
 Любая неполнота view отражается рядом с графиком.
 
-Focus: breadcrumb → fields в `position` order → Выполнить → view tabs → grid →
-export. AG Grid использует стандартные arrows/Home/End/PageUp/PageDown.
+Focus: breadcrumb → fields в `position` order → Выполнить → export →
+view tabs → grid. AG Grid использует стандартные arrows/Home/End/PageUp/PageDown.
 `links[]` группируются по server-provided `trigger_column`, совпадающему с
 именем текущей колонки. `Enter` на единственном link этой ячейки запускает
 drill; при нескольких links этой ячейки открывает keyboard menu; `Escape`
@@ -458,7 +458,20 @@ Tab order: с клавиатуры её заменяет `Enter` на ячейк
 | `POST /api/v1/reports/{slug}/run` | Submit параметров и каждый требуемый Infinite block; body берётся только из URL-state |
 | `POST /api/v1/reports/{slug}/drill` | Activation server-provided `links[]`; client отправляет только `source_revision_id`, `link_id`, row values и target paging/sort |
 | `POST /api/v1/reports/{slug}/export` | Явное подтверждение Export; button видим только при `can_export && export_allowed` |
-| `GET /api/v1/runs/{trace_id}` | После завершения download до принятия файла; terminal `succeeded` сообщает completeness, failed удаляет partial file |
+| `GET /api/v1/runs/{trace_id}` | После EOF потока до начала скачивания; `succeeded` с совпадающими trace/revision/byte_count разрешает файл |
+
+S9b: «Экспорт CSV» открывает подтверждение с опцией «Добавить BOM для Excel».
+Экспорт использует применённые параметры и сортировку из URL, без offset и
+page_size. Неприменённые правки формы не участвуют. До terminal status видны
+«Подготовка CSV…» / «Проверка результата…» и «Отменить экспорт».
+После проверки UI сообщает «CSV готов» с количеством строк, отдельно
+помечает усечение либо отсутствие данных. Браузер получает файл
+`<slug>-r<revision_no>.csv` только после проверки потока и RunStatus.
+Отказ, оборванный поток, несовпадение ревизии или размера не создают скачивание.
+Отмена, уход или смена применённых параметров прерывают запрос и исключают
+позднее сохранение. Escape закрывает подтверждение и возвращает фокус кнопке.
+Пустой результат после экспорта: [светлая тема, 1440 px](img/s9b-export-1440.png)
+и [тёмная тема, 390 px](img/s9b-export-390.png).
 
 403 никогда не превращается в empty grid. 409 `schema_drift`, 503
 `queue_timeout` и 504 `timeout` используют отдельные keys из §2.2. Любой
