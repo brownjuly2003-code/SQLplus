@@ -32,6 +32,10 @@ TARGET_TEST_AUDIT_TIMEOUT_S = 10.0
 # A physical pool connect uses a bounded target-connect attempt. Its failure is
 # handed to a waiting lease; the caller's lease bound remains independent.
 POOL_CONNECT_TIMEOUT_S = 10
+# S12-TARGET-03. PostgreSQL keeps a session authenticated at connect: NOLOGIN,
+# REVOKE CONNECT, a new password or a replaced CA file reach new sessions only.
+# No lease is issued on a pooled session older than this.
+POOL_MAX_LIFETIME_S = 3600.0
 
 _PoolFailureCode = Literal["connection", "secrets", "timeout"]
 
@@ -878,6 +882,15 @@ class TargetPoolRegistry:
                 except (PoolClosed, psycopg.Error):
                     pass
 
+    async def _discard(self, entry: _PoolEntry, conn: AsyncConnection[Any]) -> None:
+        """Close a connection that was never issued and free its pool slot."""
+        try:
+            await conn.close()
+        except psycopg.Error:
+            pass
+        finally:
+            await self._return_lease(entry, conn, False)
+
     async def _return_lease(
         self, entry: _PoolEntry, conn: AsyncConnection[Any], issued: bool
     ) -> None:
@@ -948,6 +961,11 @@ class TargetPoolRegistry:
                 if closed:
                     raise TargetInactive from None
                 raise TargetQueueTimeout from None
+
+            # psycopg_pool stamps _created_at right after connect and configure.
+            if monotonic() - conn._created_at >= POOL_MAX_LIFETIME_S:
+                await shield_cleanup(self._discard(entry, conn))
+                continue
 
             issued = False
             try:

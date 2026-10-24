@@ -1037,6 +1037,18 @@ failed`, `sqlplus: secrets rotate failed`), тоже без текста driver.
 Connectivity/secret change инвалидирует старый target pool после возврата
 его leases и очищает stale `grant_audit`; audit запускается отдельным endpoint.
 
+**S12-TARGET-03 — снимок grant audit.** `GrantAudit` — снимок прав одной
+конфигурации connect на `checked_at`, предупреждение, а не enforcement. Его
+обновляют только create и `POST grant-audit`. PATCH, который меняет `host`,
+`port`, `dbname`, `username` или `sslmode` либо пишет secret (даже тот же
+пароль), отвечает с `grant_audit={}`; `name`, `max_concurrency`,
+`is_active`, `default_budget` и запись прежнего значения снимок сохраняют.
+SQLplus не обновляет снимок сам и не отказывает run по нему: после изменения
+grants на target admin повторяет audit. Committed PATCH или deactivate
+действует на следующий lease в каждом процессе API, а lease не выдаётся на
+pooled target session старше часа, поэтому отзыв логина на target доходит до
+runs не позже чем через час.
+
 **S12-TARGET-01 — TLS удалённого target.** Host локален, только если в нём нет
 запятой и он равен ровно `localhost`, является loopback IP literal или
 каталогом Unix socket (начинается с `/` или `@`); любой другой host удалённый

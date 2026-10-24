@@ -46,8 +46,9 @@ Optional:
   certificate aborts startup with `SQLPLUS_TARGET_SSLROOTCERT must be "system"
   or an absolute path to a readable PEM file of CA certificates` on stderr (the
   value itself is never printed). libpq reads the file at every new physical
-  connect, so replacing it rotates the CA; a pooled connection keeps its
-  session until it retires (at most one hour) or a PATCH of its connection.
+  connect, so replacing it rotates the CA; a session opened before keeps
+  serving runs until a PATCH of its connection or for at most one hour: no
+  lease is issued on an older pooled session (S12-TARGET-03).
 
 Passwords are not placed in URLs. libpq reads them from pgpass
 (`%APPDATA%\postgresql\pgpass.conf` on Windows, `~/.pgpass` on macOS).
@@ -67,6 +68,17 @@ connection stored before S12-TARGET-01 with a remote host and a weaker
 `sslmode` stays listed and can be renamed or deactivated, but its test and
 audit fail with `connection.tls_required` and its runs with a plain
 `connection` error until it is patched to `verify-full`.
+
+The grant audit of a connection is a snapshot taken at `checked_at`
+(S12-TARGET-03): SQLplus never refreshes it by itself, so rerun it after
+changing the grants of the target role. PostgreSQL applies a REVOKE on tables,
+schemas or functions at the next statement of every pooled session, but
+`NOLOGIN`, `REVOKE CONNECT`, `VALID UNTIL`, a new password or a pg_hba change
+reach new sessions only; SQLplus issues no lease on a pooled session older
+than one hour. To cut SQLplus off a target at once, deactivate the connection
+(every API process then refuses new runs without contacting the target) or
+end the sessions of its role with `pg_terminate_backend`; each such idle
+session then fails one run with a connection error.
 
 ## Sync
 

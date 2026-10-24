@@ -79,8 +79,35 @@ session state пула, residual author risk wrappers остаётся.
 
 Остаточный риск: `system` доверяет каждому CA системного store, поэтому для
 target с внутренним именем задают собственный CA-файл; отзыв сертификатов
-(CRL) SQLplus не проверяет; после замены CA-файла pooled connection живёт до
-часа, если connection не изменили PATCH. Ротация — §1.3.
+(CRL) SQLplus не проверяет; после замены CA-файла session, открытая до
+замены, получает leases не дольше часа (S12-TARGET-03), если connection не
+изменили PATCH. Ротация — §1.3.
+
+Срез S12-TARGET-03 — `api/tests/test_target_grants_s12.py`: grant audit —
+снимок одной конфигурации connect на `checked_at`, предупреждение, а не
+enforcement (SI-03). SQLplus не обновляет его в фоне и при run и не отказывает
+run по его содержимому; PATCH, который меняет host, port, dbname, username,
+sslmode или пишет secret, очищает снимок в той же транзакции. Изменение
+connection доходит до каждого процесса API через committed row, которую
+читает каждый lease. PostgreSQL проверяет права на объекты на каждом
+statement, а отзыв логина действует только на новые sessions, поэтому lease
+не выдаётся на pooled session старше `POOL_MAX_LIFETIME_S` (час).
+
+| Угроза | Контроль | Проверка |
+|---|---|---|
+| Снимок прав описывает другую роль, базу или host | PATCH connect-полей и secret очищает `grant_audit`; audit держит row lock | 8 очищающих и 9 сохраняющих PATCH; гонка audit и PATCH — S2c3 |
+| Процесс API без `invalidate` выдаёт session старой строки | Каждый lease перечитывает committed row и сравнивает fingerprint всех connect-полей | 6 видов PATCH на PostgreSQL 16: session второго registry закрыта на его следующем lease, новая — с новой ролью или базой |
+| Deactivate не останавливает открытые pools | Inactive row — `TargetInactive` без connect в каждом registry | Оба registry без target contact; run, принятый до commit, дорабатывает, его session закрыта при возврате |
+| Pooled session переживает отзыв логина на target | Lease не выдаётся на session старше часа | NOLOGIN и REVOKE CONNECT: session отвечает до границы, после неё — `connection`, старая session закрыта |
+| Отозванное право на объект действует через pool | PostgreSQL проверяет права на каждом statement | REVOKE SELECT — отказ на той же pooled session, GRANT — снова доступ |
+
+Остаточный риск: снимок не видит изменений grants на target после
+`checked_at`, после них admin повторяет audit; отзыв логина без
+`pg_terminate_backend` доходит до SQLplus не позже чем через час (сразу —
+deactivate connection или `pg_terminate_backend` sessions роли SQLplus). После
+`pg_terminate_backend`, рестарта target или `idle_session_timeout` каждая
+закрытая сервером idle session роняет один run с `run.connection_unavailable`:
+проверки живости перед lease нет.
 
 Источники истины: `ARCHITECTURE.md` §§3.1, 4, 5, 7, 9–11;
 `DATA_MODEL.md`; `EXEC_PIPELINE.md`; `API.md`; принятые решения проходов 1–3
@@ -148,6 +175,12 @@ SQL validator снижает риск ошибки, но не сужает по�
   Ротация: CA — замена файла (читается при каждом physical connect), пароль —
   PATCH secret (commit, затем invalidation pool), `env` provider —
   перезапуск процесса.
+- Grant audit — снимок прав target role на `checked_at`, а не enforcement
+  (S12-TARGET-03). Права на объекты PostgreSQL проверяет на каждом
+  statement; отзыв логина (NOLOGIN, REVOKE CONNECT, VALID UNTIL, новый пароль,
+  pg_hba) действует только на новые sessions, а lease не выдаётся на pooled
+  session старше часа. Сразу отключить SQLplus от target — deactivate
+  connection или `pg_terminate_backend` sessions его роли.
 - Реальная NL integration не входит в v1 release gate. Включение X1 в
   production до закрытия egress/SSRF/TLS пунктов S12 является принятием
   отдельного риска.
@@ -224,7 +257,7 @@ SQLplus. Любой новый обход этих четырёх потоков
 | Repudiation | Target query не связан с user/revision/SQL | `run` хранит user, revision/draft, connection, `params_hash`, `sql_hash`, budget и outcome | `params_hash` доказывает равенство запроса, но не раскрывает его для расследования | SEC-S3B-07, SEC-S10-02 |
 | Information disclosure | Author исследует данные зоны; viewer получает raw masked column | `connection_acl`, separate roles/zones, report ACL, wrapper mask до serialization | Author с `can_use` намеренно имеет все SELECT/EXECUTE полномочия роли | SEC-S2C-07, SEC-S3B-06 |
 | Denial of service | Heavy query, lock, huge cell, starvation | Deadlines/GUC, `cell_cap`, row/byte caps, FIFO queue, user/connection concurrency, cancel/reset | Target может исчерпать ресурсы до срабатывания server limit; измеряется S1b/S13 | SEC-S3B-03, SEC-S3B-04, SEC-S3B-08 |
-| Elevation of privilege | SQL identifier/sort injection или избыточный target grant | `psycopg.sql.Identifier`, enum sort, bind values, grant audit and warnings | Grant audit — snapshot и предупреждение, не enforcement | SEC-S2C-04, SEC-S3A-02 |
+| Elevation of privilege | SQL identifier/sort injection или избыточный target grant | `psycopg.sql.Identifier`, enum sort, bind values, grant audit and warnings | Grant audit — snapshot на `checked_at` и предупреждение, не enforcement; отзыв логина на target доходит до pool не позже чем через час | SEC-S2C-04, SEC-S3A-02, S12-TARGET-03 |
 
 ### 3.4 B4 — API ↔ external NL service и application components
 
@@ -752,7 +785,7 @@ security mechanism скрытым operational assumption или UI-only запр
 | S12-AUTH-02 | Session/CSRF races: concurrent login, refresh, password/role change, logout-all; replay старых cookies/reset links | Закрыт 2026-10-24: ни одна отозванная identity и ни один ротированный CSRF token не проходят guard после commit — refresh и auth handlers повторяют решение под блокировкой строки session; deactivation и `revoke-all` гасят reset links (`reset_epoch`); residual окно принятого запроса — §5.2 |
 | S12-TARGET-01 | Production TLS identity: `sslmode`, CA/hostname, DNS и credential rotation | Закрыт 2026-10-24: удалённый target только `verify-full` по `SQLPLUS_TARGET_SSLROOTCERT`, строки до среза не подключаются, TLS profile не зависит от PG* окружения; ротация CA и пароля — §1.3; residual — `system` store и отсутствие CRL |
 | S12-TARGET-02 | Реальные side effects доступных functions: `dblink`, large objects, `pg_notify`, FDW, untrusted extensions, SECURITY DEFINER/search_path | Закрытый deny/grant corpus по поддерживаемому PostgreSQL 16 и документированный residual author risk |
-| S12-TARGET-03 | Grant audit TOCTOU после изменения grants и pool reuse | Определить refresh/alert/block policy и доказать generation invalidation |
+| S12-TARGET-03 | Grant audit TOCTOU после изменения grants и pool reuse | Закрыт 2026-10-24: audit — снимок на `checked_at`, его обновляют только create и явный audit, PATCH connect-полей и secret очищает; run по нему не блокируется; PATCH и deactivate доходят до каждого процесса API через committed row; lease не выдаётся на pooled session старше часа; residual — блок среза выше и §1.3 |
 | S12-DISC-01 | PII/secret sentinels во всех pre/post-header errors, CSV partial files, caches, telemetry, crash dumps и accessibility tree | Zero raw sentinel вне явно разрешённого PII response |
 | S12-CRYPTO-01 | Nonce uniqueness, AAD row swapping, bad tags, crash mid-rotation, lost key version, backup+keyring restore | Полный restore даёт secrets; DB-only backup — нет; partial rotation невозможна |
 | S12-NL-01 | SSRF, DNS rebinding, redirect, HTTP cleartext, proxy env, response/body limits и upstream auth scoping | До closure X1 production enable запрещён либо risk явно принят |

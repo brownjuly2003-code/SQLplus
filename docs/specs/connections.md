@@ -383,10 +383,10 @@ Relative path, нечитаемый файл, каталог и файл без 
 переменной без значения. Слабые режимы `sslrootcert` не получают: с root file
 libpq проверял бы CA и для `require`, а `system` ниже `verify-full` он
 отвергает. libpq читает файл при каждом physical connect: замена файла —
-ротация CA для новых connects; PATCH connection инвалидирует её pool, pooled
-connection живёт не дольше часа. Пароль ротируется PATCH secret (commit, затем
-invalidation), `env` provider — перезапуском процесса (`docs/SECURITY.md`
-S12-TARGET-01).
+ротация CA для новых connects; PATCH connection инвалидирует её pool, а lease
+не выдаётся на pooled connection старше часа (S12-TARGET-03). Пароль
+ротируется PATCH secret (commit, затем invalidation), `env` provider —
+перезапуском процесса (`docs/SECURITY.md` S12-TARGET-01).
 
 ### Scenario: S12-TARGET-01 — create и PATCH не сохраняют удалённый host без verify-full
 - **GIVEN** admin, заглушки target test/audit и удалённый host
@@ -487,7 +487,8 @@ connect. A lease caller supplies its own overall bound: expiry before issuance,
 whether a healthy pool is full or a physical connect is still pending, gives
 typed `queue_timeout`; the pending case SHALL NOT retire a healthy pool. This
 layer neither queues, reorders nor counts per-user runs: S3b owns the bounded
-FIFO admission queue.
+FIFO admission queue. No lease is issued on a pooled connection opened
+`POOL_MAX_LIFETIME_S` ago or earlier (requirement S12-TARGET-03).
 
 The internal lease signature SHALL be
 `lease(connection_id, load_row, *, timeout_s)`, where `load_row` is an async
@@ -570,3 +571,63 @@ pool to `max_size`.
   `max_concurrency`; a stale active result after inactive retirement creates no
   pool; and the only pool slot is returned so a subsequent lease succeeds,
   while the original body error remains the same object
+
+## Requirement: S12-TARGET-03 — grant audit — снимок, pool не продлевает отзыв на target
+Grant audit SHALL быть снимком одной конфигурации connect на `checked_at` и
+предупреждением, а не enforcement: его обновляют только create и `POST
+grant-audit`. PATCH, который меняет host, port, dbname, username или sslmode
+либо пишет secret (в том числе тот же пароль или provider `env`), SHALL
+очищать его в той же транзакции; name, max_concurrency, is_active,
+default_budget и запись прежнего значения connect-поля SHALL его сохранять.
+SQLplus SHALL NOT обновлять снимок в фоне или при run и SHALL NOT отказывать
+run по его содержимому; после изменения grants на target admin повторяет
+audit.
+
+Каждый lease SHALL читать committed row (`load_row`), поэтому после commit
+PATCH или deactivate ни один новый lease ни в одном процессе API не получает
+session старой конфигурации: процесс PATCH закрывает idle sessions до ответа,
+другой процесс — на своём следующем lease (changed fingerprint или inactive
+row, `TargetInactive` без target connect). Run, получивший lease до commit,
+дорабатывает на своей session, и она закрывается при возврате.
+
+PostgreSQL проверяет права на объекты на каждом statement, а NOLOGIN, REVOKE
+CONNECT, VALID UNTIL, смена пароля и pg_hba действуют только на новые
+sessions. Lease SHALL NOT выдаваться на pooled session, открытую
+`POOL_MAX_LIFETIME_S` (3600 seconds) назад или раньше: такая session
+закрывается, её slot возвращается в pool, и lease продолжает в пределах своего
+bound — на другой или новой session либо с отказом connect.
+
+### Scenario: S12-TARGET-03 — PATCH очищает снимок только при смене connect
+- **GIVEN** connections с сохранённым audit и заглушками target test/audit
+- **WHEN** admin PATCHes host, port, dbname, username, sslmode новым значением,
+  secret новым и тем же паролем и provider `env`; отдельно — name,
+  max_concurrency, is_active, default_budget и пять connect-полей прежним
+  значением
+- **THEN** первые восемь ответов и GET содержат `grant_audit={}`, остальные
+  девять — прежний снимок; fingerprint меняется с каждым из восьми
+  connect-полей и не зависит от id и is_active
+
+### Scenario: S12-TARGET-03 — изменение connection доходит до каждого процесса API
+- **GIVEN** connection на PostgreSQL 16, idle session в registry процесса PATCH
+  и в отдельном registry с тем же committed-row loader, но без `invalidate`
+- **WHEN** PATCH меняет username, dbname, host, sslmode, secret или
+  max_concurrency; отдельно — только name и default_budget; отдельно —
+  is_active=false при held lease
+- **THEN** session процесса PATCH закрыта до ответа; session другого registry
+  жива до его следующего lease, который получает новую session с новой ролью
+  или базой и закрывает старую; rename закрывает session только процесса
+  PATCH, другой registry продолжает свою; после deactivate оба registry дают
+  `TargetInactive` без target connect, held lease дорабатывает, и его session
+  закрыта при возврате
+
+### Scenario: S12-TARGET-03 — отзыв на target и граница lifetime
+- **GIVEN** pooled session роли с SELECT на таблицу и короткая граница
+  `POOL_MAX_LIFETIME_S` как test seam
+- **WHEN** DBA делает REVOKE SELECT, затем GRANT; отдельно — NOLOGIN или
+  REVOKE CONNECT; отдельно — граница проходит без отзыва; отдельно — NOLOGIN и
+  `pg_terminate_backend` session
+- **THEN** REVOKE отказывает на той же session, GRANT возвращает доступ на ней
+  же; после отзыва логина session отвечает до границы, первый lease после неё —
+  `TargetConnectionFailed`, а старая session закрыта; без отзыва старая session
+  заменяется новой, которая затем переиспользуется; после terminate ни один
+  lease не получает работающую session

@@ -713,7 +713,11 @@ connection/user limits подмешиваются в `run.budget` для ауд�
 На каждый active `connection.id` создаётся lazy `psycopg_pool` с `min_size=0`
 и `max_size=connection.max_concurrency`. Изменение connection generation или
 секрета создаёт новый pool; старый перестаёт принимать leases и закрывается
-после возврата текущих соединений.
+после возврата текущих соединений. Lease не выдаётся на соединение, открытое
+`POOL_MAX_LIFETIME_S` (час) назад или раньше: PostgreSQL не завершает
+открытые sessions при NOLOGIN, REVOKE CONNECT или смене пароля, поэтому такое
+соединение закрывается, и lease берёт другое или открывает новое в пределах
+своего bound (S12-TARGET-03).
 
 Pool reset — `DISCARD ALL` в reset callback `psycopg_pool` при каждом
 возврате соединения. `ROLLBACK` снимает только transaction-local состояние:
