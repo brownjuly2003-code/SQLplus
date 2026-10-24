@@ -17,8 +17,8 @@ export class FormError extends Error {
 }
 
 const messages: Record<string, string> = {
-  'auth.invalid': 'Неверный логин или пароль.',
-  'auth.locked': 'Вход временно заблокирован. Повторите позже.',
+  'auth.invalid':
+    'Неверный логин или пароль. После пяти неудачных попыток вход блокируется на 15 минут.',
   'auth.password_policy': 'Используйте пароль длиной от 15 до 1024 символов.',
   'auth.password_mismatch': 'Пароли не совпадают.',
   'auth.reset_token_invalid':
@@ -128,7 +128,6 @@ export function messageFor(error: unknown, login = false) {
     detail === undefined
   )
     key = 'request.invalid'
-  else if (error.status === 423) key = 'auth.locked'
   else if (error.status === 503 && key === 'common.error')
     key = 'service.unavailable'
   else if (error.envelope.error_class === 'csrf') key = 'auth.csrf'

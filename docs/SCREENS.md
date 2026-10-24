@@ -163,8 +163,7 @@ driver или provider message. `details.message_key` из API выбирает 
 | `route.invalid_search` | «Параметры ссылки неверны. Откройте экран без них.» |
 | `route.forbidden` | «Недостаточно прав для этого раздела.» |
 | `route.not_found` | «Страница не найдена.» |
-| `auth.invalid` | «Неверный логин или пароль.» |
-| `auth.locked` | «Вход временно заблокирован. Повторите позже.» |
+| `auth.invalid` | «Неверный логин или пароль. После пяти неудачных попыток вход блокируется на 15 минут.» |
 | `catalog.empty` | «Доступных отчётов нет.» |
 | `catalog.no_matches` | «По вашему запросу ничего не найдено.» |
 | `catalog.schema_drift` | «Схема источника изменилась.» |
@@ -271,7 +270,7 @@ provider status/body не показываются.
 
 | Экран | loading | empty | truncated | timeout | denied | invalid parameter | schema drift | queue full | прочая error |
 |---|---|---|---|---|---|---|---|---|---|
-| Login | `common.loading` | — | — | — | — | `request.invalid` | — | — | `auth.invalid`, `auth.locked`, `service.unavailable` |
+| Login | `common.loading` | — | — | — | — | `request.invalid` | — | — | `auth.invalid`, `service.unavailable` |
 | Catalog | `common.loading` | `catalog.empty` / `catalog.no_matches` | — | — | — | `request.invalid` | badge `catalog.schema_drift` | — | `common.error` |
 | Report | `common.loading` | `run.empty` | `run.truncated` | `run.timeout` | `run.denied` | `run.invalid_parameter` | `run.schema_drift` | `run.queue_timeout` | соответствующий `run.*`, затем `common.error` |
 | Author editor | `common.loading` | `draft.empty_columns` | `run.truncated` в Preview | `run.timeout` | `run.denied` | `run.invalid_parameter` | —: Preview захватывает новый fingerprint | `run.queue_timeout` | `draft.conflict`, `run.draft_conflict`, остальные `run.*`, `common.error` |
@@ -315,8 +314,10 @@ Narrow: card занимает ширину viewport с 16 px gutters; поряд
 
 Компоненты: shadcn `Card`, `Form`, `Input`, `Label`, `Button`, `Alert`,
 `Skeleton`. Первый focus — login; `Tab` → password → submit; `Enter` submit.
-После 400/401/423 focus идёт в alert, затем возвращается к login; текст для
-unknown login и wrong password одинаков (`auth.invalid`).
+После 400/401 focus идёт в alert, затем возвращается к login; текст для
+unknown login, wrong password и действующей блокировки один (`auth.invalid`):
+сервер отвечает на них одинаковым 401 (S12-AUTH-01), и экран не говорит,
+заблокирован ли вход.
 
 | METHOD PATH | Момент вызова |
 |---|---|

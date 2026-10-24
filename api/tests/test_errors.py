@@ -107,7 +107,8 @@ def test_post_health_live_is_404_not_found_not_405() -> None:
     [
         (400, 400, "invalid_request"),
         (401, 401, "unauthenticated"),
-        (423, 423, "locked"),
+        # S12-AUTH-01: locked left the contract, a lock answers 401.
+        (423, 500, "internal"),
         (404, 404, "not_found"),
         (405, 404, "not_found"),
         (403, 500, "internal"),

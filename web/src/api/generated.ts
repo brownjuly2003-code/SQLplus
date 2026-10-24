@@ -2627,15 +2627,6 @@ export interface operations {
                 };
             };
             /** @description Error envelope */
-            423: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json; charset=utf-8": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Error envelope */
             503: {
                 headers: {
                     [name: string]: unknown;

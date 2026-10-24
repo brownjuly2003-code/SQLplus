@@ -169,7 +169,7 @@ target. Snapshot между requests не удерживается; `complete` �
 
 | METHOD | PATH | Доступ | Успех | Ошибки |
 |---|---|---|---|---|
-| POST | /api/v1/auth/login | public | 200 | 400 invalid_request, 401 unauthenticated, 423 locked, 503 service_unavailable |
+| POST | /api/v1/auth/login | public | 200 | 400 invalid_request, 401 unauthenticated, 503 service_unavailable |
 | POST | /api/v1/auth/logout | session + CSRF | 204 | 401 unauthenticated, 403 csrf, 503 service_unavailable |
 | POST | /api/v1/auth/logout-all | session + CSRF | 204 | 401 unauthenticated, 403 csrf, 503 service_unavailable |
 | GET | /api/v1/auth/me | session | 200 | 401 unauthenticated, 503 service_unavailable |
@@ -227,7 +227,7 @@ target. Snapshot между requests не удерживается; `complete` �
 |---|---|---|
 | invalid_request | 400 | JSON, query, cursor или DTO нарушает HTTP-контракт; это не adaptation параметров отчёта |
 | invalid_parameter | 400 | Report parameter отсутствует, неизвестен, имеет неверный type/range или нарушает allowed_values, либо runtime sort невалиден; `details.name` содержит parameter name, `"sort"` или null для всего parameters object |
-| unauthenticated | 401 | Cookie отсутствует/невалидна, session истекла/revoked либо credentials неверны; login не раскрывает существование login |
+| unauthenticated | 401 | Cookie отсутствует/невалидна, session истекла/revoked либо credentials неверны; login не раскрывает существование login и действующий lockout |
 | csrf | 403 | `X-CSRF-Token` отсутствует, не совпадает с session или истёк вместе с ней |
 | denied | 403 | Role, ownership, report ACL, connection ACL, published state или immutable drill link не разрешает действие |
 | not_found | 404 | Path identifier malformed на router boundary либо ресурс не существует после applicable guard-проверок; ответ не раскрывает чужой ресурс |
@@ -237,7 +237,6 @@ target. Snapshot между requests не удерживается; `complete` �
 | idempotency_conflict | 409 | Тот же scoped `Idempotency-Key` повторён с другим semantic body |
 | sql_rejected | 422 | Tokenizer, recursive AST, placeholder, alias или seal validation отклонил SQL |
 | byte_cap | 422 | Header/framing либо первая bounded row не помещается до полезного progress; run=`failed` |
-| locked | 423 | Login временно заблокирован после пяти неуспешных попыток; `locked_until` не раскрывается для неизвестного login |
 | cancelled | 499 | Внутренний status для client disconnect или shutdown; если response не начат, HTTP-ответ обычно отсутствует |
 | driver | 502 | Unsupported output descriptor до response start либо target driver/adaptation failure; run=`failed` |
 | connection | 503 | Target connect, network или reset failure; run=`failed`, если он уже создан |
@@ -491,7 +490,7 @@ session (SCREENS §2).
 
 | Endpoint | Назначение и guard | Request | Success response | Ошибки |
 |---|---|---|---|---|
-| `POST /api/v1/auth/login` | Public; проверяет credentials, failed attempts и lockout | `LoginRequest` | `200 AuthSession`; новая cookie и CSRF | `invalid_request`, `unauthenticated`, `locked`, `service_unavailable` |
+| `POST /api/v1/auth/login` | Public; проверяет credentials, failed attempts и lockout | `LoginRequest` | `200 AuthSession`; новая cookie и CSRF | `invalid_request`, `unauthenticated`, `service_unavailable` |
 | `POST /api/v1/auth/logout` | session → CSRF; revoke только текущей session | Без body | `204`, body отсутствует, cookie очищена | `unauthenticated`, `csrf`, `service_unavailable` |
 | `POST /api/v1/auth/logout-all` | session → CSRF; revoke всех sessions текущего user, включая текущую | Без body | `204`, body отсутствует, cookie очищена | `unauthenticated`, `csrf`, `service_unavailable` |
 | `GET /api/v1/auth/me` | session | Без body/query | `200 UserSelf` | `unauthenticated`, `service_unavailable` |
@@ -499,9 +498,12 @@ session (SCREENS §2).
 | `PUT /api/v1/auth/password` | session → CSRF; проверяет current password | `PasswordChangeRequest` | `200 AuthSession`; все старые sessions revoked, текущий browser получает новую cookie/CSRF | `invalid_request`, `unauthenticated`, `csrf`, `service_unavailable` |
 | `POST /api/v1/auth/password/reset` | Public reset token, CSRF/session не применяются | `PasswordResetRequest` | `204`; token consumed, все sessions user revoked | `invalid_request`, `service_unavailable` |
 
-После пяти неверных login attempts сервер ставит `locked_until` на 15 минут;
-запрос во время lockout возвращает 423. Ответы для неизвестного login и
-неверного password одинаковы. Reset token invalid/expired/used даёт
+После пяти неверных login attempts сервер ставит `locked_until` на 15 минут.
+Login во время lockout password не проверяет и отвечает тем же
+`401 unauthenticated`, что неизвестный login, неактивный user и неверный
+password: тело совпадает с точностью до `trace_id`, Argon2id-работа та же
+(S12-AUTH-01, `SECURITY.md` §5.1). Класса `423 locked` в контракте нет.
+Reset token invalid/expired/used даёт
 `400 invalid_request` с `details.message_key=auth.reset_token_invalid` без
 различения причины (malformed, expired, forged, replayed, неактивный user).
 

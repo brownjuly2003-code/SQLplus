@@ -1,12 +1,22 @@
 # Capability: auth
 
 ## Requirement: пароль хранится как Argon2id, lockout сериализуется
-Сервис SHALL хранить только Argon2id в `app_user.password_hash` и SHALL NOT возвращать или логировать plaintext либо hash. Пять неверных попыток активного user SHALL атомарно выставлять `locked_until = now + 15 minutes`; пока lock действует, login SHALL отвечать HTTP 423 и `error_class=locked` без поля `locked_until`. Неизвестный login и неверный пароль SHALL давать одинаковый HTTP 401 и `error_class=unauthenticated` (`docs/SECURITY.md` §5.1, SI-09; `docs/API.md` «Классы ошибок»).
+Сервис SHALL хранить только Argon2id в `app_user.password_hash` и SHALL NOT возвращать или логировать plaintext либо hash. Пять неверных попыток активного user SHALL атомарно выставлять `locked_until = now + 15 minutes`. Попытка SHALL учитываться до Argon2id verify — в короткой транзакции под `FOR UPDATE` строки user; verify SHALL выполняться после её commit без блокировки строки и без удерживаемого assist connection, а session SHALL выдаваться во второй транзакции под `FOR UPDATE` только если проверенный hash всё ещё текущий и user active. Пока lock действует, login SHALL NOT проверять password и SHALL отвечать тем же HTTP 401 и `error_class=unauthenticated`, тем же телом (кроме `trace_id`) и той же Argon2id-работой (dummy verify), что неизвестный login и неверный пароль; HTTP 423 и `error_class=locked` в контракте нет (S12-AUTH-01). Неизвестный login и неверный пароль SHALL давать одинаковый HTTP 401 и `error_class=unauthenticated` (`docs/SECURITY.md` §5.1, SI-09; `docs/API.md` «Классы ошибок»).
 
 ### Scenario: SEC-S2B-02 / SI-09 — lockout после пяти неверных паролей
 - **GIVEN** active unlocked user с известным password sentinel и управляемыми часами
 - **WHEN** проверяют stored hash, затем пять раз вводят неверный password, шестой раз во время lock и после 15 минут — правильный password
-- **THEN** `password_hash` — валидный Argon2id, raw sentinel в row отсутствует; попытки 1–5 дают HTTP 401 и `error_class=unauthenticated`; во время lock HTTP 423 и `error_class=locked` без `locked_until`; после окна правильный login даёт HTTP 200, `failed_attempts=0` и новую `session` row
+- **THEN** `password_hash` — валидный Argon2id, raw sentinel в row отсутствует; попытки 1–5 дают HTTP 401 и `error_class=unauthenticated`; во время lock правильный password даёт тот же HTTP 401 и `error_class=unauthenticated` без `locked_until`, session не создана, `failed_attempts` и `locked_until` не изменились; после окна правильный login даёт HTTP 200, `failed_attempts=0` и новую `session` row
+
+### Scenario: S12-AUTH-01 — известный и неизвестный login неразличимы через lockout
+- **GIVEN** active user, login, которого нет, неактивный user и управляемые часы
+- **WHEN** восемь раз подряд вводят неверный password для user и для несуществующего login, затем правильный password user во время lock и после него
+- **THEN** каждая пара ответов — HTTP 401 и `error_class=unauthenticated` с одинаковым телом кроме `trace_id`; каждая попытка выполняет ровно один Argon2id verify: stored hash до lock и после него, dummy — во время lock, для несуществующего login и неактивного user; правильный password во время lock не создаёт session и не меняет `failed_attempts`/`locked_until`, после lock — HTTP 200
+
+### Scenario: S12-AUTH-01 — Argon2id без блокировки строки user
+- **GIVEN** active user и Argon2id verify его правильного password, удержанный тестом
+- **WHEN** пока verify удержан, другая транзакция берёт `FOR UPDATE NOWAIT` строки user, меняет password hash, деактивирует user или меняет роль; отдельно десять параллельных неверных попыток при часах, расширяющих окно между чтением строки и записью счётчика
+- **THEN** `FOR UPDATE NOWAIT` проходит, попытка уже учтена (`failed_attempts=1`); после смены password или деактивации — HTTP 401 и `error_class=unauthenticated` без session, после смены роли — HTTP 200 с текущей ролью и `failed_attempts=0`; из десяти параллельных попыток все дают HTTP 401, `failed_attempts=5`, stored hash проверен ровно пять раз
 
 ## Requirement: login выдаёт новые session и CSRF secrets
 Успешный login SHALL создавать новые session и CSRF secrets из CSPRNG и SHALL NOT переиспользовать предъявленную cookie. В `session` SHALL храниться только 32-byte SHA-256 (`token_hash`, `csrf_hash`). Idle TTL SHALL быть 30 минут, absolute TTL — 12 часов; `expires_at` SHALL NOT сдвигаться (`docs/SECURITY.md` §5.2, SI-10; `docs/DATA_MODEL.md` Identity).
@@ -180,7 +190,7 @@ Request body `POST /api/v1/auth/login` SHALL разбираться строго
 - **THEN** каждый malformed request даёт HTTP 400 и `error_class=invalid_request` с `details.message_key=request.invalid` без отражения input; оба well-formed login дают HTTP 200
 
 ## Requirement: auth timestamps берутся из часов приложения
-Все auth timestamps (`session.created_at`, `last_seen_at`, `expires_at`, `idle_expires_at`, `revoked_at`, `app_user.locked_until`) SHALL вычисляться одним injectable clock приложения (UTC, microseconds) и передаваться в SQL параметром; SQL SHALL NOT использовать для них `now()`, `current_timestamp` или column defaults. Каждое сравнение сохранённого deadline с часами и каждый записываемый timestamp SHALL использовать значение часов, прочитанное ПОСЛЕ блокировки соответствующей row в той же транзакции, что и решение: session stage (`FOR SHARE`), idle refresh и CSRF rotation (`FOR UPDATE` session row с повторной проверкой revoked/active/idle/absolute), login (`FOR UPDATE` `app_user`) и password change (`FOR UPDATE` `app_user`, затем `FOR UPDATE` session row предъявленной session с той же повторной проверкой). Wire timestamps SHALL быть RFC 3339 UTC с суффиксом `Z` и шестью цифрами microseconds (`docs/API.md` «Идентификаторы и время»).
+Все auth timestamps (`session.created_at`, `last_seen_at`, `expires_at`, `idle_expires_at`, `revoked_at`, `app_user.locked_until`) SHALL вычисляться одним injectable clock приложения (UTC, microseconds) и передаваться в SQL параметром; SQL SHALL NOT использовать для них `now()`, `current_timestamp` или column defaults. Каждое сравнение сохранённого deadline с часами и каждый записываемый timestamp SHALL использовать значение часов, прочитанное ПОСЛЕ блокировки соответствующей row в той же транзакции, что и решение: session stage (`FOR SHARE`), idle refresh и CSRF rotation (`FOR UPDATE` session row с повторной проверкой revoked/active/idle/absolute), login (`FOR UPDATE` `app_user` — и в транзакции учёта попытки, и в транзакции выдачи session) и password change (`FOR UPDATE` `app_user`, затем `FOR UPDATE` session row предъявленной session с той же повторной проверкой). Wire timestamps SHALL быть RFC 3339 UTC с суффиксом `Z` и шестью цифрами microseconds (`docs/API.md` «Идентификаторы и время»).
 
 ### Scenario: frozen clock задаёт времена session
 - **GIVEN** управляемые часы приложения на момент `t0`
@@ -201,14 +211,14 @@ Request body `POST /api/v1/auth/login` SHALL разбираться строго
 - **THEN** HTTP 200; единственный `Set-Cookie` равен `sqlplus_session=<token>; HttpOnly; Secure; SameSite=Lax; Path=/`, `<token>` — 43 символа base64url без `=`; session row имеет `ip IS NULL` и `user_agent IS NULL`
 
 ## Requirement: истёкший lock и неактивный user при login
-После окончания lock первая неверная попытка SHALL начинать новое окно из пяти попыток: `failed_attempts=1`, `locked_until=NULL`, HTTP 401 и `error_class=unauthenticated`; пятая неверная попытка нового окна SHALL снова ставить lock на 15 minutes. Login неактивного user SHALL обрабатываться как login неизвестного: dummy Argon2id verify, HTTP 401 и `error_class=unauthenticated` с тем же телом, в том числе при действующем `locked_until`, без изменения `failed_attempts` и `locked_until`. Lockout `docs/SECURITY.md` §5.1 описан для active user, а `is_active=false` по `docs/API.md` «Session, CSRF, role и ACL» даёт 401; поэтому HTTP 423 получает только active user, и login не раскрывает lock-состояние деактивированной учётной записи.
+После окончания lock первая неверная попытка SHALL начинать новое окно из пяти попыток: `failed_attempts=1`, `locked_until=NULL`, HTTP 401 и `error_class=unauthenticated`; пятая неверная попытка нового окна SHALL снова ставить lock на 15 minutes. Login неактивного user SHALL обрабатываться как login неизвестного: dummy Argon2id verify, HTTP 401 и `error_class=unauthenticated` с тем же телом, в том числе при действующем `locked_until`, без изменения `failed_attempts` и `locked_until`. Lockout `docs/SECURITY.md` §5.1 описан для active user, а `is_active=false` по `docs/API.md` «Session, CSRF, role и ACL» даёт 401; lock-состояние login не раскрывает ни для active, ни для деактивированной учётной записи: обе отвечают тем же 401 (S12-AUTH-01).
 
 ### Scenario: истёкший lock начинает новое окно попыток
 - **GIVEN** user после пяти неверных попыток и управляемые часы, сдвинутые на 15 minutes
 - **WHEN** вводят неверный password, ещё четыре неверных, затем правильный во время нового lock и после него
-- **THEN** первая неверная попытка даёт HTTP 401 и `error_class=unauthenticated`, `failed_attempts=1`, `locked_until IS NULL`; после пятой `locked_until = now + 15 minutes`; правильный password во время lock даёт HTTP 423 и `error_class=locked`, после lock — HTTP 200
+- **THEN** первая неверная попытка даёт HTTP 401 и `error_class=unauthenticated`, `failed_attempts=1`, `locked_until IS NULL`; после пятой `locked_until = now + 15 minutes`; правильный password во время lock даёт тот же HTTP 401 и `error_class=unauthenticated`, после lock — HTTP 200
 
-### Scenario: неактивный user с действующим lock получает 401, а не 423
+### Scenario: неактивный user с действующим lock получает тот же 401
 - **GIVEN** inactive user с `failed_attempts=5` и `locked_until` в будущем
 - **WHEN** вводят его правильный password
 - **THEN** HTTP 401 и `error_class=unauthenticated`, тело совпадает с ответом на неизвестный login кроме `trace_id`; `failed_attempts` и `locked_until` не изменились; session не создана

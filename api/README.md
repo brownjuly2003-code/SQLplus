@@ -219,7 +219,13 @@ Implemented rows: `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`,
 - Passwords: Argon2id (`sqlplus.passwords.Passwords`, library defaults),
   run in worker threads behind a small `anyio.CapacityLimiter`. Unknown or
   inactive logins verify a dummy hash. Five wrong passwords lock the user
-  for 15 minutes (423 `locked`); the user row is locked `FOR UPDATE`.
+  for 15 minutes. S12-AUTH-01: a login during the lock checks no password,
+  verifies the dummy hash and answers the same 401 as a wrong password or an
+  unknown login; there is no 423. The attempt is counted first, in a short
+  transaction under the user row lock (`FOR UPDATE`); Argon2 runs after its
+  commit with no row lock and no assist connection held, and the session is
+  issued in a second locked transaction only if the verified hash is still
+  current and the user active.
 - Sessions (`sqlplus.sessions`): 32-byte secrets as unpadded base64url; the
   database keeps SHA-256 only. Idle 30 minutes, absolute 12 hours. Cookie
   line: `sqlplus_session=<token>; HttpOnly; Secure; SameSite=Lax; Path=/`.

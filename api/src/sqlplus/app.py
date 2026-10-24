@@ -38,15 +38,15 @@ JSON_MEDIA_TYPE = "application/json; charset=utf-8"
 
 # Explicit HTTPException map (orchestrator 2026-09-18 D, repair-2 correction),
 # not "one class per status": API.md has two 400 classes; this table uses
-# invalid_request. 401→unauthenticated, 423→locked, 404/405→not_found.
-# Anything else → 500 internal. invalid_parameter is only report-parameter
-# validation, never this mapping.
+# invalid_request. 401→unauthenticated, 404/405→not_found. Anything else →
+# 500 internal; 423 locked left the contract in S12-AUTH-01 (a lock answers
+# 401). invalid_parameter is only report-parameter validation, never this
+# mapping.
 _UNIQUE_STATUS: dict[int, tuple[int, str, str, str]] = {
     400: (400, "invalid_request", "Некорректный запрос", "request.invalid"),
     401: (401, "unauthenticated", "Требуется аутентификация", "auth.unauthenticated"),
     404: (404, "not_found", "Ресурс не найден", "http.not_found"),
     405: (404, "not_found", "Ресурс не найден", "http.not_found"),
-    423: (423, "locked", "Вход временно заблокирован", "auth.locked"),
 }
 _INTERNAL = (500, "internal", "Непредвиденная ошибка сервера", "server.internal")
 _SERVICE_UNAVAILABLE = (
@@ -77,7 +77,7 @@ class ApiError(Exception):
 
 
 def api_error(status_code: int) -> ApiError:
-    """ApiError for a status with one error class (400/401/404/423)."""
+    """ApiError for a status with one error class (400/401/404)."""
     return ApiError(*map_http_status(status_code))
 
 

@@ -39,6 +39,12 @@ inventory web=522/api=40; запуск workflow на GitHub ещё не выпо
 или HTTP ACL; срез S12-TARGET-02 ниже закрывает built-ins с SQL-текстом и
 session state пула, residual author risk wrappers остаётся.
 
+Срез S12-AUTH-01: lock отвечает тем же `401`, что неверный password и
+неизвестный login (класса `423 locked` больше нет), каждая attempt выполняет
+ровно одну проверку Argon2id, и она идёт без блокировки строки user.
+Решение, замер до/после и принятый residual risk — §5.1; проверки —
+`api/tests/test_auth_uniform_s12.py`.
+
 Срез S12-TARGET-02 — `api/tests/test_target_side_effects_s12.py`:
 
 | Угроза | Контроль | Проверка |
@@ -212,7 +218,7 @@ SQLplus. Любой новый обход этих четырёх потоков
 | SI-06 | Disclosure policy одинакова для view, preview, drill и export: `secret` всегда `***`; `pii` raw только при effective `can_view_pii`, включая privileged author preview | Immutable column metadata, report ACL, shared wrapper/serializer | SEC-S3B-06, SEC-S6-01, SEC-S7-01, SEC-S9-02 |
 | SI-07 | Masking и type-specific wire bound выполняются server-side в SELECT wrapper до передачи variable-width value в psycopg; Python затем применяет точный UTF-8 `cell_cap`, JSON/CSV serialization и `byte_cap`. Raw masked или unbounded value не попадает в process output, errors или links | `EXEC_PIPELINE.md` §§5, 7, 13 | SEC-S3B-05, SEC-S3B-06, SEC-S9-03 |
 | SI-08 | `pii`/`secret` column не может быть `is_link_trigger` или source в `LinkSpec.mapping`; raw sensitive value не входит в URL, breadcrumb, history или link params. В v1 parameter `sensitivity` только `none` | DB CHECK, draft/seal validation, frontend URL serializer | SEC-S4A-03, SEC-S6-02, SEC-S8-04 |
-| SI-09 | User password хранится как Argon2id hash; password/hash не возвращается и не логируется. Пять неверных attempts атомарно ставят lock на 15 минут; запрос во время lock отвечает `423 locked` без `locked_until` | `app_user`, auth transaction, safe error envelope | SEC-S2B-02, SEC-S2B-07 |
+| SI-09 | User password хранится как Argon2id hash; password/hash не возвращается и не логируется. Пять неверных attempts атомарно ставят lock на 15 минут; запрос во время lock не проверяет password и отвечает тем же `401 unauthenticated`, что неверный password и неизвестный login (S12-AUTH-01) | `app_user`, auth transaction, safe error envelope | SEC-S2B-02, SEC-S2B-07 |
 | SI-10 | Login всегда создаёт новые session и CSRF secrets из CSPRNG и не переиспользует предъявленную cookie. В БД находятся только 32-byte SHA-256 hashes. Idle TTL v1 — 30 минут, absolute TTL — 12 часов; absolute expiry не продлевается | Auth service и `session` constraints | SEC-S2B-01, SEC-S2B-03 |
 | SI-11 | Active session требует `revoked_at IS NULL`, active user и текущее время строго раньше обоих expiry. Logout, logout-all, password change/reset, role change и deactivation отзывают предусмотренные sessions; reactivation их не восстанавливает | Общая session guard и атомарные identity transactions | SEC-S2B-03, SEC-S2B-04, SEC-S2B-05 |
 | SI-12 | CSRF token привязан к одной session, хранится только как hash и нужен на всех authenticated POST/PUT/PATCH/DELETE, кроме public login/reset. CSRF проверяется до role/resource ACL; `GET /auth/csrf` меняет только CSRF secret | Guard middleware | SEC-S2B-06 |
@@ -230,21 +236,69 @@ SQLplus. Любой новый обход этих четырёх потоков
 
 ### 5.1 Login lockout
 
-1. Для active, unlocked user неверный password увеличивает
-   `failed_attempts` в одной transaction. Попытки 1–5 отвечают одинаковым
-   `401 unauthenticated`; пятая также задаёт `locked_until=now+15 minutes`.
-2. Любой login известного user до `locked_until` не проверяет Argon2id и
-   отвечает `423 locked`; абсолютное время unlock в response отсутствует.
-3. После окончания lock правильный password сбрасывает `failed_attempts` и
-   `locked_until`, создаёт новую session. Ответ на неизвестный login и на
-   неверный password использует одинаковый `401` envelope и не отражает login.
-4. Соревнующиеся attempts сериализуются на строке user, чтобы пять
-   параллельных запросов не обошли lockout.
+1. Для active, unlocked user attempt засчитывается до проверки password:
+   короткая transaction под `FOR UPDATE` на строке user увеличивает
+   `failed_attempts`, пятая также задаёт `locked_until=now+15 minutes`.
+   Argon2id выполняется после commit — без блокировки строки и без
+   удержанного соединения с `assist`.
+2. Верный password создаёт session во второй transaction под `FOR UPDATE`,
+   только если проверенный hash всё ещё текущий и user active; та же
+   transaction сбрасывает `failed_attempts` и `locked_until`. Смена password
+   или деактивация во время проверки дают `401` без session.
+3. Неизвестный login, inactive user и любой login до `locked_until` ничего не
+   меняют, выполняют одну dummy-проверку Argon2id и отвечают тем же
+   `401 unauthenticated`, что неверный password: тело совпадает с точностью
+   до `trace_id` и не отражает login. Верный password во время lock тоже не
+   проверяется. Класса `423 locked` в контракте нет.
+4. Соревнующиеся attempts сериализуются только на коротком счёте, поэтому
+   параллельные запросы не обходят lockout: за одно окно проверяется не больше
+   пяти passwords. Цена — верная attempt засчитана, пока её session не
+   сбросит счётчик: шесть и более одновременных входов одного user (меньше
+   при уже накопленных неудачах) могут поставить lock, и attempts после него
+   получат `401`.
 
-Lockout может использоваться для denial of service известному login. Rate
-limits ingress, uniform timing и отсутствие enumeration через переход
-`401→423` проверяются окончательно в S12; до этого lockout не объявляется
-защитой от distributed password guessing.
+Решение S12-AUTH-01 (2026-10-24, решение оркестратора по делегированию
+владельца) — единый ответ вместо `423`. До S12 известный login под lock
+отвечал `423`, неизвестный — `401`: пять неверных attempts раскрывали
+существование login. Вдобавок Argon2id шёл под `FOR UPDATE`, поэтому
+параллельные attempts на известный login выстраивались в очередь, а на
+неизвестный — нет. О lock user узнаёт из общего текста ошибки входа
+(`auth.invalid`); admin видит «Блокировка до» в `/admin/users`, reset link
+снимает lock.
+
+Замер — `api/tests/measure_auth_timing_s12.py` на iMac, in-process, без
+сети; медианы в мс, Δ — относительно неизвестного login:
+
+| Сценарий | unknown | inactive | locked | wrong |
+|---|---|---|---|---|
+| До, Argon2id production, 60 раундов | 45.58 | +0.78 | −42.16, `423` | +1.11 |
+| До, дешёвый hasher (только БД), 60 раундов | 2.54 | +0.30 | +0.06, `423` | +0.67 |
+| До, 4 параллельные attempts, 15 раундов | 175.47 | — | −165.29, `423` | +8.94 |
+| После, Argon2id production, 60 раундов | 45.90 | +0.51 | +0.66 | +0.82 |
+| После, дешёвый hasher (только БД), 60 раундов | 2.50 | +0.33 | +0.34 | +0.57 |
+| После, 4 параллельные attempts, 15 раундов | 173.03 | — | +4.42 | +5.30 |
+
+До S12 lock выдавали и статус, и время: путь `423` пропускал Argon2id.
+Очередь на строке давала пачке wrong p90 228 мс против 179 у unknown, после —
+183 против 181.
+
+Остаточные риски, принятые этим решением:
+
+- Timing порядка миллисекунды: строка известного user блокируется и
+  обновляется, commit ждёт запись WAL, а у неизвестного login строки нет.
+  Разница меньше разброса p10–p90 и одиночного запроса, и пачки, но медиана
+  по десяткам замеров её показывает; по сети её выделить труднее, а
+  rate-limit ограничивает число замеров.
+- Lockout DoS: знающий login держит его в lock пятью attempts раз в
+  15 минут.
+- Distributed guessing и password spraying по многим login lockout не
+  останавливает.
+- Засчитанные верные attempts из п. 4.
+
+Обязательный control — ingress rate-limit на `POST /api/v1/auth/login` по
+клиенту; пример nginx — в S14a (`plan.md`). Без него lockout не объявляется
+защитой от distributed password guessing. Проверки —
+`api/tests/test_auth_uniform_s12.py` и `api/tests/test_auth_session.py`.
 
 ### 5.2 Session lifecycle
 
@@ -393,7 +447,7 @@ SEC-S2B-05/07 (PATCH, reset-link) повторяется в S10. Эта табл
 | ID | Предусловие | Действие | Ожидаемый HTTP status + `error_class` | Покрывает |
 |---|---|---|---|---|
 | SEC-S2B-01 | Browser имеет attacker-fixed cookie; harness захватывает выданные session и CSRF secrets | Выполнить успешный login, получить `/auth/csrf`, затем вызвать `/auth/me` с новой и старой cookie и проверить session row | Login, CSRF и новая cookie: 200/—; старая cookie: 401/`unauthenticated`; выданные secrets различны и отсутствуют в БД; `token_hash`/`csrf_hash` имеют по 32 bytes и равны SHA-256 соответствующих выданных secrets | SI-10 |
-| SEC-S2B-02 | Active unlocked user с известным password sentinel, controllable clock | Проверить stored password hash; пять раз ввести неверный password, затем шестой раз до и после 15 минут | `password_hash` — валидный Argon2id encoding, verifier принимает sentinel, но raw sentinel в row отсутствует; первые пять requests 401/`unauthenticated`; во время lock 423/`locked`; после окна правильный login 200/— | SI-09 |
+| SEC-S2B-02 | Active unlocked user с известным password sentinel, controllable clock | Проверить stored password hash; пять раз ввести неверный password, затем шестой раз до и после 15 минут | `password_hash` — валидный Argon2id encoding, verifier принимает sentinel, но raw sentinel в row отсутствует; первые пять requests 401/`unauthenticated`; во время lock правильный password — тот же 401/`unauthenticated` без session (S12-AUTH-01; до S12 — 423/`locked`); после окна правильный login 200/— | SI-09 |
 | SEC-S2B-03 | Session создана при frozen clock | Проверить границы `idle_expires_at` и `expires_at`, включая idle refresh перед absolute limit | До границы 200/—; при `now >=` любой границы 401/`unauthenticated`; absolute expiry не сдвинут | SI-10, SI-11 |
 | SEC-S2B-04 | У user несколько active sessions | Выполнить logout и отдельно logout-all, затем использовать отозванные cookies | Mutator 204/—; каждая отозванная cookie 401/`unauthenticated` | SI-11 |
 | SEC-S2B-05 | У user несколько sessions и reset links | Table-driven выполнить password change, successful reset, role change, deactivation и reactivation | Password change, role change и active-state PATCH: 200/—; reset: 204/—; старые cookies 401/`unauthenticated`; used reset token 400/`invalid_request`; reactivation не оживляет cookie | SI-11, SI-16 |
@@ -637,7 +691,7 @@ security mechanism скрытым operational assumption или UI-only запр
 
 | ID | Проверить в S12 | Решение/gate |
 |---|---|---|
-| S12-AUTH-01 | Timing/user enumeration для unknown login, bad password и lock transition; distributed guessing и lockout DoS | Зафиксировать ingress rate-limit и uniform-response policy либо принять измеренный риск |
+| S12-AUTH-01 | Timing/user enumeration для unknown login, bad password и lock transition; distributed guessing и lockout DoS | Закрыт 2026-10-24: единый `401` без `423`, Argon2id без блокировки строки, ingress rate-limit обязателен; измеренный residual risk принят — §5.1 |
 | S12-AUTH-02 | Session/CSRF races: concurrent login, refresh, password/role change, logout-all; replay старых cookies/reset links | Ни одна отозванная identity не проходит guard после commit |
 | S12-TARGET-01 | Production TLS identity: `sslmode`, CA/hostname, DNS и credential rotation | Определить обязательный remote-target profile; `prefer` не может считаться verified |
 | S12-TARGET-02 | Реальные side effects доступных functions: `dblink`, large objects, `pg_notify`, FDW, untrusted extensions, SECURITY DEFINER/search_path | Закрытый deny/grant corpus по поддерживаемому PostgreSQL 16 и документированный residual author risk |

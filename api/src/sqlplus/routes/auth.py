@@ -90,10 +90,16 @@ class PasswordResetRequest(BaseModel):
 
 
 _SELECT_USER = """
-SELECT id, login, display_name, role, password_hash, is_active,
-       failed_attempts, locked_until
+SELECT id, password_hash, is_active, failed_attempts, locked_until
 FROM app_user
 WHERE lower(login) = lower(%(login)s)
+FOR UPDATE
+"""
+
+_SELECT_LOGIN_USER = """
+SELECT login, display_name, role, password_hash, is_active
+FROM app_user
+WHERE id = %(id)s
 FOR UPDATE
 """
 
@@ -151,64 +157,87 @@ WHERE id = %(id)s AND revoked_at IS NULL
 """
 
 
+# S12-AUTH-01: one answer and one Argon2 verify for every failure. A locked,
+# unknown or inactive login gets the dummy verify and the same 401 as a wrong
+# password, so the status no longer tells them apart. The attempt is counted
+# before Argon2 in a short transaction under the user row lock; Argon2 then
+# runs with no row lock and no assist connection held, so parallel attempts
+# on a known login do not queue behind each other where those on an unknown
+# one would not. (A comment, not a docstring: FastAPI would publish it.)
 async def login(request: Request) -> Response:
     body = await read_strict_body(request, LoginRequest)
     state = request.app.state
     passwords = state.passwords
+    counted = await _count_attempt(state, body.login)
+    if counted is None:
+        await run_argon2(state.argon2_limiter, passwords.verify_dummy, body.password)
+        raise api_error(401)
+    user_id, encoded = counted
+    if not await run_argon2(
+        state.argon2_limiter, passwords.verify, encoded, body.password
+    ):
+        raise api_error(401)
     presented = presented_token(request)
     issued: Issued | None = None
     user: dict[str, str] = {}
-    locked = False
     async with assist_connection(state.assist_pool) as conn:
         async with conn.transaction():
-            # FOR UPDATE serializes concurrent attempts on one user row.
-            cursor = await conn.execute(_SELECT_USER, {"login": body.login})
+            cursor = await conn.execute(_SELECT_LOGIN_USER, {"id": user_id})
             row = await cursor.fetchone()
-            if row is None or not row[5]:
-                # Unknown or inactive: same 401, comparable Argon2 work.
-                await run_argon2(
-                    state.argon2_limiter, passwords.verify_dummy, body.password
-                )
-            else:
-                user_id, login_, display_name, role, encoded = row[:5]
-                failed_attempts, locked_until = row[6], row[7]
+            # Argon2 ran without the row lock: a password change or a
+            # deactivation in between leaves the verified hash stale.
+            if row is not None and row[3] == encoded and row[4]:
                 if presented is not None:
                     await conn.execute(
                         _LOCK_PRESENTED, {"token_hash": secret_hash(presented)}
                     )
                 # Lock-then-clock (F-S2b1-1): read after the rows are locked.
                 now: datetime = state.clock()
-                if locked_until is not None and now < locked_until:
-                    locked = True
-                elif await run_argon2(
-                    state.argon2_limiter, passwords.verify, encoded, body.password
-                ):
-                    issued = await _issue_session(conn, user_id, presented, now)
-                    user = {
-                        "user_id": str(user_id),
-                        "login": login_,
-                        "display_name": display_name,
-                        "role": role,
-                    }
-                else:
-                    # An expired lock starts a fresh window of five attempts.
-                    base = 0 if locked_until is not None else failed_attempts
-                    attempts = base + 1
-                    await conn.execute(
-                        _RECORD_FAILURE,
-                        {
-                            "id": user_id,
-                            "attempts": attempts,
-                            "locked_until": now + LOCKOUT
-                            if attempts >= MAX_FAILED_ATTEMPTS
-                            else None,
-                        },
-                    )
-    if locked:
-        raise api_error(423)
+                issued = await _issue_session(conn, user_id, presented, now)
+                user = {
+                    "user_id": str(user_id),
+                    "login": row[0],
+                    "display_name": row[1],
+                    "role": row[2],
+                }
     if issued is None:
         raise api_error(401)
     return _auth_session_response(user, issued)
+
+
+async def _count_attempt(state, login: str) -> tuple[int, str] | None:
+    """Count an attempt of an active, unlocked user before its Argon2 verify.
+
+    Returns the user id and the stored hash to verify, or None for an
+    unknown, inactive or locked login, which changes nothing. A correct
+    password resets the count when its session is issued.
+    """
+    async with assist_connection(state.assist_pool) as conn:
+        async with conn.transaction():
+            # FOR UPDATE serializes concurrent attempts on one user row.
+            cursor = await conn.execute(_SELECT_USER, {"login": login})
+            row = await cursor.fetchone()
+            if row is None or not row[2]:
+                return None
+            user_id, encoded, _, failed_attempts, locked_until = row
+            # Lock-then-clock (F-S2b1-1): read after the row is locked.
+            now: datetime = state.clock()
+            if locked_until is not None and now < locked_until:
+                return None
+            # An expired lock starts a fresh window of five attempts.
+            base = 0 if locked_until is not None else failed_attempts
+            attempts = base + 1
+            await conn.execute(
+                _RECORD_FAILURE,
+                {
+                    "id": user_id,
+                    "attempts": attempts,
+                    "locked_until": now + LOCKOUT
+                    if attempts >= MAX_FAILED_ATTEMPTS
+                    else None,
+                },
+            )
+    return user_id, encoded
 
 
 def _auth_session_response(user: dict[str, str], issued: Issued) -> UTF8JSONResponse:
@@ -427,7 +456,7 @@ router = stub_router(
             "POST",
             "/api/v1/auth/login",
             200,
-            (400, 401, 423, 503),
+            (400, 401, 503),
             request_model=LoginRequest,
             success_model=AuthSession,
         ),

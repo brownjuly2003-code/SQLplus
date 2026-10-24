@@ -1719,7 +1719,7 @@ WHERE s.id = doomed.id;
 | Инвариант | Где enforced | Негативная проверка |
 |---|---|---|
 | app_user.role только admin/author/viewer; login уникален без учёта регистра | CHECK + unique lower(login) | S2b: неизвестная роль и дубликат регистра отклонены |
-| Пять ошибок блокируют на 15 минут; password/role change отзывает sessions | application transaction; поля failed_attempts/locked_until/revoked_at | S2b: шестая попытка 423, смена пароля инвалидирует другие session |
+| Пять ошибок блокируют на 15 минут; password/role change отзывает sessions | application transaction; поля failed_attempts/locked_until/revoked_at | S2b: шестая попытка не проверяет password и даёт тот же 401 (S12-AUTH-01; до S12 — 423), смена пароля инвалидирует другие session |
 | В базе только 32-byte token_hash/csrf_hash, idle и absolute expiry согласованы | CHECK/UNIQUE; application guard | S2b: fixation, чужой CSRF, expired/revoked cookie |
 | connection secret имеет ровно AEAD envelope либо env_var и write-only | CHECK + API/logging policy | S2c: malformed envelope; grep ответов и логов |
 | connection grants и max_concurrency хранятся на самой зоне данных | CHECK + application grant audit/semaphore | S2c: northwind_ro audit; S13: очередь |

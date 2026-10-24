@@ -117,7 +117,7 @@ graph TD
 ### S2b — Auth и сессии · M
 - argon2id; session state machine из §7: ротация при login, idle и absolute expiry, `revoked_at` (logout, logout-all, деактивация, смена пароля/роли), lockout `failed_attempts`/`locked_until`; CSRF-токен, привязанный к сессии; cookie `HttpOnly; Secure; SameSite=Lax`; роли как зависимость FastAPI.
 - CLI: `sqlplus admin create`, `sqlplus sessions revoke-all`, одноразовая ссылка сброса пароля.
-- DoD: негативные тесты: fixation, CSRF без токена → 403, 6-я попытка → 423 на 15 мин, смена пароля инвалидирует другие сессии, деактивированный пользователь → 401 на следующем запросе; `curl` без cookie → 401.
+- DoD: негативные тесты: fixation, CSRF без токена → 403, 6-я попытка → 423 на 15 мин (с S12-AUTH-01 — тот же 401, что неверный пароль), смена пароля инвалидирует другие сессии, деактивированный пользователь → 401 на следующем запросе; `curl` без cookie → 401.
 - Зависимости: S2a.
 
 ### S2c — Подключения, секреты, ACL подключений · M
@@ -227,6 +227,7 @@ graph TD
 - Authenticated plaintext secrets: strict JSON и finite numbers после AES-GCM; 15 новых cases. На iMac/PostgreSQL 16 — 114 passed с codec/rotation/repair регрессией, включая TEMPLATE restore с нужным keyring. Детали — `docs/SECURITY.md` §7.2.
 - Сбой посреди ротации, перенос envelope и файловый backup (S12-CRYPTO-02): убитый процесс `secrets rotate` и завершённый backend в фазе UPDATE ничего не фиксируют, повтор успешен; envelope чужой строки отклоняется; `pg_dump`/`pg_restore` без keyring не открывает секреты, с keyring — открывает и ротируется. 4 новых теста, весь API-набор на iMac — 1578 passed и 1 skipped, две мутации убиты; границы — `docs/SECURITY.md` §7.2.
 - Side effects доступных функций (S12-TARGET-02): built-ins с SQL-текстом (`query_to_xml*`, `cursor_to_xml*`, `ts_stat`, `ts_rewrite`) обходили deny-list — на PG16 preview оставлял session advisory lock в pool и обрывал чужую сессию той же роли. Они добавлены в deny-list, target pool делает `DISCARD ALL` при возврате соединения. 34 новых случая, весь API-набор на iMac — 1612 passed и 1 skipped; residual risk target-side wrappers остаётся — [s12-target-side-effects.md](s12-target-side-effects.md).
+- Единый ответ входа (S12-AUTH-01): lock отвечает тем же `401`, что неверный пароль и неизвестный login (класса `423 locked` в контракте нет), каждая attempt выполняет одну проверку Argon2id, и она идёт без блокировки строки user. 7 новых тестов, RED на HEAD и три мутации убиты, весь API-набор на iMac — 1619 passed и 1 skipped; замер и принятый residual risk — `docs/SECURITY.md` §5.1, [s12-auth-uniform.md](s12-auth-uniform.md).
 - HTTP log injection и concurrent trace isolation: 17 новых adversarial cases, 46 passed с регрессией на Windows; границы S12-AUDIT-01 — `docs/SECURITY.md` §6.2.
 - Advisory audit и SBOM выполнены, Vite/shadcn исправлены; license/CI gate открыт — [s12-supply.md](s12-supply.md).
 - Офлайн-проверка audit/SBOM, явной license policy и экспорт всех Python pins: 60 CLI tests passed, snapshot web=522/api=40; утверждение license policy открыто — [s12-supply-check.md](s12-supply-check.md).
@@ -243,7 +244,7 @@ graph TD
 - Зависимости: S8, S9.
 
 ### S14a — Упаковка, миграции, бэкап, shutdown · L
-- `uv build`; статика frontend через FastAPI или nginx-пример; systemd-юнит; compose как альтернатива; `.env.example`; `docs/DEPLOY.md` с процедурой восстановления ключа секретов; application-owned graceful shutdown до `server.should_exit` (503 новым, общий drain 30 с для runs/export/active extension asks, затем cancel); retention purge по расписанию; Alembic upgrade/downgrade репетиция на копии; `pg_dump`/restore `assist` + `secrets` доступны после восстановления; экспорт ревизий в Git по cron.
+- `uv build`; статика frontend через FastAPI или nginx-пример с обязательным ограничением частоты `POST /api/v1/auth/login` по клиенту (S12-AUTH-01, `docs/SECURITY.md` §5.1); systemd-юнит; compose как альтернатива; `.env.example`; `docs/DEPLOY.md` с процедурой восстановления ключа секретов; application-owned graceful shutdown до `server.should_exit` (503 новым, общий drain 30 с для runs/export/active extension asks, затем cancel); retention purge по расписанию; Alembic upgrade/downgrade репетиция на копии; `pg_dump`/restore `assist` + `secrets` доступны после восстановления; экспорт ревизий в Git по cron.
 - DoD: restore на чистом кластере + ключ → приложение открывает подключения; SIGTERM во время долгого run и active ask → новые запросы получают 503, незавершённые terminal `cancelled`, процесс завершился ≤ 35 с; purge удаляет `run` старше `keep_days`; чистая установка по `DEPLOY.md` укладывается в 30 минут по протоколу S0a.
 - Зависимости: S12, S13.
 

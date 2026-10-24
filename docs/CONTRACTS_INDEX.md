@@ -198,7 +198,7 @@ message_key — EXEC_PIPELINE §12. Это полный HTTP-реестр. Со�
 |---|---:|---|
 | `invalid_request` | 400 | JSON, query, cursor или DTO нарушает HTTP-контракт; это не adaptation параметров отчёта |
 | `invalid_parameter` | 400 | Report parameter отсутствует, неизвестен, имеет неверный type/range или нарушает allowed_values, либо runtime sort невалиден; `details.name` содержит parameter name, `"sort"` или null для всего parameters object |
-| `unauthenticated` | 401 | Cookie отсутствует/невалидна, session истекла/revoked либо credentials неверны; login не раскрывает существование login |
+| `unauthenticated` | 401 | Cookie отсутствует/невалидна, session истекла/revoked либо credentials неверны; login не раскрывает существование login и действующий lockout |
 | `csrf` | 403 | `X-CSRF-Token` отсутствует, не совпадает с session или истёк вместе с ней |
 | `denied` | 403 | Role, ownership, report ACL, connection ACL, published state или immutable drill link не разрешает действие |
 | `not_found` | 404 | Path identifier malformed на router boundary либо ресурс не существует после applicable guard-проверок; ответ не раскрывает чужой ресурс |
@@ -208,7 +208,6 @@ message_key — EXEC_PIPELINE §12. Это полный HTTP-реестр. Со�
 | `idempotency_conflict` | 409 | Тот же scoped `Idempotency-Key` повторён с другим semantic body |
 | `sql_rejected` | 422 | Tokenizer, recursive AST, placeholder, alias или seal validation отклонил SQL |
 | `byte_cap` | 422 | Header/framing либо первая bounded row не помещается до полезного progress; run=`failed` |
-| `locked` | 423 | Login временно заблокирован после пяти неуспешных попыток; `locked_until` не раскрывается для неизвестного login |
 | `cancelled` | 499 | Внутренний status для client disconnect или shutdown; если response не начат, HTTP-ответ обычно отсутствует |
 | `driver` | 502 | Unsupported output descriptor до response start либо target driver/adaptation failure; run=`failed` |
 | `connection` | 503 | Target connect, network или reset failure; run=`failed`, если он уже создан |

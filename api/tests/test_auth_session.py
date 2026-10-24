@@ -311,12 +311,14 @@ def test_sec_s2b_02_argon2id_lockout_and_unlock(
 
     locked_at = clock.now
     clock.advance(timedelta(minutes=15) - TICK)
-    body = assert_envelope(do_login(client), 423, "locked")
-    assert body["details"] == {"message_key": "auth.locked"}
+    # S12-AUTH-01: the right password during the lock is the same 401.
+    body = assert_envelope(do_login(client), 401, "unauthenticated")
+    assert body["details"] == {"message_key": "auth.unauthenticated"}
     assert "locked_until" not in json.dumps(body)
     lock_text = rfc3339(locked_at + timedelta(minutes=15))
     assert lock_text[:16] not in json.dumps(body)
     assert sessions(db_url) == []
+    assert user_state(db_url, user_id) == (5, locked_at + timedelta(minutes=15))
 
     clock.advance(TICK)
     response = do_login(client)
@@ -337,24 +339,50 @@ def test_expired_lock_starts_fresh_window(
     for _ in range(4):
         assert_envelope(do_login(client, password="wrong"), 401, "unauthenticated")
     assert user_state(db_url, user_id) == (5, clock.now + timedelta(minutes=15))
-    assert_envelope(do_login(client), 423, "locked")
+    assert_envelope(do_login(client), 401, "unauthenticated")
     clock.advance(timedelta(minutes=15))
     assert do_login(client).status_code == 200
     assert user_state(db_url, user_id) == (0, None)
 
 
-class SlowPasswords(Passwords):
-    """Widens the read-verify-write window so a missing row lock shows up."""
+class CountingPasswords(Passwords):
+    """Records which verify every attempt ran: the stored hash or the dummy."""
+
+    def __init__(self, hasher: PasswordHasher) -> None:
+        super().__init__(hasher)
+        self.calls: list[str] = []
+        self._guard = threading.Lock()
 
     def verify(self, encoded: str, password: str) -> bool:
-        time.sleep(0.05)
+        kind = "dummy" if encoded == self._dummy_hash else "verify"
+        with self._guard:
+            self.calls.append(kind)
         return super().verify(encoded, password)
 
 
+class SlowClock:
+    """Widens the read-count-write window of an attempt (the clock is read
+    between the row read and the count update), so a missing row lock shows
+    up as a lost count and as more than five verifies of the stored hash."""
+
+    def __init__(self, clock: ManualClock) -> None:
+        self.clock = clock
+
+    def __call__(self) -> datetime:
+        time.sleep(0.05)
+        return self.clock()
+
+
 def test_sec_s2b_02_parallel_wrong_attempts_serialize(
-    db_url: str, app: FastAPI, client: TestClient
+    db_url: str, app: FastAPI, client: TestClient, clock: ManualClock
 ) -> None:
-    app.state.passwords = SlowPasswords(PASSWORDS.hasher)
+    passwords = CountingPasswords(PASSWORDS.hasher)
+    # The dummy hash is made lazily; two first calls at once could each make
+    # one and blur which hash a verify got.
+    passwords.verify_dummy("warm-up")
+    passwords.calls.clear()
+    app.state.passwords = passwords
+    app.state.clock = SlowClock(clock)
     user_id = add_user(db_url)
     barrier = threading.Barrier(10)
     statuses: list[int] = []
@@ -371,8 +399,10 @@ def test_sec_s2b_02_parallel_wrong_attempts_serialize(
         thread.start()
     for thread in threads:
         thread.join(timeout=60)
-    assert sorted(statuses) == [401] * 5 + [423] * 5
+    # S12-AUTH-01: the attempts that met the lock answer the same 401.
+    assert statuses == [401] * 10
     assert user_state(db_url, user_id)[0] == 5
+    assert sorted(passwords.calls) == ["dummy"] * 5 + ["verify"] * 5
 
 
 def test_unknown_inactive_and_wrong_password_bodies_are_identical(
@@ -399,7 +429,7 @@ def test_unknown_inactive_and_wrong_password_bodies_are_identical(
 def test_inactive_user_is_401_even_while_locked(
     db_url: str, client: TestClient, clock: ManualClock
 ) -> None:
-    # Inactive is indistinguishable from unknown: 423 is for active users only.
+    # Inactive is indistinguishable from unknown, its stored lock included.
     user_id = add_user(db_url, "inactive-locked", active=False)
     locked_until = clock.now + timedelta(minutes=10)
     with psycopg.connect(db_url) as conn:
