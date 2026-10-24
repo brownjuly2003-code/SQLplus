@@ -464,14 +464,28 @@ test('S9b: empty CSV, BOM, keyboard confirmation, both themes and narrow screen'
   await expect(page.getByRole('status', { name: 'Экспорт CSV' })).toContainText(
     'Нет данных',
   )
-  for (const [theme, width] of [
-    ['Светлая', 1440],
-    ['Тёмная', 390],
+  for (const [theme, width, mode] of [
+    ['Светлая', 1440, 'light'],
+    ['Тёмная', 390, 'dark'],
   ] as const) {
     await page.setViewportSize({ width, height: 900 })
     await page
       .getByRole('combobox', { name: 'Тема' })
       .selectOption({ label: theme })
+    // The theme lands in an effect and starts colour transitions
+    // (`transition-all` on buttons); axe must read the settled colours.
+    await expect(page.locator('html')).toHaveClass(mode)
+    await page.evaluate(async () => {
+      await Promise.all(
+        document
+          .getAnimations()
+          .filter(
+            (animation) =>
+              animation.effect?.getTiming().iterations !== Infinity,
+          )
+          .map((animation) => animation.finished.catch(() => {})),
+      )
+    })
     await page.locator('.ag-header-cell').first().scrollIntoViewIfNeeded()
     await expect(page.locator('.ag-overlay-no-rows-center')).toBeVisible()
     const audit = await new AxeBuilder({ page })
