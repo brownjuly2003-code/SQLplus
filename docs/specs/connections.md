@@ -488,7 +488,9 @@ whether a healthy pool is full or a physical connect is still pending, gives
 typed `queue_timeout`; the pending case SHALL NOT retire a healthy pool. This
 layer neither queues, reorders nor counts per-user runs: S3b owns the bounded
 FIFO admission queue. No lease is issued on a pooled connection opened
-`POOL_MAX_LIFETIME_S` ago or earlier (requirement S12-TARGET-03).
+`POOL_MAX_LIFETIME_S` ago or earlier (requirement S12-TARGET-03), and a
+pooled connection never prepares statements automatically (requirement
+S12-TARGET-04).
 
 The internal lease signature SHALL be
 `lease(connection_id, load_row, *, timeout_s)`, where `load_row` is an async
@@ -631,3 +633,18 @@ bound — на другой или новой session либо с отказом
   `TargetConnectionFailed`, а старая session закрыта; без отзыва старая session
   заменяется новой, которая затем переиспользуется; после terminate ни один
   lease не получает работающую session
+
+## Requirement: S12-TARGET-04 — reset pool и prepared statements psycopg
+Reset `DISCARD ALL` (S12-TARGET-02) удаляет на сервере prepared statements, а
+psycopg замечает `DISCARD` только при первом выполнении его текста. Target
+pool connection SHALL NOT готовить statements автоматически
+(`prepare_threshold=None`), поэтому ни lease без транзакции, ни run не
+выполняют statement, который psycopg считает prepared, а сервер уже удалил.
+
+### Scenario: S12-TARGET-04 — leases без транзакции на одной session
+- **GIVEN** pooled connection на PostgreSQL 16 с `max_concurrency=1`
+- **WHEN** двенадцать leases подряд выполняют один и тот же statement без
+  транзакции
+- **THEN** все двенадцать идут на одном backend pid после одного connect,
+  `prepare_threshold` каждой connection — `None`, а `pg_prepared_statements`
+  пуст

@@ -708,11 +708,14 @@ class TargetPoolRegistry:
 
         async def configure(conn: AsyncConnection[Any]) -> None:
             await conn.set_autocommit(True)
+            # S12-TARGET-04. psycopg notices a DISCARD only the first time it
+            # runs that text: a statement it prepared later would be dropped
+            # by the reset behind its back and fail on the next lease.
+            conn.prepare_threshold = None
 
         async def reset(conn: AsyncConnection[Any]) -> None:
             # ROLLBACK keeps session state: advisory locks, dblink links and
             # prepared statements of a run must not reach the next lease.
-            # psycopg clears its prepared-statement cache on DISCARD.
             await conn.execute("DISCARD ALL")
 
         pool = _TargetPool(

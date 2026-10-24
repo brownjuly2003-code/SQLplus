@@ -723,8 +723,12 @@ Pool reset — `DISCARD ALL` в reset callback `psycopg_pool` при каждо�
 возврате соединения. `ROLLBACK` снимает только transaction-local состояние:
 session advisory locks, соединения `dblink`, prepared statements и session
 settings, оставленные run через target-side wrapper, иначе достались бы
-следующему lease. psycopg очищает свой кэш prepared statements по `DISCARD`.
-Ошибка reset закрывает соединение, а не возвращает его в pool (S12-TARGET-02).
+следующему lease. Ошибка reset закрывает соединение, а не возвращает его в
+pool (S12-TARGET-02). Target connections не готовят statements автоматически
+(`prepare_threshold=None`): psycopg замечает `DISCARD` только при первом
+выполнении его текста, и statement, подготовленный позже, reset удалил бы на
+сервере без ведома psycopg — следующее выполнение упало бы с
+`InvalidSqlStatementName` (S12-TARGET-04).
 
 До pool стоит bounded FIFO admission queue. Сначала request занимает user
 slot, затем встаёт в FIFO конкретного connection; каждый request использует

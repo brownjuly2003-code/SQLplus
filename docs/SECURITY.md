@@ -61,6 +61,7 @@ session state пула, residual author risk wrappers остаётся.
 | Session advisory lock переживает ROLLBACK и остаётся в pool | AST-отказ; `DISCARD ALL` при возврате в pool | Preview на PostgreSQL 16: 422, lock не взят |
 | `pg_terminate_backend` сессии той же target role | AST-отказ | Preview на PostgreSQL 16: 422, сессия жива |
 | Target-side wrapper оставляет session state следующему lease | `DISCARD ALL` в reset callback pool | 7 preview на одном backend pid, lock снят после каждого |
+| Reset удаляет на сервере statement, который psycopg считает prepared | Target connections без автоматических prepared statements (S12-TARGET-04) | 12 leases без транзакции: один connect, один backend pid, `pg_prepared_statements` пуст |
 
 Срез S12-TARGET-01 — `api/tests/test_target_tls_s12.py`: удалённый target
 (не `localhost`, не loopback IP и не каталог Unix socket) сохраняется и

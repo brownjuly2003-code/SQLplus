@@ -8,6 +8,9 @@ SQL text (`query_to_xml`, `ts_stat`, ...) would reach every denied function
 from inside a string literal, so they are denied themselves; a target-side
 wrapper function stays possible (EXEC_PIPELINE.md §3.2), and the pool drops
 its session state with `DISCARD ALL` before the connection is reused.
+
+S12-TARGET-04: psycopg notices a DISCARD only the first time it runs that
+text, so target connections never prepare statements automatically.
 """
 
 from __future__ import annotations
@@ -16,10 +19,12 @@ import json
 import os
 import time
 from collections.abc import Iterator
+from typing import Any
 
 import psycopg
 import pytest
 import test_preview_s4a as preview
+import test_target_grants_s12 as grants
 from fastapi.testclient import TestClient
 from test_sqlcheck_s3a import _northwind_dsn
 
@@ -27,6 +32,7 @@ from sqlplus.sqlcheck import SQLRejected, validate_sql
 
 db_url = preview.db_url
 client = preview.client
+target = grants.target
 
 # Advisory keys of this file; below 2**32, so classid = 0 and objid = key.
 LEAK_KEY = 5312002
@@ -176,8 +182,8 @@ def test_pool_drops_session_state_before_reuse(
         " pg_backend_pid() AS pid",
     )
     pids = set()
-    # Above psycopg's prepare threshold (5): DISCARD ALL also drops the
-    # prepared statements of the runtime settings, and reuse must survive it.
+    # Seven runs: above the default prepare threshold of psycopg (5), which
+    # target connections switch off (S12-TARGET-04).
     for _ in range(7):
         status, records = _preview(client, headers)
         assert status == 200, records
@@ -193,3 +199,32 @@ def test_pool_drops_session_state_before_reuse(
             time.sleep(0.05)
     # One physical connection: the state was reset, not the connection closed.
     assert len(pids) == 1
+
+
+def test_pooled_connection_serves_leases_outside_a_transaction(
+    target: dict[str, Any],
+) -> None:
+    # A run ends with rollback(), which also clears the prepared-statement
+    # cache of psycopg; a lease without a transaction does not.
+    leases = 12
+    seen: list[tuple[int, int | None, int]] = []
+
+    async def steps(registry: Any, row: dict[str, object], _lease_pid: Any) -> None:
+        async def load_row() -> dict[str, object]:
+            return row
+
+        for _ in range(leases):
+            async with registry.lease(int(row["id"]), load_row, timeout_s=5.0) as conn:
+                cursor = await conn.execute(
+                    "SELECT pg_backend_pid(), count(*) FROM pg_prepared_statements"
+                )
+                found = await cursor.fetchone()
+                assert found is not None
+                seen.append((int(found[0]), conn.prepare_threshold, int(found[1])))
+        assert registry.connect_counter.attempts == 1
+
+    grants._registry_run(target, steps)
+    assert len(seen) == leases
+    assert {pid for pid, _threshold, _prepared in seen} == {seen[0][0]}
+    assert {threshold for _pid, threshold, _prepared in seen} == {None}
+    assert {prepared for _pid, _threshold, prepared in seen} == {0}
