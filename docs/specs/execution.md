@@ -447,3 +447,21 @@ separately supplied `recovery_connection()`; without that factory it raises
 - **GIVEN** `connection_id=C` для `conn_nw_1m`; запрос на этой базе не укладывается в `timeout_ms=100`
 - **WHEN** выполняют десять последовательных запусков через C, затем короткий `order_lines_1m` через тот же C
 - **THEN** все одиннадцать `run.connection_id` равны C; десять дают `error_class=timeout`; control `status=succeeded`; `recover_s ≤ 10`; процесс api не перезапускали
+
+## Requirement: S12-DISC-01 — ошибки, исключения и NOTICE не раскрывают значения
+Текст ошибки target, значение report parameter и сообщение исключения после первого byte SHALL NOT попадать в response, строку `run`, `GET /runs/{trace_id}` и stdout/stderr процесса api: остаются только `error_class` и `message_key`. View и preview с ошибкой после header SHALL давать trailer `driver`; export — envelope 502 `driver` до первого byte и обрыв файла после него. NOTICE и WARNING target session SHALL NOT попадать в stdout/stderr процесса. Единственный echo input — `details.name` у `invalid_parameter` для ключа запроса, которого нет среди parameters ревизии (`docs/API.md` «Error envelope»; `docs/SECURITY.md` §6.3).
+
+### Scenario: S12-DISC-01 — ошибка target цитирует PII
+- **GIVEN** viewer без `can_view_pii` с правом export; report, чья строка 1 (в другом report — строка 600) падает cast-ошибкой, которая цитирует значение PII-колонки
+- **WHEN** выполняют view первого report, export обоих и preview автора с SQL первого
+- **THEN** view и preview — HTTP 200, header и trailer `driver`; export строки 1 — HTTP 502 `driver`; export строки 600 — HTTP 200 и partial CSV из 501 строки с `***` в PII-колонке; каждый run `failed`/`driver`; sentinel отсутствует в response, `run`, `GET /runs/{trace_id}` и stdout/stderr
+
+### Scenario: S12-DISC-01 — значения и ключи parameters
+- **GIVEN** report с text-параметром в predicate и integer-параметром
+- **WHEN** выполняют view и export с sentinel в text-параметре, view с sentinel в integer-параметре и view с sentinel как лишним ключом
+- **THEN** view — три row, export — три строки CSV; integer — HTTP 400 `invalid_parameter` и `details` ровно `{"name":"upto"}`; лишний ключ — HTTP 400 и `details.name` равен ключу; в четырёх `run`, их `GET /runs/{trace_id}` и stdout/stderr sentinel отсутствует
+
+### Scenario: S12-DISC-01 — исключение после первого byte и NOTICE target
+- **GIVEN** сериализация строки бросает `RuntimeError` с sentinel; отдельно pooled target connection выполняет `DO` с `RAISE NOTICE` и `RAISE WARNING` с sentinel
+- **WHEN** выполняют view и export; notices собирает handler теста
+- **THEN** view — HTTP 200, header и trailer `driver`; export — HTTP 200 и файл из одного header; run `failed`/`driver`; handler видит оба сообщения; sentinel отсутствует в response, `run`, `GET /runs/{trace_id}` и stdout/stderr

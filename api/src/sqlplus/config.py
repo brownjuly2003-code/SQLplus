@@ -10,11 +10,19 @@ import ssl
 import sys
 from urllib.parse import urlsplit
 
+import psycopg
+from psycopg.conninfo import conninfo_to_dict
 from pydantic import BaseModel, ConfigDict, SecretStr
 
 from sqlplus.keys import MAX_KEY_VERSION, decode_master_key, parse_key_version
 
 DATABASE_URL_VAR = "SQLPLUS_DATABASE_URL"
+# S12-DISC-01: libpq quotes the token it cannot parse, a password included, so
+# a malformed value is refused here by name only.
+DATABASE_URL_FORM = (
+    "must be a libpq connection string: a postgresql:// URI "
+    "(percent-encode reserved characters) or key=value pairs"
+)
 SECRET_KEY_VAR = "SQLPLUS_SECRET_KEY"
 SECRET_KEY_VERSION_VAR = "SQLPLUS_SECRET_KEY_VERSION"
 DEFAULT_SECRET_KEY_VERSION = 1
@@ -92,6 +100,24 @@ def _require(variable: str) -> str:
         message = f"{variable} is missing or empty"
         print(message, file=sys.stderr)
         raise SettingsError(variable)
+    return value
+
+
+def valid_conninfo(value: str) -> bool:
+    """Whether libpq parses `value`. Its parse error quotes the bad token."""
+    try:
+        conninfo_to_dict(value)
+    except (psycopg.Error, UnicodeError):
+        return False
+    return True
+
+
+def _database_url() -> str:
+    value = _require(DATABASE_URL_VAR)
+    if not valid_conninfo(value):
+        message = f"{DATABASE_URL_VAR} {DATABASE_URL_FORM}"
+        print(message, file=sys.stderr)
+        raise SettingsError(DATABASE_URL_VAR, message)
     return value
 
 
@@ -238,8 +264,8 @@ def _target_sslrootcert() -> str:
 
 
 def load_settings() -> Settings:
-    """Read required env vars. Missing or empty names the variable on stderr."""
-    database_url = _require(DATABASE_URL_VAR)
+    """Read required env vars. A missing, empty or malformed one is named on stderr."""
+    database_url = _database_url()
     return Settings(
         database_url=SecretStr(database_url),
         secret_key=SecretStr(_secret_key()),

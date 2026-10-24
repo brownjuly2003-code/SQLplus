@@ -102,7 +102,10 @@ Role `admin` открывает `/admin/*`, но не обходит `report_acl
 Все четыре поля обязательны; `details` всегда object, хотя может быть пустым.
 Для `invalid_parameter` он содержит `name: string|null`: точное имя report
 parameter, `"sort"` для runtime sort либо null для ошибки всего parameters
-object. Значение rejected input в envelope не возвращается.
+object. Если ошибку вызвал ключ запроса, которого нет среди parameters
+ревизии, `name` — этот ключ после NFC: echo собственного input caller, в
+`run`, `GET /runs/{trace_id}` и логи он не попадает. Значение rejected input
+в envelope не возвращается.
 Для `sql_rejected` `details` содержит стабильный `message_key` и обязательное
 `position`: `{byte: integer, line: integer, column: integer}|null`. pglast 8.4
 возвращает null для writable DML nodes, `LockingClause` и syntax error в EOF;

@@ -6,7 +6,12 @@ Third-party packages are wheel-only (pins from ADR-001 S1c).
 Required environment (missing or empty aborts startup on stderr; values are
 never printed):
 
-- `SQLPLUS_DATABASE_URL` — PostgreSQL URL of the `assist` database
+- `SQLPLUS_DATABASE_URL` — libpq connection string of the `assist` database:
+  a `postgresql://` URI (percent-encode reserved characters of the password)
+  or `key=value` pairs. A value libpq cannot parse aborts startup and every
+  CLI command with one stderr line that names the variable and the expected
+  form: the parse error of libpq would quote the offending token, a password
+  included (S12-DISC-01).
 - `SQLPLUS_SECRET_KEY` — master key, exactly 32 bytes as canonical
   unpadded base64url (43 characters, no `=`; decision D7). Generate one with
   `python -c "import secrets; print(secrets.token_urlsafe(32))"`. A missing

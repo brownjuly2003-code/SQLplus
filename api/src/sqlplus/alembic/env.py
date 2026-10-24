@@ -11,7 +11,7 @@ from sqlalchemy.engine.url import URL, make_url
 from sqlalchemy.pool import NullPool
 
 from alembic import context
-from sqlplus.config import DATABASE_URL_VAR
+from sqlplus.config import DATABASE_URL_FORM, DATABASE_URL_VAR, valid_conninfo
 
 config = context.config
 
@@ -32,6 +32,9 @@ def _sqlalchemy_url(url: str) -> URL:
     for prefix in ("postgresql://", "postgres://"):
         if url.startswith(prefix):
             return make_url("postgresql+psycopg://" + url[len(prefix) :])
+    if not valid_conninfo(url):
+        # S12-DISC-01: the parse error of libpq would quote the bad token.
+        raise RuntimeError(f"{DATABASE_URL_VAR} {DATABASE_URL_FORM}")
     params = conninfo_to_dict(url)
     if not params.get("dbname"):
         raise RuntimeError(f"{DATABASE_URL_VAR} must be a PostgreSQL URL")

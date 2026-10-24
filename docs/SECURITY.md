@@ -501,6 +501,42 @@ Cookie, Authorization, User-Agent, X-Request-ID и X-Forwarded-For содерж�
 аутентифицированных маршрутов и journal/retention races. S12-AUDIT-01 целиком
 не закрыт; operator tampering и внешняя retention policy требуют отдельной проверки.
 
+### 6.3 Ошибки, вывод процесса и старт (S12-DISC-01)
+
+Корпус `api/tests/test_disclosure_s12.py` (2026-10-24) кладёт один sentinel
+в PII column target, в значения и ключи report parameters, в сообщение
+исключения, в NOTICE и WARNING target session и в malformed
+`SQLPLUS_DATABASE_URL`, затем ищет его в response (body и headers), в каждой
+строке `run`, в `GET /runs/{trace_id}` и в stdout/stderr процесса (захват на
+уровне file descriptors).
+
+| Угроза | Контроль | Тест |
+|---|---|---|
+| Ошибка target цитирует значение: `invalid input syntax for type integer: "…"` | `target_error` оставляет класс по SQLSTATE; trailer, envelope и `run` несут только `error_class` и `message_key` | View и preview — header и trailer `driver`; export до первого byte — 502 `driver`, после — partial CSV из masked rows |
+| Значение parameter в ответе, `run` или логе | В `run` только `params_hash`; `invalid_parameter` называет parameter, не значение | Sentinel выбирает строки view и export; integer-параметр со строкой — `details` = `{"name": "upto"}` |
+| Ключ запроса, которого нет среди parameters ревизии | Echo собственного input caller только в `details.name` (`API.md` «Error envelope»); экран отчёта такие ключи не отправляет — URL с ними отклоняется до запроса | Ключ-sentinel есть в `details.name` и больше нигде |
+| Исключение после первого byte уходит в ASGI server, и тот печатает traceback с сообщением | `RunStream` сводит любое исключение к trailer `driver` (CSV — к обрыву файла) и закрывает run | `RuntimeError` с sentinel при сериализации row: view — trailer `driver`, export — файл из одного header, run `failed`/`driver` |
+| NOTICE или WARNING target session в stderr процесса | psycopg заменяет notice processor libpq, который печатает в stderr; SQLplus не регистрирует notice handler | `DO` с `RAISE NOTICE` и `RAISE WARNING` на pooled connection: handler теста видит оба сообщения, stdout/stderr — нет |
+| Malformed `SQLPLUS_DATABASE_URL`: ошибка разбора libpq цитирует token, в том числе password (`invalid percent-encoded token: "…"`), и `serve` печатал её в traceback старта | `load_settings` проверяет строку разбором libpq до pool и до любой CLI-команды: одна stderr-строка с именем и формой; `alembic/env.py` так же отказывает в key=value строке | URI с неверным percent-encoding в password, key=value с неизвестной опцией, без `=` и с незакрытой кавычкой: `SettingsError` без cause, `serve` — exit 1 и одна строка, alembic — `RuntimeError` того же текста |
+
+Исправлен только последний случай; остальные строки подтверждают
+существующие controls. Например, password `50%off` без percent-encoding в
+URI до среза целиком попадал в traceback `serve` вместе с текстом libpq.
+
+Границы:
+
+- `alembic upgrade head` печатает ошибку connect psycopg и SQLAlchemy: host,
+  port и user. Не закодированный `@` в password URI libpq и SQLAlchemy
+  считают концом credentials: остаток password попадает в host такой ошибки,
+  а после следующего `:` — в port. Процесс api ошибку connect не печатает:
+  loggers psycopg заглушены, ready отвечает `unavailable`.
+- Partial CSV — штатный исход обрыва после первого byte (`API.md` export);
+  его строки уже masked.
+- Drill идёт через тот же `open_run_stream` и `RunStream`; отдельного
+  drill-случая в корпусе нет.
+- Accessibility tree, DOM, query cache и storage браузера — открытая часть
+  S12-DISC-01; cache headers ответов API — S12-WEB-01.
+
 ## 7. Каталог отрицательных проверок
 
 Обозначение `—` в колонке class означает отсутствие error envelope. Для
@@ -787,7 +823,7 @@ security mechanism скрытым operational assumption или UI-only запр
 | S12-TARGET-01 | Production TLS identity: `sslmode`, CA/hostname, DNS и credential rotation | Закрыт 2026-10-24: удалённый target только `verify-full` по `SQLPLUS_TARGET_SSLROOTCERT`, строки до среза не подключаются, TLS profile не зависит от PG* окружения; ротация CA и пароля — §1.3; residual — `system` store и отсутствие CRL |
 | S12-TARGET-02 | Реальные side effects доступных functions: `dblink`, large objects, `pg_notify`, FDW, untrusted extensions, SECURITY DEFINER/search_path | Закрытый deny/grant corpus по поддерживаемому PostgreSQL 16 и документированный residual author risk |
 | S12-TARGET-03 | Grant audit TOCTOU после изменения grants и pool reuse | Закрыт 2026-10-24: audit — снимок на `checked_at`, его обновляют только create и явный audit, PATCH connect-полей и secret очищает; run по нему не блокируется; PATCH и deactivate доходят до каждого процесса API через committed row; lease не выдаётся на pooled session старше часа; residual — блок среза выше и §1.3 |
-| S12-DISC-01 | PII/secret sentinels во всех pre/post-header errors, CSV partial files, caches, telemetry, crash dumps и accessibility tree | Zero raw sentinel вне явно разрешённого PII response |
+| S12-DISC-01 | PII/secret sentinels во всех pre/post-header errors, CSV partial files, caches, telemetry, crash dumps и accessibility tree | Zero raw sentinel вне явно разрешённого PII response. API-часть закрыта 2026-10-24: ошибки до и после header, partial CSV, исключение после первого byte, NOTICE target, stdout/stderr и старт с malformed `SQLPLUS_DATABASE_URL` — §6.3; открыто — accessibility tree, DOM и storage браузера; cache headers — S12-WEB-01 |
 | S12-CRYPTO-01 | Nonce uniqueness, AAD row swapping, bad tags, crash mid-rotation, lost key version, backup+keyring restore | Полный restore даёт secrets; DB-only backup — нет; partial rotation невозможна |
 | S12-NL-01 | SSRF, DNS rebinding, redirect, HTTP cleartext, proxy env, response/body limits и upstream auth scoping | До closure X1 production enable запрещён либо risk явно принят |
 | S12-NL-02 | Prompt/data exfiltration, malicious suggestion, HTML/Markdown rendering и сохранение draft | Доказать неизменность fixed outbound body/header allowlist из `API.md`, закрыть renderer allowlist и требовать обычный save/preview/seal path |
