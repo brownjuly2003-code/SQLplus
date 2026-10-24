@@ -51,7 +51,7 @@ from sqlplus.secrets import (
     envelope_for_row,
     lock_for_write,
 )
-from sqlplus.sessions import Principal, require_role
+from sqlplus.sessions import Principal, lock_active_session, require_role
 from sqlplus.strict_json import is_contract_text, read_strict_body
 
 ADMIN = "/api/v1/admin"
@@ -1009,7 +1009,6 @@ async def user_reset_link(
     request: Request,
     principal: Annotated[Principal, Depends(require_role("admin"))],
 ) -> Response:
-    del principal
     if request.query_params:
         raise api_error(400)
     body = await read_strict_body(request, ResetLinkRequest)
@@ -1017,24 +1016,30 @@ async def user_reset_link(
     user_id = int(request.path_params["user_id"])
     async with assist_connection(state.assist_pool) as conn, conn.transaction():
         cursor = await conn.execute(
-            "SELECT password_changed_at, password_hash FROM app_user WHERE id=%s FOR UPDATE",
+            "SELECT password_changed_at, password_hash, reset_epoch FROM app_user"
+            " WHERE id=%s FOR UPDATE",
             (user_id,),
         )
         row = await cursor.fetchone()
         if row is None:
             raise api_error(404)
+        # A link is invisible once issued, so the issuing session must
+        # still be live when it is minted: a request the guard accepted
+        # before `sessions revoke-all` or a revocation of this session
+        # committed mints nothing (S12-AUTH-02). User row, then session.
+        now = await lock_active_session(
+            conn, state.clock, principal.session_id, principal.csrf_hash
+        )
         if state.settings.public_origin is None:
             raise service_unavailable()
-        exp = (
-            reset_tokens.unix_micros(state.clock()) // 1_000_000
-            + body.expires_in_seconds
-        )
+        exp = reset_tokens.unix_micros(now) // 1_000_000 + body.expires_in_seconds
         token = reset_tokens.issue(
             _cursor_master(request),
             user_id,
             exp,
             reset_tokens.unix_micros(row[0]),
             row[1],
+            reset_epoch=row[2],
         )
     return UTF8JSONResponse(
         {

@@ -116,7 +116,7 @@ FOR SHARE OF s
 """
 
 _LOCK_SESSION = """
-SELECT s.revoked_at, u.is_active, s.idle_expires_at, s.expires_at
+SELECT s.revoked_at, u.is_active, s.idle_expires_at, s.expires_at, s.csrf_hash
 FROM session AS s
 JOIN app_user AS u ON u.id = s.user_id
 WHERE s.id = %(id)s
@@ -133,13 +133,22 @@ WHERE id = %(id)s
 """
 
 
-async def lock_active_session(conn, clock, session_id: int) -> datetime:
-    """Lock the session row, then read the clock; 401 unless still active."""
+async def lock_active_session(
+    conn, clock, session_id: int, csrf_hash: bytes | None = None
+) -> datetime:
+    """Lock the session row, then read the clock; 401 unless still active.
+
+    With `csrf_hash` (the one the CSRF stage accepted) the row must still
+    carry it, else 403 csrf: a rotation that committed after the CSRF stage
+    read the row would otherwise let the old token through (S12-AUTH-02).
+    """
     cursor = await conn.execute(_LOCK_SESSION, {"id": session_id})
     row = await cursor.fetchone()
     now: datetime = clock()
-    if row is None or not is_active(now, *row):
+    if row is None or not is_active(now, *row[:4]):
         raise api_error(401)
+    if csrf_hash is not None and not hmac.compare_digest(bytes(row[4]), csrf_hash):
+        raise csrf_rejected()
     return now
 
 
@@ -179,11 +188,22 @@ def _csrf_stage(request: Request, principal: Principal) -> None:
         raise csrf_rejected()
 
 
+def accepted_csrf(request: Request, principal: Principal) -> bytes | None:
+    """The CSRF hash a mutating request was accepted with, else None."""
+    return principal.csrf_hash if request.method in MUTATING_METHODS else None
+
+
 async def _refresh_idle(request: Request, principal: Principal) -> None:
+    # The guard's last step and the first under the session row lock: the
+    # session and CSRF stages decided on the row as read before it, so both
+    # decisions are repeated here (S12-AUTH-02).
     async with assist_connection(request.app.state.assist_pool) as conn:
         async with conn.transaction():
             now = await lock_active_session(
-                conn, request.app.state.clock, principal.session_id
+                conn,
+                request.app.state.clock,
+                principal.session_id,
+                accepted_csrf(request, principal),
             )
             await conn.execute(
                 _REFRESH_IDLE,

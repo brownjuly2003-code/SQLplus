@@ -45,6 +45,14 @@ session state пула, residual author risk wrappers остаётся.
 Решение, замер до/после и принятый residual risk — §5.1; проверки —
 `api/tests/test_auth_uniform_s12.py`.
 
+Срез S12-AUTH-02: idle refresh — последний шаг guard, под `FOR UPDATE`
+строки session — повторяет и проверку CSRF, поэтому ротация, закоммиченная
+во время запроса, отказывает старому token (`403 csrf`); деактивация и
+`sqlplus sessions revoke-all` поднимают новое поле `app_user.reset_epoch`,
+которое связывает MAC reset link, поэтому выданные до них ссылки не оживают
+после реактивации. Проверки — `api/tests/test_auth_races_s12.py`, residual
+окно принятого запроса — §5.2.
+
 Срез S12-TARGET-02 — `api/tests/test_target_side_effects_s12.py`:
 
 | Угроза | Контроль | Проверка |
@@ -225,7 +233,7 @@ SQLplus. Любой новый обход этих четырёх потоков
 | SI-13 | Cookie имеет exact attributes `HttpOnly; Secure; SameSite=Lax; Path=/`; auth responses и logs не содержат raw cookie вне `Set-Cookie` | HTTP middleware и log redaction | SEC-S2B-07 |
 | SI-14 | Connection secret и non-null `extension.auth_ref` хранятся только как exact versioned AES-256-GCM envelope; `env` хранит только exact `env_var` reference. Plaintext живёт только во время request/CLI processing; все формы write-only | DTO allowlists, model CHECK, AEAD с row-bound AAD | SEC-S2C-05, SEC-S10-04 |
 | SI-15 | `secrets rotate` работает offline под exclusive maintenance lock и атомарно перешифровывает все local envelopes с новыми nonces. Ошибка откатывает всё; key value не попадает в argv/output. Backup `assist` без соответствующего versioned keyring непригоден | CLI contract и restore rehearsal | SEC-S2C-06, SEC-S2C-08 |
-| SI-16 | Первый admin создаётся только `sqlplus admin create`; password reset token одноразовый; `sqlplus sessions revoke-all` доступен operator для incident response. Публичного HTTP bootstrap нет | CLI и отсутствие route | SEC-S2B-08 |
+| SI-16 | Первый admin создаётся только `sqlplus admin create`; password reset token одноразовый; `sqlplus sessions revoke-all` доступен operator для incident response и гасит все выданные reset links. Публичного HTTP bootstrap нет | CLI и отсутствие route | SEC-S2B-08 |
 | SI-17 | Structured logs используют allowlist и никогда не содержат passwords/hashes, session/CSRF/reset tokens, Cookie/authorization headers, secret/auth envelopes, key/env values, raw SQL, parameter values, result cells, NL question/answer или raw target errors. `run` хранит только `params_hash` | Shared logging/filter middleware и grep с уникальными sentinels | SEC-S2C-05, SEC-S3B-07, SEC-X1-03 |
 | SI-18 | Target не вызывается до commit `run=running`; недоступный `assist` даёт fail-closed 503. Run journal доступен только admin, кроме собственного `GET /runs/{trace_id}`; retention удаляет только terminal runs и expired sessions по контракту | Executor ordering, owner/admin guard, purge predicates | SEC-S3B-01, SEC-S10-02, SEC-S10-03 |
 | SI-19 | Production responses задают CSP без inline execution и HSTS; CI выполняет dependency/license audit и создаёт SBOM. Security headers не ослабляются для admin/author pages | HTTP/frontend config и CI gate | SEC-S6-04, SEC-S10-06 |
@@ -332,7 +340,28 @@ Successful login при предъявленной старой cookie снач�
 выдаёт независимые session и CSRF secrets. Password change отзывает все старые
 sessions и возвращает новую текущему browser; public reset отзывает все и не
 создаёт session. Role change/deactivation и `logout-all` отзывают все sessions;
-обычный logout — только текущую.
+обычный logout — только текущую. Reset link связана с `reset_epoch`:
+deactivation и `sqlplus sessions revoke-all` поднимают его, поэтому выданные
+до них ссылки не оживают после reactivation; смена роли ссылки не трогает.
+
+Session stage читает строку session под `FOR SHARE` и отпускает её до CSRF и
+role stages. Idle refresh — последний шаг принятого guard — снова берёт её
+`FOR UPDATE` и повторяет решение по строке под блокировкой: revoked session,
+inactive user или истёкший срок дают `401`, а у изменяющего запроса
+`csrf_hash`, отличный от принятого token, — `403 csrf`. Logout, logout-all,
+password change и выдача reset link повторяют ту же проверку под блокировкой
+в своей transaction (выдача — после блокировки строки user): выданная
+ссылка нигде не видна, поэтому запрос, принятый guard до commit
+`revoke-all` или отзыва этой session, ссылку не выпускает. Поэтому revocation или ротация CSRF, закоммиченная до этой
+блокировки, отказывает запросу (S12-AUTH-02).
+
+Residual окно: запрос, чей refresh завершился до commit revocation,
+дорабатывает от имени принятой identity — handler бизнес-операции, кроме
+перечисленных выше, строку session повторно не блокирует. Его результат
+(новый user, смена роли) виден в списке пользователей `/admin/users`, поэтому
+incident response после `revoke-all` его проверяет. Запрос упорядочен по
+последнему захвату строки session; окно ограничено временем handler, а долгие
+run/export streams — своими budgets и session при этом не продлевают.
 
 ### 5.3 CSRF и cookie
 
@@ -340,7 +369,11 @@ CSRF secret имеет не меньше 256 bits entropy, передаётся 
 `csrf_token` из auth response и `X-CSRF-Token` request header и сравнивается с
 `csrf_hash` именно найденной session. Token другой active session того же user
 не подходит. `GET /api/v1/auth/csrf` ротирует CSRF secret текущей session, не
-меняя cookie или её absolute expiry.
+меняя cookie или её absolute expiry. Ротация, закоммиченная после CSRF stage
+запроса, но до его idle refresh (у logout, logout-all, password change и
+выдачи reset link — до блокировки строки session в их transaction), даёт
+этому запросу `403 csrf`
+без отзыва session (S12-AUTH-02).
 
 `sqlplus_session` — host-only cookie: контракт не задаёт `Domain`, задаёт
 `Path=/`, `HttpOnly`, `Secure`, `SameSite=Lax`. Logout очищает cookie с теми же
@@ -692,7 +725,7 @@ security mechanism скрытым operational assumption или UI-only запр
 | ID | Проверить в S12 | Решение/gate |
 |---|---|---|
 | S12-AUTH-01 | Timing/user enumeration для unknown login, bad password и lock transition; distributed guessing и lockout DoS | Закрыт 2026-10-24: единый `401` без `423`, Argon2id без блокировки строки, ingress rate-limit обязателен; измеренный residual risk принят — §5.1 |
-| S12-AUTH-02 | Session/CSRF races: concurrent login, refresh, password/role change, logout-all; replay старых cookies/reset links | Ни одна отозванная identity не проходит guard после commit |
+| S12-AUTH-02 | Session/CSRF races: concurrent login, refresh, password/role change, logout-all; replay старых cookies/reset links | Закрыт 2026-10-24: ни одна отозванная identity и ни один ротированный CSRF token не проходят guard после commit — refresh и auth handlers повторяют решение под блокировкой строки session; deactivation и `revoke-all` гасят reset links (`reset_epoch`); residual окно принятого запроса — §5.2 |
 | S12-TARGET-01 | Production TLS identity: `sslmode`, CA/hostname, DNS и credential rotation | Определить обязательный remote-target profile; `prefer` не может считаться verified |
 | S12-TARGET-02 | Реальные side effects доступных functions: `dblink`, large objects, `pg_notify`, FDW, untrusted extensions, SECURITY DEFINER/search_path | Закрытый deny/grant corpus по поддерживаемому PostgreSQL 16 и документированный residual author risk |
 | S12-TARGET-03 | Grant audit TOCTOU после изменения grants и pool reuse | Определить refresh/alert/block policy и доказать generation invalidation |

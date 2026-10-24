@@ -13,8 +13,14 @@ Admin SHALL видеть список пользователей с фильтр
 подписанной keyset pagination по lower(login), user_id. Создание SHALL применять
 общую password policy и case-insensitive uniqueness login. PATCH SHALL принимать
 только display_name/role/is_active; изменение роли или деактивация атомарно
-отзывают все сессии. Reactivation не восстанавливает отозванные сессии.
+отзывают все сессии, а деактивация ещё и гасит выданные reset links
+(`reset_epoch`, S12-AUTH-02). Reactivation не восстанавливает отозванные
+сессии и ссылки.
 Reset link SHALL использовать configured public origin и текущий password state;
+выдача SHALL после блокировки строки user повторно блокировать и проверять
+session admin (активность и CSRF), так что запрос, принятый guard до commit
+`sqlplus sessions revoke-all` или отзыва этой session, даёт HTTP 401 и ссылку
+не выпускает (S12-AUTH-02);
 пароль, hash и token не попадают в список, логи, URL экрана или browser cache.
 
 ### Scenario: S10-ACCEPTANCE-01 — первый запуск после отказа расширения
@@ -42,6 +48,14 @@ Reset link SHALL использовать configured public origin и текущ
 - **THEN** первый reset даёт 204 и отзывает сессии, повтор даёт 400; UI показывает
   ссылку только в текущем диалоге, очищает её при закрытии и temporary password
   после ответа; viewer/author не получают admin data или menu
+
+### Scenario: S12-AUTH-02 — выдача ссылки после revoke-all ничего не выпускает
+- **GIVEN** admin `POST /api/v1/admin/users/{user_id}/reset-link` прошёл guard и
+  задержан перед своей transaction
+- **WHEN** выполняют `sqlplus sessions revoke-all` либо другой admin деактивирует
+  выдающего, затем запрос отпускают; контроль — без отзыва
+- **THEN** запрос даёт HTTP 401 и `error_class=unauthenticated`, ссылки нет;
+  контроль даёт HTTP 201, и его ссылка сбрасывает пароль (HTTP 204)
 
 ## Requirement: управление подключениями без раскрытия секрета
 Admin SHALL управлять подключениями через `/admin/connections`: фильтры,

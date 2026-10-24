@@ -33,6 +33,12 @@ _SET_ACTIVE = """
 UPDATE app_user SET is_active = %(active)s WHERE id = %(id)s
 """
 
+# The reset MAC binds reset_epoch, so the links issued before a deactivation
+# stay dead after a reactivation (S12-AUTH-02).
+_RETIRE_RESET_LINKS = """
+UPDATE app_user SET reset_epoch = reset_epoch + 1 WHERE id = %(id)s
+"""
+
 
 async def change_user(
     pool,
@@ -46,8 +52,9 @@ async def change_user(
     """Change role/activity and revoke the sessions the change invalidates.
 
     A role change and a deactivation revoke all of the user's sessions in
-    the same transaction; a reactivation revokes nothing and revives
-    nothing; an unchanged value is a no-op without revocation.
+    the same transaction, and a deactivation also retires the user's reset
+    links; a reactivation revokes nothing and revives nothing; an unchanged
+    value is a no-op without revocation.
     """
     async with assist_connection(pool) as conn, conn.transaction():
         cursor = await conn.execute(_SELECT_USER, {"id": user_id})
@@ -70,6 +77,8 @@ async def change_user(
             )
         if role_changed or deactivating:
             await revoke_user_sessions(conn, user_id, now)
+        if deactivating:
+            await conn.execute(_RETIRE_RESET_LINKS, {"id": user_id})
         cursor = await conn.execute(
             f"SELECT {USER_SELECT} FROM app_user WHERE id = %(id)s",
             {"id": user_id},

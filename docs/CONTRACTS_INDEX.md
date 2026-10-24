@@ -33,7 +33,7 @@ ARCHITECTURE задаёт границы решения, plan.md — очере�
 
 | Сущность | Все хранимые поля |
 |---|---|
-| `app_user` | `id`, `login`, `display_name`, `role`, `password_hash`, `password_changed_at`, `is_active`, `failed_attempts`, `locked_until`, `created_at` |
+| `app_user` | `id`, `login`, `display_name`, `role`, `password_hash`, `password_changed_at`, `is_active`, `failed_attempts`, `locked_until`, `reset_epoch`, `created_at` |
 | `session` | `id`, `user_id`, `token_hash`, `csrf_hash`, `created_at`, `last_seen_at`, `expires_at`, `idle_expires_at`, `revoked_at`, `ip`, `user_agent` |
 | `connection` | `id`, `name`, `host`, `port`, `dbname`, `username`, `sslmode`, `secret_provider`, `secret_payload`, `default_budget`, `max_concurrency`, `is_active`, `grant_audit` |
 | `connection_acl` | `id`, `connection_id`, `role`, `user_id`, `can_use` |

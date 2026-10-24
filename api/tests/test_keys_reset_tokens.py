@@ -99,11 +99,13 @@ def test_lifetime_constants_match_the_contract() -> None:
     assert reset_tokens.MAX_LIFETIME_S == 86400
 
 
-def valid_token(user_id: int = 7, lifetime_s: int = 900) -> str:
+def valid_token(user_id: int = 7, lifetime_s: int = 900, epoch: int = 0) -> str:
     master = decode_master_key(VALID_KEY)
     assert master is not None
     exp = reset_tokens.unix_micros(T0) // 1_000_000 + lifetime_s
-    return reset_tokens.issue(master, user_id, exp, reset_tokens.unix_micros(PCA), HASH)
+    return reset_tokens.issue(
+        master, user_id, exp, reset_tokens.unix_micros(PCA), HASH, reset_epoch=epoch
+    )
 
 
 def test_issue_then_parse_round_trip() -> None:
@@ -167,12 +169,12 @@ def test_canonical_decimals_parse() -> None:
 # --- Verify: expiry, MAC, current password_changed_at ------------------------
 
 
-def _verify(token: str, *, now=T0, pca=PCA, key=VALID_KEY, hash_=HASH) -> bool:
+def _verify(token: str, *, now=T0, pca=PCA, key=VALID_KEY, hash_=HASH, epoch=0) -> bool:
     master = decode_master_key(key)
     assert master is not None
     parsed = reset_tokens.parse(token)
     assert parsed is not None
-    return reset_tokens.verify(master, parsed, now, pca, hash_)
+    return reset_tokens.verify(master, parsed, now, pca, hash_, reset_epoch=epoch)
 
 
 def test_verify_accepts_issued_token_before_expiry() -> None:
@@ -199,19 +201,38 @@ def test_verify_rejects_same_timestamp_with_other_hash() -> None:
     assert not _verify(valid_token(), hash_=other)
 
 
-def test_mac_message_binds_hex_sha256_of_hash() -> None:
-    # The documented message, recomputed independently of the module.
+def _documented_mac(user_id: str, exp: str, suffix: str, version: str = "v2") -> str:
     master = decode_master_key(VALID_KEY)
     assert master is not None
-    token = valid_token()
-    user_id, exp, mac = token.split(".")
     hash_hex = hashlib.sha256(HASH.encode("utf-8")).hexdigest()
     message = (
-        f"sqlplus:v1:reset:{user_id}:{exp}:{reset_tokens.unix_micros(PCA)}:{hash_hex}"
+        f"sqlplus:{version}:reset:{user_id}:{exp}:{reset_tokens.unix_micros(PCA)}"
+        f":{hash_hex}{suffix}"
     )
     key = hkdf_sha256(master, b"sqlplus:v1:reset-token")
     digest = hmac.new(key, message.encode(), hashlib.sha256).digest()
-    assert base64.urlsafe_b64encode(digest).rstrip(b"=").decode() == mac
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+
+
+def test_mac_message_binds_hex_sha256_of_hash_and_epoch() -> None:
+    # The documented message, recomputed independently of the module.
+    user_id, exp, mac = valid_token(epoch=3).split(".")
+    assert _documented_mac(user_id, exp, ":3") == mac
+
+
+def test_verify_rejects_another_reset_epoch() -> None:
+    # S12-AUTH-02: a deactivation or a revoke-all raises the epoch, and the
+    # links of the earlier generation die.
+    assert _verify(valid_token(epoch=2), epoch=2)
+    assert not _verify(valid_token(epoch=2), epoch=3)
+    assert not _verify(valid_token(), epoch=1)
+
+
+def test_verify_rejects_a_v1_link() -> None:
+    # A link minted before S12-AUTH-02 had no epoch in its message.
+    user_id, exp, _mac = valid_token().split(".")
+    old = f"{user_id}.{exp}.{_documented_mac(user_id, exp, '', version='v1')}"
+    assert not _verify(old)
 
 
 def test_verify_rejects_other_key_user_and_tampered_mac() -> None:

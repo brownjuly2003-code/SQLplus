@@ -2,15 +2,17 @@
 
 Token: `<user_id>.<exp>.<mac>` where `exp` is Unix seconds and `mac` is the
 unpadded base64url HMAC-SHA256 of
-`sqlplus:v1:reset:<user_id>:<exp>:<password_changed_at microseconds>:<hash hex>`
+`sqlplus:v2:reset:<user_id>:<exp>:<password_changed_at microseconds>:<hash hex>:<reset_epoch>`
 under `K_reset = HKDF-SHA256(master key, info=sqlplus:v1:reset-token)`, where
 `<hash hex>` is the lower-case hex SHA-256 of the UTF-8 `password_hash`
-(decision D13). Neither `password_changed_at` nor the hash is in the token:
-verification recomputes the MAC from the current row, so a successful reset or
-password change invalidates every earlier link without a new control-plane
-table. Every password write stores a fresh-salted Argon2id hash, so this holds
-even when two writes read the same clock value. The hash never leaves the
-process.
+(decision D13). Neither `password_changed_at`, the hash nor `reset_epoch` is in
+the token: verification recomputes the MAC from the current row, so a
+successful reset or password change invalidates every earlier link without a
+new control-plane table. Every password write stores a fresh-salted Argon2id
+hash, so this holds even when two writes read the same clock value. A
+deactivation and `sqlplus sessions revoke-all` raise `reset_epoch`, so their
+earlier links stay dead after a reactivation (S12-AUTH-02; v1 messages had no
+epoch). The hash never leaves the process.
 
 The decimals are canonical (no leading zero), so one token has one spelling.
 """
@@ -27,7 +29,7 @@ from datetime import datetime, timezone
 from sqlplus.keys import hkdf_sha256
 
 RESET_INFO = b"sqlplus:v1:reset-token"
-MAC_MESSAGE_PREFIX = "sqlplus:v1:reset"
+MAC_MESSAGE_PREFIX = "sqlplus:v2:reset"
 # A decimal user_id is at most 19 digits, a Unix-seconds `exp` at most 12;
 # with the separators and the 43-character MAC anything longer is malformed
 # before any HMAC work.
@@ -69,22 +71,39 @@ def parse(token: str) -> ResetToken | None:
 
 
 def _mac(
-    key: bytes, user_id: int, exp_unix: int, pca_micros: int, password_hash: str
+    key: bytes,
+    user_id: int,
+    exp_unix: int,
+    pca_micros: int,
+    password_hash: str,
+    reset_epoch: int,
 ) -> str:
     hash_hex = hashlib.sha256(password_hash.encode("utf-8")).hexdigest()
     message = (
         f"{MAC_MESSAGE_PREFIX}:{user_id}:{exp_unix}:{pca_micros}:{hash_hex}"
+        f":{reset_epoch}"
     ).encode("ascii")
     digest = hmac.new(key, message, hashlib.sha256).digest()
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
 def issue(
-    master: bytes, user_id: int, exp_unix: int, pca_micros: int, password_hash: str
+    master: bytes,
+    user_id: int,
+    exp_unix: int,
+    pca_micros: int,
+    password_hash: str,
+    *,
+    reset_epoch: int,
 ) -> str:
     """A token for the row as it stands now; the MAC key is HKDF-derived."""
     mac = _mac(
-        hkdf_sha256(master, RESET_INFO), user_id, exp_unix, pca_micros, password_hash
+        hkdf_sha256(master, RESET_INFO),
+        user_id,
+        exp_unix,
+        pca_micros,
+        password_hash,
+        reset_epoch,
     )
     return f"{user_id}.{exp_unix}.{mac}"
 
@@ -95,6 +114,8 @@ def verify(
     now: datetime,
     password_changed_at: datetime,
     password_hash: str,
+    *,
+    reset_epoch: int,
 ) -> bool:
     """Expiry against `now` and the MAC over the row's current state.
 
@@ -110,5 +131,6 @@ def verify(
         token.exp_unix,
         unix_micros(password_changed_at),
         password_hash,
+        reset_epoch,
     )
     return hmac.compare_digest(expected, token.mac)

@@ -75,6 +75,13 @@ Guard выполняется строго в порядке:
 4. resource ACL и затем `connection_acl`, если они нужны.
 
 Отсутствующий для endpoint этап пропускается без перестановки остальных.
+Этапы 1–2 читают строку session без блокировки; последний шаг принятого
+guard — продление idle expiry под `FOR UPDATE` этой строки — повторяет оба
+решения: revoke, deactivation или ротация CSRF, закоммиченные раньше этой
+блокировки, дают `401 unauthenticated` либо `403 csrf`. Logout, logout-all,
+password change и выдача reset link повторяют их ещё раз под блокировкой в
+своей transaction. Остальной запрос, принятый guard до такого commit,
+завершается от имени принятой identity (S12-AUTH-02, `SECURITY.md` §5.2).
 Role `admin` открывает `/admin/*`, но не обходит `report_acl` или
 `connection_acl` при работе с отчётами. Отказ role/ACL возвращает
 `403 denied` без target data.
@@ -926,19 +933,22 @@ name или extension `auth_ref`.
 
 `PatchUserRequest` допускает только optional `display_name`, `role`,
 `is_active`; должен присутствовать хотя бы один field. Role change и
-deactivation revoke все sessions user в той же transaction. Reactivation не
-восстанавливает revoked sessions.
+deactivation revoke все sessions user в той же transaction; deactivation
+также поднимает `reset_epoch` user, поэтому выданные до неё reset links не
+оживают. Reactivation не восстанавливает revoked sessions и старые links
+(S12-AUTH-02).
 
 `ResetLinkRequest` содержит optional `expires_in_seconds: integer` (default
 900, range 60..86400). `ResetLink` содержит обязательные `reset_url` и
 `expires_at`; bearer token появляется только в этом response, хранится как
 signed value и запрещён в logs. Token связывает `user_id`, expiry, текущее
-`password_changed_at` и текущий password hash (MAC покрывает lower-case hex
-SHA-256 от hash; сам hash не покидает сервер); успешный reset и смена пароля
-атомарно записывают новый `password_changed_at` и новый Argon2id hash со
-свежей salt, поэтому повтор и все ранее выпущенные links становятся
-невалидны — даже если обе записи прочитали одно значение часов — без новой
-control-plane таблицы.
+`password_changed_at`, текущий password hash (MAC покрывает lower-case hex
+SHA-256 от hash; сам hash не покидает сервер) и текущий `reset_epoch`,
+который поднимают deactivation и `sqlplus sessions revoke-all`; успешный
+reset и смена пароля атомарно записывают новый `password_changed_at` и новый
+Argon2id hash со свежей salt, поэтому повтор и все ранее выпущенные links
+становятся невалидны — даже если обе записи прочитали одно значение часов —
+без новой control-plane таблицы.
 `reset_url` — configured public origin + `/login#reset_token=<URL-encoded token>`.
 Browser потребляет fragment по SCREENS §3 и не отправляет его в GET/logs.
 
@@ -987,7 +997,9 @@ UTF-8; нарушение — ненулевой exit с одной строко
 - `sqlplus sessions revoke-all` — в одной transaction блокирует все строки
   `app_user` (`FOR UPDATE ORDER BY id`), затем отзывает каждую session с
   `revoked_at IS NULL`, включая истёкшие, с `revoked_at =
-  greatest(now, created_at)`, и печатает только число отозванных rows.
+  greatest(now, created_at)`, в той же transaction поднимает `reset_epoch`
+  каждого user, гася все выданные reset links (S12-AUTH-02), и печатает
+  только число отозванных sessions.
 
 Недоступная `assist` DB (сбой подключения) — одна строка stderr о
 недоступности базы без DSN, host и текста driver; любая другая ошибка

@@ -364,14 +364,14 @@ def _admin_reset_link(args: argparse.Namespace) -> int:
         raise CliError("admin reset-link: SQLPLUS_SECRET_KEY is malformed")
     with _connect(settings, "admin reset-link") as conn:
         row = conn.execute(
-            "SELECT id, password_changed_at, password_hash FROM app_user"
-            " WHERE lower(login) = lower(%(login)s)",
+            "SELECT id, password_changed_at, password_hash, reset_epoch"
+            " FROM app_user WHERE lower(login) = lower(%(login)s)",
             {"login": args.login},
         ).fetchone()
     if row is None:
         raise CliError("admin reset-link: unknown login")
     # The hash is bound into the MAC (decision D13) and never leaves here.
-    user_id, password_changed_at, password_hash = row
+    user_id, password_changed_at, password_hash, reset_epoch = row
     now = utc_now()
     exp_unix = reset_tokens.unix_micros(now) // 1_000_000 + lifetime
     token = reset_tokens.issue(
@@ -380,6 +380,7 @@ def _admin_reset_link(args: argparse.Namespace) -> int:
         exp_unix,
         reset_tokens.unix_micros(password_changed_at),
         password_hash,
+        reset_epoch=reset_epoch,
     )
     # The printed expiry is the token's own deadline, not a second reading.
     expires_at = datetime.fromtimestamp(exp_unix, tz=timezone.utc)
@@ -396,11 +397,15 @@ def _sessions_revoke_all(args: argparse.Namespace) -> int:
     the session rows, so a concurrent password change, reset or logout-all
     cannot deadlock with the bulk update. `greatest(now, created_at)` keeps
     session_time_order_ck when this host's clock is behind the API host's.
+    Raising every `reset_epoch` retires the outstanding reset links too: a
+    link minted through a compromised session must not outlive the incident
+    response (S12-AUTH-02). The output stays the revoked session count.
     """
     settings = load_settings()
     with _connect(settings, "sessions revoke-all") as conn:
         with conn.transaction():
             conn.execute("SELECT id FROM app_user ORDER BY id FOR UPDATE")
+            conn.execute("UPDATE app_user SET reset_epoch = reset_epoch + 1")
             revoked = conn.execute(
                 "UPDATE session SET revoked_at = greatest(%(now)s, created_at)"
                 " WHERE revoked_at IS NULL",

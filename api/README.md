@@ -63,9 +63,11 @@ The same check with `--locked` is what the repository gate runs.
 
 ## Migrations
 
-Alembic revision `0001` is a static copy of the executable SQL in
-`docs/DATA_MODEL.md` and ships inside the `sqlplus` wheel. It does not read
-that document at runtime. `env.py` takes the URL from `SQLPLUS_DATABASE_URL`
+Alembic revision `0001` is a frozen copy of the executable SQL that
+`docs/DATA_MODEL.md` had in S2a; `0002` adds `app_user.reset_epoch`
+(S12-AUTH-02). The document shows the schema at head, the revisions ship
+inside the `sqlplus` wheel and none reads that document at runtime;
+`tests/test_migrations.py` compares the head catalog with its DDL. `env.py` takes the URL from `SQLPLUS_DATABASE_URL`
 (never from `alembic.ini`, never logged) and uses psycopg 3.
 
 From the repository root, with `SQLPLUS_DATABASE_URL` set to the `assist`
@@ -76,8 +78,8 @@ uv run --directory api --frozen alembic upgrade head
 uv run --directory api --frozen alembic downgrade base
 ```
 
-`downgrade base` drops every object created by `0001` (tables, functions,
-triggers, types, sequences) and leaves `alembic_version`.
+`downgrade base` drops every object created by `0002` and `0001` (tables,
+functions, triggers, types, sequences) and leaves `alembic_version`.
 
 ## Test
 
@@ -254,8 +256,9 @@ Implemented rows: `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`,
   signed keyset cursors; login uniqueness is case-insensitive. Creation uses
   the shared 15..1024-character password policy. Reset links use
   `SQLPLUS_PUBLIC_ORIGIN`, a fragment token and a 60..86400-second lifetime
-  (default 900); changing the password invalidates the link. Coverage:
-  `tests/test_admin_users_s10.py`.
+  (default 900); changing the password or deactivating the user
+  invalidates the link, and a reactivation does not revive it. Coverage:
+  `tests/test_admin_users_s10.py`, `tests/test_auth_races_s12.py`.
 - Every auth timestamp comes from `app.state.clock` (UTC); tests replace
   the clock and `app.state.passwords`, never through the environment.
   Lock-then-clock: the clock is read only after the row is locked
@@ -263,12 +266,20 @@ Implemented rows: `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`,
   refresh, CSRF rotation and logout, `FOR UPDATE` of the user row in login,
   logout-all, password change and `change_user`), and the decision is
   taken in that same transaction. Lock order is the user row first, then
-  session rows.
+  session rows. The idle refresh of a mutating request, logout,
+  logout-all, password change and the reset-link issue also compare the
+  row's `csrf_hash` with the accepted token under that lock, so a rotation
+  that committed after the CSRF stage read the row is 403 `csrf`; the
+  reset-link issue re-locks the admin session after the user row, so a
+  request accepted before `sessions revoke-all` mints no link
+  (S12-AUTH-02).
 - Password reset (`sqlplus.reset_tokens`): token `<user_id>.<exp>.<mac>`,
   canonical decimals, HMAC-SHA256 under a key derived with
   `sqlplus.keys.hkdf_sha256` (RFC 5869). The MAC binds the current
-  `password_changed_at` and the SHA-256 of the current password hash, so a
-  reset or password change kills every earlier link. The endpoint is
+  `password_changed_at`, the SHA-256 of the current password hash and
+  `reset_epoch`, so a reset or password change kills every earlier link,
+  and so do a deactivation and `sessions revoke-all`, which raise the
+  epoch. The endpoint is
   public, answers one 400 `auth.reset_token_invalid` for every token
   failure, applies the password policy only to an accepted token, revokes
   every session of the user and answers 204 without a session.
@@ -302,8 +313,9 @@ encodable as UTF-8). No password, hash, token, key or DSN is ever printed.
   `expires_at` (RFC 3339). The link is the intended output; keep it out of
   logs.
 - `sqlplus sessions revoke-all` — locks every user row, revokes every
-  session with `revoked_at IS NULL` (expired ones included) and prints only
-  the number of rows revoked.
+  session with `revoked_at IS NULL` (expired ones included), raises every
+  `reset_epoch` in the same transaction, which kills every outstanding
+  reset link, and prints only the number of sessions revoked.
 - `sqlplus secrets rotate --new-key-version N --new-key-env ENV_NAME` —
   re-encrypts every local secret envelope (`connection` with
   `secret_provider = 'local_aead'`, non-null `extension.auth_ref`) from the

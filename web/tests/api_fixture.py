@@ -60,13 +60,20 @@ def seed(url: str, master: bytes) -> None:
             row = conn.execute(
                 "INSERT INTO app_user (login, display_name, role, password_hash) "
                 "VALUES (%s, %s, 'viewer', %s) "
-                "RETURNING id, password_changed_at, password_hash",
+                "RETURNING id, password_changed_at, password_hash, reset_epoch",
                 (f"acc_reset_{name}", f"Reset {name}", passwords.hash(PASSWORD)),
             ).fetchone()
             assert row is not None
             expiry = int(datetime.now(timezone.utc).timestamp())
             expiry += -60 if name == "expired" else 3600
-            token = issue(master, row[0], expiry, unix_micros(row[1]), row[2])
+            token = issue(
+                master,
+                row[0],
+                expiry,
+                unix_micros(row[1]),
+                row[2],
+                reset_epoch=row[3],
+            )
             links[name] = f"/login#reset_token={token}"
         RESET_LINKS.parent.mkdir(parents=True, exist_ok=True)
         RESET_LINKS.write_text(json.dumps(links), encoding="utf-8", newline="\n")

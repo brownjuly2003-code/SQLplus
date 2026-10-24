@@ -62,6 +62,12 @@ def hash_of(url: str, user_id: int) -> str:
     )[0][0]
 
 
+def epoch_of(url: str, user_id: int) -> int:
+    return base.fetch(
+        url, "SELECT reset_epoch FROM app_user WHERE id = %s", (user_id,)
+    )[0][0]
+
+
 def user_row(url: str, user_id: int) -> tuple:
     return base.fetch(
         url,
@@ -89,6 +95,7 @@ def mint(
         exp_unix,
         reset_tokens.unix_micros(pca),
         hash_of(url, user_id),
+        reset_epoch=epoch_of(url, user_id),
     )
 
 
@@ -463,7 +470,12 @@ def test_cli_reset_link_prints_only_url_and_expiry(
         f"{expires_datetime.microsecond:06d}Z"
     )
     assert reset_tokens.verify(
-        MASTER, parsed, clock.now, pca_of(db_url, user_id), hash_of(db_url, user_id)
+        MASTER,
+        parsed,
+        clock.now,
+        pca_of(db_url, user_id),
+        hash_of(db_url, user_id),
+        reset_epoch=epoch_of(db_url, user_id),
     )
 
     # The printed link resets the password over HTTP.

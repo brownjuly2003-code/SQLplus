@@ -1,8 +1,10 @@
 # SQLplus v1 — модель данных control plane
 
-Статус: контракт S1a1 для PostgreSQL 16. Это источник истины для первой
-миграции S2a; сам файл миграцией не является. Исполняемые блоки идут в порядке
-зависимостей и проверяются командой:
+Статус: контракт S1a1 для PostgreSQL 16. Это источник истины схемы на Alembic
+head; сам файл миграцией не является. Ревизия `0001` — неизменяемый снимок
+S2a, `0002` добавляет `app_user.reset_epoch` (S12-AUTH-02); совпадение head с
+этим DDL проверяет `api/tests/test_migrations.py`. Исполняемые блоки идут в
+порядке зависимостей и проверяются командой:
 
     python tools/ddl_check.py docs/DATA_MODEL.md
 
@@ -99,6 +101,7 @@ CREATE TABLE app_user (
     is_active boolean NOT NULL DEFAULT true,
     failed_attempts integer NOT NULL DEFAULT 0,
     locked_until timestamptz,
+    reset_epoch integer NOT NULL DEFAULT 0,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     CONSTRAINT app_user_login_shape_ck
         CHECK (
@@ -114,7 +117,9 @@ CREATE TABLE app_user (
     CONSTRAINT app_user_failed_attempts_ck
         CHECK (failed_attempts >= 0),
     CONSTRAINT app_user_locked_until_ck
-        CHECK (locked_until IS NULL OR locked_until >= created_at)
+        CHECK (locked_until IS NULL OR locked_until >= created_at),
+    CONSTRAINT app_user_reset_epoch_ck
+        CHECK (reset_epoch >= 0)
 );
 
 CREATE UNIQUE INDEX app_user_login_ci_uq
@@ -1647,6 +1652,9 @@ AES-256-GCM key не равен master key: K_env = HKDF-SHA256(master, info
 SQLPLUS_SECRET_KEY, его версия — SQLPLUS_SECRET_KEY_VERSION (по умолчанию 1);
 key_version envelope равен этой версии. Reset-token key выводится из того же
 master с другим info, поэтому смена master инвалидирует и выданные reset links.
+MAC ссылки связывает и `app_user.reset_epoch`: деактивация пользователя и
+`sqlplus sessions revoke-all` увеличивают его, поэтому ссылка, выданная до
+них, не оживает после реактивации (S12-AUTH-02).
 
 secret_payload и auth_ref write-only на уровне API DTO, structured logging и
 экспорта; ни masked ciphertext, ни env_var не возвращаются. Доступ DBA к
@@ -1720,6 +1728,7 @@ WHERE s.id = doomed.id;
 |---|---|---|
 | app_user.role только admin/author/viewer; login уникален без учёта регистра | CHECK + unique lower(login) | S2b: неизвестная роль и дубликат регистра отклонены |
 | Пять ошибок блокируют на 15 минут; password/role change отзывает sessions | application transaction; поля failed_attempts/locked_until/revoked_at | S2b: шестая попытка не проверяет password и даёт тот же 401 (S12-AUTH-01; до S12 — 423), смена пароля инвалидирует другие session |
+| Reset link, выданная до деактивации или `sessions revoke-all`, не оживает; reset_epoch не отрицателен | reset_epoch в MAC + CHECK; application transaction | sql-test ниже; S12-AUTH-02: реактивация не возвращает ссылку, revoke-all гасит все |
 | В базе только 32-byte token_hash/csrf_hash, idle и absolute expiry согласованы | CHECK/UNIQUE; application guard | S2b: fixation, чужой CSRF, expired/revoked cookie |
 | connection secret имеет ровно AEAD envelope либо env_var и write-only | CHECK + API/logging policy | S2c: malformed envelope; grep ответов и логов |
 | connection grants и max_concurrency хранятся на самой зоне данных | CHECK + application grant audit/semaphore | S2c: northwind_ro audit; S13: очередь |
@@ -2306,6 +2315,11 @@ WHERE trace_id = '00000000-0000-0000-0000-000000000002';
 7. Для optimistic race preview добавлен error_class=draft_conflict. Run уже
    создан до target descriptor, а terminal failed обязан иметь класс; этот
    outcome отличает HTTP 409 до streaming header от schema_drift цели.
+8. В app_user добавлен reset_epoch (ревизия 0002, S12-AUTH-02). Reset MAC
+   связывает пароль и его время смены, но не деактивацию: без поколения
+   ссылка, выданная до деактивации, снова работала бы после реактивации, а
+   `sessions revoke-all` не гасил бы ссылки, выпущенные через
+   скомпрометированную admin session.
 
 Новых таблиц относительно списка §3 нет. Остальные дополнительные id,
 ограничения и индексы — физическая реализация перечисленных сущностей, а не
@@ -2389,4 +2403,14 @@ INSERT INTO extension (kind, name, base_url, auth_ref)
 VALUES ('nl', 'secret_control', 'https://example.invalid', '{"key_version":1,"nonce":"n","ciphertext":"c","tag":"t"}');
 -- reject:
 UPDATE extension SET auth_ref = '{"key_version":"1","nonce":"n","ciphertext":"c","tag":"t"}'::jsonb WHERE name = 'secret_control';
+```
+
+### S12-AUTH-02: reset_epoch не бывает отрицательным
+
+```sql-test
+-- expect: app_user_reset_epoch_ck
+INSERT INTO app_user (login, display_name, role, password_hash)
+VALUES ('reset_epoch_floor', 'Fixture', 'viewer', '$argon2id$fixture');
+-- reject:
+UPDATE app_user SET reset_epoch = -1 WHERE login = 'reset_epoch_floor';
 ```

@@ -318,7 +318,10 @@ async def logout(
     state = request.app.state
     async with assist_connection(state.assist_pool) as conn:
         async with conn.transaction():
-            now = await lock_active_session(conn, state.clock, principal.session_id)
+            # The CSRF hash too: a rotation after the guard decides here.
+            now = await lock_active_session(
+                conn, state.clock, principal.session_id, principal.csrf_hash
+            )
             await conn.execute(
                 _REVOKE_SESSION, {"id": principal.session_id, "now": now}
             )
@@ -335,7 +338,9 @@ async def logout_all(
             # Same lock order as login (user row, then session rows), so a
             # concurrent login cannot outlive this revocation.
             await lock_user_row(conn, principal.user_id)
-            now = await lock_active_session(conn, state.clock, principal.session_id)
+            now = await lock_active_session(
+                conn, state.clock, principal.session_id, principal.csrf_hash
+            )
             await revoke_user_sessions(conn, principal.user_id, now)
     return _cleared_204()
 
@@ -360,9 +365,10 @@ async def change_password(
             # session inside it (F-S2b2-7), so a logout/logout-all that
             # commits in between fails this request instead of being
             # overtaken by a reissued session. The row stays locked until
-            # commit and its clock reading covers every write below.
+            # commit and its clock reading covers every write below. The CSRF
+            # hash is checked again under that lock (S12-AUTH-02).
             now: datetime = await lock_active_session(
-                conn, state.clock, principal.session_id
+                conn, state.clock, principal.session_id, principal.csrf_hash
             )
             if len(body.current_password) > MAX_PASSWORD_CHARS:
                 # Beyond D5's maximum the value can never be the stored
@@ -390,7 +396,7 @@ async def change_password(
 
 
 _RESET_LOCK_USER = """
-SELECT is_active, password_changed_at, password_hash FROM app_user
+SELECT is_active, password_changed_at, password_hash, reset_epoch FROM app_user
 WHERE id = %(id)s FOR UPDATE
 """
 
@@ -427,12 +433,15 @@ async def reset_password(request: Request) -> Response:
             cursor = await conn.execute(_RESET_LOCK_USER, {"id": token.user_id})
             row = await cursor.fetchone()
             # Lock-then-clock: expiry is compared with this reading, in the
-            # same transaction that holds the row lock.
+            # same transaction that holds the row lock. reset_epoch retires
+            # the links issued before a deactivation or a revoke-all.
             now: datetime = state.clock()
             if (
                 row is None
                 or not row[0]
-                or not reset_tokens.verify(master, token, now, row[1], row[2])
+                or not reset_tokens.verify(
+                    master, token, now, row[1], row[2], reset_epoch=row[3]
+                )
             ):
                 raise ApiError(*RESET_TOKEN_INVALID)
             # A policy violation changes nothing and leaves the link usable.
