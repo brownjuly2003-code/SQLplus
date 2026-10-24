@@ -24,6 +24,8 @@ const messages: Record<string, string> = {
   'auth.reset_token_invalid':
     'Ссылка недействительна или срок её действия истёк.',
   'request.invalid': 'Запрос содержит неверные данные.',
+  'connection.tls_required':
+    'Для удалённого сервера выберите режим SSL verify-full: только он проверяет сертификат и имя сервера.',
   'draft.conflict':
     'Черновик изменён в другой сессии. Перезагрузите его перед сохранением.',
   'seal.sort_contract_required':

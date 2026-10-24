@@ -288,6 +288,8 @@ def test_secret_providers_fail_before_target_connect(
     counter = targets.TargetConnectCounter()
     env_name = "S2C2_ENV_SECRET_SENTINEL"
     row = _row(keyring, "unused", host="s2c2-host-sentinel.invalid")
+    # A remote host passes the S12-TARGET-01 check only with verify-full.
+    row["sslmode"] = "verify-full"
     row["secret_provider"] = "env"
     row["secret_payload"] = {"env_var": env_name}
     for value in (None, ""):

@@ -203,6 +203,42 @@ test('create conflict clears secret; connection failures remain errors', async (
   ).toHaveCount(0)
 })
 
+test('a remote host needs verify-full; a stored one is refused before connect', async ({
+  page,
+}) => {
+  await open(page)
+  await page
+    .getByRole('button', { name: 'Создать подключение', exact: true })
+    .click()
+  const dialog = page.getByRole('dialog')
+  for (const [label, value] of Object.entries({
+    Название: 's12_remote_tls',
+    Хост: 'db.example.test',
+    'База данных': 'northwind',
+    'Пользователь БД': 'reader',
+    'Пароль БД': 's12-tls-sentinel',
+  }))
+    await dialog.getByLabel(label, { exact: true }).fill(value)
+  const created = page.waitForResponse(
+    (r) =>
+      r.url().endsWith('/admin/connections') && r.request().method() === 'POST',
+  )
+  await dialog.getByRole('button', { name: 'Создать', exact: true }).click()
+  expect((await created).status()).toBe(400)
+  const tlsRequired = dialog.locator(
+    '[data-message-key="connection.tls_required"]',
+  )
+  await expect(tlsRequired).toContainText('verify-full')
+  await expect(dialog.getByLabel('Пароль БД', { exact: true })).toHaveValue('')
+  await dialog.getByRole('button', { name: 'Отмена', exact: true }).click()
+  // The fixture row is stored directly with a remote host and `prefer`.
+  await page.getByRole('button', { name: 'fixture', exact: true }).click()
+  const tested = page.waitForResponse((r) => r.url().endsWith('/test'))
+  await dialog.getByRole('button', { name: 'Проверить соединение' }).click()
+  expect((await tested).status()).toBe(503)
+  await expect(tlsRequired).toContainText('verify-full')
+})
+
 for (const user of ['acc_author', 'acc_viewer']) {
   test(`${user} cannot open connections`, async ({ page }) => {
     await login(page, user)

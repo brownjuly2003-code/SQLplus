@@ -717,6 +717,8 @@ def test_connection_ddl_text_boundaries_are_accepted(
     write = {
         **_connection(" " + "n" * 256 + " ", "boundary-password"),
         "host": " " + "h" * 255 + " ",
+        # Such a host is remote: S12-TARGET-01 admits it with verify-full only.
+        "sslmode": "verify-full",
         "dbname": " ",
         "username": " ",
     }

@@ -1023,7 +1023,7 @@ failed`, `sqlplus: secrets rotate failed`), тоже без текста driver.
 |---|---|---:|---|
 | `name`, `host`, `dbname`, `username` | string | да | Ограничения `DATA_MODEL.md` |
 | `port` | integer | нет | Default 5432, range 1..65535 |
-| `sslmode` | enum | нет | Default `prefer`; PostgreSQL values из модели |
+| `sslmode` | enum | нет | Default `prefer`; PostgreSQL values из модели; удалённому host — только `verify-full` (S12-TARGET-01) |
 | `secret_provider` | `local_aead|env` | да | Выбирает exact shape `secret` |
 | `secret` | object | да | `local_aead`: `{password: string}`; `env`: `{env_var: string}`; write-only |
 | `default_budget` | object | нет | Default `{}`, только более строгие values |
@@ -1036,6 +1036,22 @@ failed`, `sqlplus: secrets rotate failed`), тоже без текста driver.
 без другого — `invalid_request`. Должен присутствовать хотя бы один field.
 Connectivity/secret change инвалидирует старый target pool после возврата
 его leases и очищает stale `grant_audit`; audit запускается отдельным endpoint.
+
+**S12-TARGET-01 — TLS удалённого target.** Host локален, только если в нём нет
+запятой и он равен ровно `localhost`, является loopback IP literal или
+каталогом Unix socket (начинается с `/` или `@`); любой другой host удалённый
+и допускает только `sslmode=verify-full`. Create с удалённым host и другим
+`sslmode`, включая default `prefer`, — `400 invalid_request` с
+`details.message_key=connection.tls_required` до записи и target contact.
+PATCH, который пишет `host` или `sslmode`, проверяет пару, которая получится в
+строке, и при отказе (`400` с тем же key) строку не меняет; PATCH без этих
+полей пару не проверяет, поэтому строку, сохранённую до среза, можно
+переименовать или деактивировать. Test и grant audit такой строки — `503 connection` с
+`connection.tls_required` без открытия secret и без connect, run на ней —
+обычный `connection`. Сертификат проверяется по `SQLPLUS_TARGET_SSLROOTCERT`
+(`system` или PEM-файл CA, `api/README.md`), не по `PGSSLROOTCERT` или
+`~/.postgresql`; client certificate, GSS encryption, GSS/SSPI login и TLS
+ниже 1.2 не используются, и PG* переменные процесса этот profile не меняют.
 
 `ConnectionTest` содержит `ok=true`, `latency_ms`, `server_version`.
 Failure возвращает envelope, а не `ok=false`. `GrantAudit` содержит:

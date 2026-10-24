@@ -262,7 +262,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     silence_psycopg_loggers()
     settings: Settings = app.state.settings
     pool = create_assist_pool(settings)
-    target_pools = TargetPoolRegistry(Keyring.from_settings(settings))
+    target_pools = TargetPoolRegistry(
+        Keyring.from_settings(settings), sslrootcert=settings.target_sslrootcert
+    )
     app.state.assist_pool = pool
     app.state.target_pools = target_pools
     app.state.admission = AdmissionQueue()

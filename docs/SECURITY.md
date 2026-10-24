@@ -62,6 +62,26 @@ session state пула, residual author risk wrappers остаётся.
 | `pg_terminate_backend` сессии той же target role | AST-отказ | Preview на PostgreSQL 16: 422, сессия жива |
 | Target-side wrapper оставляет session state следующему lease | `DISCARD ALL` в reset callback pool | 7 preview на одном backend pid, lock снят после каждого |
 
+Срез S12-TARGET-01 — `api/tests/test_target_tls_s12.py`: удалённый target
+(не `localhost`, не loopback IP и не каталог Unix socket) сохраняется и
+подключается только с `sslmode=verify-full`; сервер проверяется по
+`SQLPLUS_TARGET_SSLROOTCERT` (`system` или PEM-файл CA), а TLS profile connect
+задан явно и не зависит от PG* переменных процесса. TLS-случаи проверены
+на wire double, который записывает полученный пароль.
+
+| Угроза | Контроль | Проверка |
+|---|---|---|
+| Удалённый target со слабым `sslmode` отдаёт пароль посреднику | Create и PATCH — `400 connection.tls_required`; строка, сохранённая до среза, отказывает до secret и DNS | 6 вариантов create, проверка пары в PATCH; test/audit — `503`, lease без connect |
+| Сертификат чужого CA, с чужим именем или self-signed | `verify-full` по якорю SQLplus | Пароль получает только сервер configured CA с верным именем |
+| Якорь доверия из окружения (`PGSSLROOTCERT`, `~/.postgresql/root.crt`) | Явный `sslrootcert`, по умолчанию `system` | Ambient CA не принят ни connection test, ни pool |
+| Client certificate, GSS или адрес из окружения процесса | `sslcertmode=disable`, `gssencmode=disable`, `require_auth=!gss,!sspi`, `channel_binding=prefer`, TLS ≥ 1.2, пустой `hostaddr` | Сертификат не предъявлен, socket не стал TCP, connect к PostgreSQL 16 с каждой переменной |
+| Негодный якорь молча ломает каждый verified connect | Startup проверяет абсолютный путь, чтение и хотя бы один сертификат | 8 отказов без печати значения, 4 положительных контроля |
+
+Остаточный риск: `system` доверяет каждому CA системного store, поэтому для
+target с внутренним именем задают собственный CA-файл; отзыв сертификатов
+(CRL) SQLplus не проверяет; после замены CA-файла pooled connection живёт до
+часа, если connection не изменили PATCH. Ротация — §1.3.
+
 Источники истины: `ARCHITECTURE.md` §§3.1, 4, 5, 7, 9–11;
 `DATA_MODEL.md`; `EXEC_PIPELINE.md`; `API.md`; принятые решения проходов 1–3
 в `reviews/REVIEW_sol.md`. Формы таблиц и ограничения БД определяет
@@ -120,10 +140,14 @@ SQL validator снижает риск ошибки, но не сужает по�
 - В production browser обращается к API по HTTPS через доверенный ingress.
   HSTS применяется только в production. Защита host от доверенного operator и
   физический доступ находятся вне application boundary.
-- Удалённый target с `sslmode` слабее `verify-full` сохраняет риск сетевой
-  подмены. Выбор обязательного production-профиля остаётся пунктом S12; UI
-  должен показывать configured `sslmode` и grant audit, а не создавать ложное
-  впечатление проверенной идентичности target.
+- Удалённый target допускает только `sslmode=verify-full` с якорем
+  `SQLPLUS_TARGET_SSLROOTCERT` (S12-TARGET-01). Слабые режимы остаются для
+  `localhost`, loopback IP и каталога Unix socket: такой трафик не покидает
+  host, а его подмена — уровень доверенного operator; `localhost` должен
+  разрешаться в loopback. UI показывает configured `sslmode` и grant audit.
+  Ротация: CA — замена файла (читается при каждом physical connect), пароль —
+  PATCH secret (commit, затем invalidation pool), `env` provider —
+  перезапуск процесса.
 - Реальная NL integration не входит в v1 release gate. Включение X1 в
   production до закрытия egress/SSRF/TLS пунктов S12 является принятием
   отдельного риска.
@@ -195,7 +219,7 @@ SQLplus. Любой новый обход этих четырёх потоков
 
 | STRIDE | Угроза | Control и источник | Остаточный риск | Проверки |
 |---|---|---|---|---|
-| Spoofing | Подмена удалённого target или DNS/TLS downgrade | Explicit host/port/db/user/sslmode, bounded connection test и видимый grant audit | `sslmode=prefer` не доказывает server identity; закрыть production policy в S12 | SEC-S2C-03, S12-TARGET-01 |
+| Spoofing | Подмена удалённого target или DNS/TLS downgrade | Удалённый host только `verify-full` по `SQLPLUS_TARGET_SSLROOTCERT`, явный TLS profile без PG* окружения, bounded connection test и видимый grant audit | `system` доверяет каждому CA системного store; CRL не проверяется; локальный target со слабым режимом доверяет host | SEC-S2C-03, S12-TARGET-01 |
 | Tampering | DML/DDL, data-modifying CTE или side-effect function | Recursive AST rejection, minimal grants, revoked function EXECUTE/TEMP, всегда `BEGIN READ ONLY`; `ARCHITECTURE.md` §§4.1, 7 | READ ONLY не блокирует все внешние side effects; доступная функция остаётся полномочием author | SEC-S3A-01, SEC-S3A-03, SEC-S3B-02 |
 | Repudiation | Target query не связан с user/revision/SQL | `run` хранит user, revision/draft, connection, `params_hash`, `sql_hash`, budget и outcome | `params_hash` доказывает равенство запроса, но не раскрывает его для расследования | SEC-S3B-07, SEC-S10-02 |
 | Information disclosure | Author исследует данные зоны; viewer получает raw masked column | `connection_acl`, separate roles/zones, report ACL, wrapper mask до serialization | Author с `can_use` намеренно имеет все SELECT/EXECUTE полномочия роли | SEC-S2C-07, SEC-S3B-06 |
@@ -726,7 +750,7 @@ security mechanism скрытым operational assumption или UI-only запр
 |---|---|---|
 | S12-AUTH-01 | Timing/user enumeration для unknown login, bad password и lock transition; distributed guessing и lockout DoS | Закрыт 2026-10-24: единый `401` без `423`, Argon2id без блокировки строки, ingress rate-limit обязателен; измеренный residual risk принят — §5.1 |
 | S12-AUTH-02 | Session/CSRF races: concurrent login, refresh, password/role change, logout-all; replay старых cookies/reset links | Закрыт 2026-10-24: ни одна отозванная identity и ни один ротированный CSRF token не проходят guard после commit — refresh и auth handlers повторяют решение под блокировкой строки session; deactivation и `revoke-all` гасят reset links (`reset_epoch`); residual окно принятого запроса — §5.2 |
-| S12-TARGET-01 | Production TLS identity: `sslmode`, CA/hostname, DNS и credential rotation | Определить обязательный remote-target profile; `prefer` не может считаться verified |
+| S12-TARGET-01 | Production TLS identity: `sslmode`, CA/hostname, DNS и credential rotation | Закрыт 2026-10-24: удалённый target только `verify-full` по `SQLPLUS_TARGET_SSLROOTCERT`, строки до среза не подключаются, TLS profile не зависит от PG* окружения; ротация CA и пароля — §1.3; residual — `system` store и отсутствие CRL |
 | S12-TARGET-02 | Реальные side effects доступных functions: `dblink`, large objects, `pg_notify`, FDW, untrusted extensions, SECURITY DEFINER/search_path | Закрытый deny/grant corpus по поддерживаемому PostgreSQL 16 и документированный residual author risk |
 | S12-TARGET-03 | Grant audit TOCTOU после изменения grants и pool reuse | Определить refresh/alert/block policy и доказать generation invalidation |
 | S12-DISC-01 | PII/secret sentinels во всех pre/post-header errors, CSV partial files, caches, telemetry, crash dumps и accessibility tree | Zero raw sentinel вне явно разрешённого PII response |

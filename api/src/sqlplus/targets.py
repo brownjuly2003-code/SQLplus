@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import ipaddress
 import json
 import math
 import os
@@ -21,6 +22,7 @@ from psycopg_pool import AsyncConnectionPool, PoolClosed, PoolTimeout
 
 from sqlplus.asyncutil import shield_cleanup
 from sqlplus.clock import Clock, rfc3339, utc_now
+from sqlplus.config import DEFAULT_TARGET_SSLROOTCERT
 from sqlplus.secrets import Keyring, SecretsUnavailable
 from sqlplus.secrets import open as open_secret
 
@@ -67,6 +69,41 @@ class TargetInactive(TargetError):
 
     error_class = "inactive"
     message_key = "connection.inactive"
+
+
+class TargetTlsRequired(TargetConnectionFailed):
+    """A remote target row whose sslmode is not verify-full (S12-TARGET-01)."""
+
+    message_key = "connection.tls_required"
+
+
+def is_local_host(host: str) -> bool:
+    """One loopback address, `localhost` or a Unix-domain socket directory.
+
+    S12-TARGET-01: only such a host may use an sslmode weaker than
+    verify-full. libpq takes a host starting with `/` or `@` as a socket and
+    a comma-separated value as several hosts, which is never local.
+    `localhost` is trusted to resolve to loopback on the API host.
+    """
+    if "," in host:
+        return False
+    if host.startswith(("/", "@")) or host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def tls_policy_allows(host: str, sslmode: str) -> bool:
+    """S12-TARGET-01: a remote target is reached only with verify-full."""
+    return sslmode == "verify-full" or is_local_host(host)
+
+
+def _require_tls_policy(target: TargetConnection) -> None:
+    # Before the secret is opened and before any DNS lookup or connect.
+    if not tls_policy_allows(target.host, target.sslmode):
+        raise TargetTlsRequired
 
 
 def _error_for_failure(
@@ -174,17 +211,34 @@ def _connect_timeout(remaining_s: float) -> int:
     return max(2, math.ceil(remaining_s))
 
 
+_VERIFYING_SSLMODES = frozenset({"verify-ca", "verify-full"})
+
+
 def _connect_kwargs(
-    target: TargetConnection, password: str, timeout_s: int
+    target: TargetConnection, password: str, timeout_s: int, sslrootcert: str
 ) -> dict[str, object]:
-    """Explicit libpq keywords; no password-bearing DSN or ambient pgpass/options."""
-    return {
+    """Explicit libpq keywords; no password-bearing DSN or ambient libpq setup."""
+    kwargs: dict[str, object] = {
         "host": target.host,
+        # An explicit empty value wins over PGHOSTADDR and a service file:
+        # psycopg puts the address it resolved for a host name or IP here,
+        # and a socket directory stays a socket instead of becoming TCP.
+        "hostaddr": "",
         "port": target.port,
         "dbname": target.dbname,
         "user": target.username,
         "password": password,
         "sslmode": target.sslmode,
+        # S12-TARGET-01: the TLS profile is the row's and this process's, not
+        # PG* variables or ~/.postgresql files: no client certificate, no GSS
+        # channel in place of TLS, no GSS/SSPI login with the identity of the
+        # API process, TLS 1.2 at least and SCRAM channel binding whenever
+        # the server offers it.
+        "sslcertmode": "disable",
+        "gssencmode": "disable",
+        "require_auth": "!gss,!sspi",
+        "ssl_min_protocol_version": "TLSv1.2",
+        "channel_binding": "prefer",
         "connect_timeout": timeout_s,
         "application_name": "sqlplus",
         # An explicit empty value wins over PGOPTIONS. A nonempty password wins
@@ -192,6 +246,13 @@ def _connect_kwargs(
         # is absent; resolve_password refuses absence before this call.
         "options": "",
     }
+    if target.sslmode in _VERIFYING_SSLMODES:
+        # The trust anchor is SQLPLUS_TARGET_SSLROOTCERT, never PGSSLROOTCERT
+        # or ~/.postgresql/root.crt. Weaker modes do not get it: given a root
+        # file libpq checks the CA even for `require`, and it refuses
+        # `system` below verify-full.
+        kwargs["sslrootcert"] = sslrootcert
+    return kwargs
 
 
 class _TargetAsyncConnection(AsyncConnection[Any]):
@@ -259,9 +320,11 @@ async def connect_target(
     *,
     timeout_s: float = TARGET_TEST_AUDIT_TIMEOUT_S,
     counter: TargetConnectCounter | None = None,
+    sslrootcert: str = DEFAULT_TARGET_SSLROOTCERT,
 ) -> AsyncConnection[Any]:
     """Make one direct target connection within an explicit overall bound."""
     target = TargetConnection.from_row(row)
+    _require_tls_policy(target)
     started = monotonic()
     password = resolve_password(target, keyring)
     try:
@@ -272,7 +335,7 @@ async def connect_target(
         try:
             async with asyncio.timeout(remaining):
                 return await _TargetAsyncConnection.connect(
-                    **_connect_kwargs(target, password, connect_timeout)
+                    **_connect_kwargs(target, password, connect_timeout, sslrootcert)
                 )
         except TimeoutError:
             raise TargetTimeout from None
@@ -293,12 +356,15 @@ async def connection_test(
     *,
     timeout_s: float = TARGET_TEST_AUDIT_TIMEOUT_S,
     counter: TargetConnectCounter | None = None,
+    sslrootcert: str = DEFAULT_TARGET_SSLROOTCERT,
 ) -> dict[str, object]:
     """D12 target connectivity test. Failure is typed; success is the API DTO."""
     started = monotonic()
     conn: AsyncConnection[Any] | None = None
     try:
-        conn = await connect_target(row, keyring, timeout_s=timeout_s, counter=counter)
+        conn = await connect_target(
+            row, keyring, timeout_s=timeout_s, counter=counter, sslrootcert=sslrootcert
+        )
         remaining = timeout_s - (monotonic() - started)
         if remaining <= 0:
             raise TargetTimeout
@@ -332,12 +398,15 @@ async def grant_audit(
     clock: Clock = utc_now,
     timeout_s: float = TARGET_TEST_AUDIT_TIMEOUT_S,
     counter: TargetConnectCounter | None = None,
+    sslrootcert: str = DEFAULT_TARGET_SSLROOTCERT,
 ) -> dict[str, object]:
     """D12 read-only audit of effective target privileges."""
     started = monotonic()
     conn: AsyncConnection[Any] | None = None
     try:
-        conn = await connect_target(row, keyring, timeout_s=timeout_s, counter=counter)
+        conn = await connect_target(
+            row, keyring, timeout_s=timeout_s, counter=counter, sslrootcert=sslrootcert
+        )
         remaining = timeout_s - (monotonic() - started)
         if remaining <= 0:
             raise TargetTimeout
@@ -595,9 +664,11 @@ class TargetPoolRegistry:
         keyring: Keyring,
         *,
         counter: TargetConnectCounter | None = None,
+        sslrootcert: str = DEFAULT_TARGET_SSLROOTCERT,
     ) -> None:
         self._keyring = keyring
         self._counter = counter or TargetConnectCounter()
+        self._sslrootcert = sslrootcert
         self._entries: dict[int, _PoolEntry] = {}
         self._retired: list[_PoolEntry] = []
         self._generations: dict[int, int] = {}
@@ -609,6 +680,11 @@ class TargetPoolRegistry:
     def connect_counter(self) -> TargetConnectCounter:
         return self._counter
 
+    @property
+    def sslrootcert(self) -> str:
+        """The trust anchor of verify-ca/verify-full pool connects."""
+        return self._sslrootcert
+
     async def _new_entry(self, target: TargetConnection) -> _PoolEntry:
         entry: _PoolEntry | None = None
 
@@ -617,9 +693,12 @@ class TargetPoolRegistry:
             await self._mark_failed(entry, failure_code)
 
         async def kwargs() -> dict[str, object]:
+            _require_tls_policy(target)
             password = resolve_password(target, self._keyring)
             try:
-                return _connect_kwargs(target, password, POOL_CONNECT_TIMEOUT_S)
+                return _connect_kwargs(
+                    target, password, POOL_CONNECT_TIMEOUT_S, self._sslrootcert
+                )
             finally:
                 password = ""
 

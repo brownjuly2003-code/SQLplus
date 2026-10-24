@@ -37,13 +37,36 @@ Optional:
   every CLI command with one stderr line naming the variable, never the
   value. The envelope key is `HKDF-SHA256(master, "sqlplus:v1:secret-envelope")`,
   never the master key itself.
+- `SQLPLUS_TARGET_SSLROOTCERT` — trust anchor of target connects with
+  `sslmode` `verify-ca` or `verify-full` (S12-TARGET-01). `system` (the
+  default; unset or empty means the same) is the trust store of the OpenSSL
+  libpq is built with, which `SSL_CERT_FILE` and `SSL_CERT_DIR` of the process
+  can point elsewhere. Otherwise an absolute path to a PEM file with at least
+  one CA certificate; a relative path, an unreadable file or one without a
+  certificate aborts startup with `SQLPLUS_TARGET_SSLROOTCERT must be "system"
+  or an absolute path to a readable PEM file of CA certificates` on stderr (the
+  value itself is never printed). libpq reads the file at every new physical
+  connect, so replacing it rotates the CA; a pooled connection keeps its
+  session until it retires (at most one hour) or a PATCH of its connection.
 
 Passwords are not placed in URLs. libpq reads them from pgpass
 (`%APPDATA%\postgresql\pgpass.conf` on Windows, `~/.pgpass` on macOS).
 This is the assist connection only. Target credentials come exclusively from
-the write-only connection secret at connect time: the API process must not set
-`PGSERVICE`, `PGHOSTADDR`, `PGSSLROOTCERT` or `PGTARGETSESSIONATTRS`, and target
-connects neutralize pgpass, `PGPASSWORD` and `PGOPTIONS`.
+the write-only connection secret at connect time, and target connects
+neutralize pgpass, `PGPASSWORD` and `PGOPTIONS`. Their TLS profile is the
+connection row's and this process's: a remote host (anything but `localhost`,
+a loopback address or a socket directory) needs `sslmode=verify-full`, and
+explicit keywords make `PGHOSTADDR`, `PGSSLCERT`/`PGSSLKEY`/`PGSSLCERTMODE`
+(and `~/.postgresql/postgresql.crt`), `PGGSSENCMODE`, `PGREQUIREAUTH`,
+`PGSSLMINPROTOCOLVERSION`, `PGCHANNELBINDING` and, for verify modes,
+`PGSSLROOTCERT` and `~/.postgresql/root.crt` irrelevant. The API process must
+still not set `PGSERVICE` (libpq has no value that turns a service file off)
+or `PGTARGETSESSIONATTRS`, and should not set `PGDATESTYLE`, `PGTZ`, `PGGEQO`
+or `PGCLIENTENCODING`: libpq passes them on as target session settings. A
+connection stored before S12-TARGET-01 with a remote host and a weaker
+`sslmode` stays listed and can be renamed or deactivated, but its test and
+audit fail with `connection.tls_required` and its runs with a plain
+`connection` error until it is patched to `verify-full`.
 
 ## Sync
 

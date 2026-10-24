@@ -102,6 +102,20 @@ _SECRETS_UNAVAILABLE = (
 )
 _TARGET_CONNECTION = (503, "connection", "Подключение недоступно", "connection.failed")
 _TARGET_TIMEOUT = (504, "timeout", "Время ожидания истекло", "connection.timeout")
+# S12-TARGET-01: a remote host needs sslmode=verify-full. A write that would
+# store anything else is refused; a stored row from before is not reached.
+_TLS_REQUIRED_WRITE = (
+    400,
+    "invalid_request",
+    "Некорректный запрос",
+    "connection.tls_required",
+)
+_TARGET_TLS_REQUIRED = (
+    503,
+    "connection",
+    "Подключение недоступно",
+    "connection.tls_required",
+)
 
 
 class _ConnectionFields(BaseModel):
@@ -325,6 +339,8 @@ def _raise_target_error(error: Exception) -> NoReturn:
         raise _secrets_unavailable() from None
     if isinstance(error, targets.TargetTimeout):
         raise ApiError(*_TARGET_TIMEOUT) from None
+    if isinstance(error, targets.TargetTlsRequired):
+        raise ApiError(*_TARGET_TLS_REQUIRED) from None
     if isinstance(error, targets.TargetConnectionFailed):
         raise ApiError(*_TARGET_CONNECTION) from None
     raise error
@@ -534,6 +550,8 @@ async def create_connection(
 ) -> Response:
     del principal
     body = await read_strict_body(request, ConnectionWrite)
+    if not targets.tls_policy_allows(body.host, body.sslmode):
+        raise ApiError(*_TLS_REQUIRED_WRITE)
     state = request.app.state
     created: dict[str, object] | None = None
     try:
@@ -553,12 +571,14 @@ async def create_connection(
                     keyring,
                     timeout_s=targets.TARGET_TEST_AUDIT_TIMEOUT_S,
                     counter=state.target_pools.connect_counter,
+                    sslrootcert=state.settings.target_sslrootcert,
                 )
                 audit = await targets.grant_audit(
                     target_row,
                     keyring,
                     timeout_s=targets.TARGET_TEST_AUDIT_TIMEOUT_S,
                     counter=state.target_pools.connect_counter,
+                    sslrootcert=state.settings.target_sslrootcert,
                 )
             except (
                 SecretsUnavailable,
@@ -637,6 +657,15 @@ async def patch_connection(
             row = await _fetch_connection(conn, connection_id, lock=True)
             if row is None:
                 raise api_error(404)
+            # Only a write of host or sslmode is checked, so a stored row
+            # from before S12-TARGET-01 can still be renamed or deactivated.
+            if ("host" in incoming or "sslmode" in incoming) and not (
+                targets.tls_policy_allows(
+                    str(incoming.get("host", row["host"])),
+                    str(incoming.get("sslmode", row["sslmode"])),
+                )
+            ):
+                raise ApiError(*_TLS_REQUIRED_WRITE)
             if "name" in incoming:
                 duplicate = await conn.execute(
                     "SELECT 1 FROM connection WHERE lower(name) = lower(%(name)s)"
@@ -779,6 +808,7 @@ async def test_connection(
             _keyring(request),
             timeout_s=targets.TARGET_TEST_AUDIT_TIMEOUT_S,
             counter=state.target_pools.connect_counter,
+            sslrootcert=state.settings.target_sslrootcert,
         )
     except (
         SecretsUnavailable,
@@ -807,6 +837,7 @@ async def audit_connection(
                 _keyring(request),
                 timeout_s=targets.TARGET_TEST_AUDIT_TIMEOUT_S,
                 counter=state.target_pools.connect_counter,
+                sslrootcert=state.settings.target_sslrootcert,
             )
         except (
             SecretsUnavailable,

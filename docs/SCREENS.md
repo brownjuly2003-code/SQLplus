@@ -153,6 +153,7 @@ driver или provider message. `details.message_key` из API выбирает 
 | `common.error` | «Не удалось выполнить действие. Код: {trace_id}.» |
 | `service.unavailable` | «SQLplus временно недоступен. Повторите позже.» |
 | `request.invalid` | «Запрос содержит неверные данные.» |
+| `connection.tls_required` | «Для удалённого сервера выберите режим SSL verify-full: только он проверяет сертификат и имя сервера.» |
 | `acl.load_failed` | «Не удалось загрузить ACL отчёта.» |
 | `acl.directory_failed` | «Не удалось загрузить справочник пользователей.» |
 | `acl.search_hint` | «Введите имя или login пользователя.» |

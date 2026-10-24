@@ -327,15 +327,28 @@ Runtime target connection SHALL получать пароль только из 
 непустое значение process variable с именем из `env_var`. Отсутствующий/пустой
 пароль и любой отказ envelope SHALL давать только `SecretsUnavailable` до
 attempt target connect. Connect SHALL передавать keyword parameters `host`,
-`port`, `dbname`, `user`, `password`, `sslmode`, `connect_timeout` и
-`application_name="sqlplus"`; DSN с паролем и log этих значений запрещены.
+`hostaddr=""`, `port`, `dbname`, `user`, `password`, `sslmode`,
+`sslcertmode=disable`, `gssencmode=disable`, `require_auth=!gss,!sspi`,
+`ssl_min_protocol_version=TLSv1.2`, `channel_binding=prefer`,
+`connect_timeout`, `application_name="sqlplus"`, `options=""` и только для
+`verify-ca`/`verify-full` — `sslrootcert` из `SQLPLUS_TARGET_SSLROOTCERT`
+(S12-TARGET-01); DSN с паролем и log этих значений запрещены.
 Для target connect libpq не получает пароль или options из pgpass, `PGPASSWORD`
 либо `PGOPTIONS`: код передаёт непустой password и neutralizes эти three sources
-на время libpq call. Deployment SHALL NOT set other target-affecting libpq
-variables (`PGSERVICE`, `PGHOSTADDR`, `PGSSLROOTCERT`,
-`PGTARGETSESSIONATTRS`) in the API process. Plaintext существует только внутри
-connect call; copy password in `conn.info.password` у live libpq connection
-неизбежна. (`docs/SECURITY.md` SI-14, SI-17, SEC-S2C-03/04.)
+на время libpq call. Явные значения так же отключают `PGHOSTADDR` (psycopg
+подставляет адрес, разрешённый им самим, а каталог socket остаётся socket),
+`PGSSLCERT`/`PGSSLKEY`/`PGSSLCERTMODE` и `~/.postgresql/postgresql.crt`,
+`PGGSSENCMODE`, `PGREQUIREAUTH`, `PGSSLMINPROTOCOLVERSION`, `PGCHANNELBINDING`,
+а в verify-режимах — `PGSSLROOTCERT` и `~/.postgresql/root.crt`. В слабых
+режимах локального target root file окружения лишь заставляет libpq проверять
+CA. Deployment SHALL NOT set `PGSERVICE` (у libpq нет значения, которое
+выключает service file) и `PGTARGETSESSIONATTRS` in the API process. Остальные
+PG* переменные TLS profile не ослабляют: они могут ужесточить или сорвать
+connect, а `PGDATESTYLE`, `PGTZ`, `PGGEQO` и `PGCLIENTENCODING` libpq передаёт
+как настройки target session (run сам ставит `timezone=UTC`), поэтому
+deployment SHOULD NOT задавать и их. Plaintext существует
+только внутри connect call; copy password in `conn.info.password` у live libpq
+connection неизбежна. (`docs/SECURITY.md` SI-14, SI-17, SEC-S2C-03/04.)
 
 ### Scenario: target secret failure и ambient credentials не открывают target
 - **GIVEN** connection с empty/bad `local_aead`, unset/empty `env`, отдельные
@@ -345,6 +358,72 @@ connect call; copy password in `conn.info.password` у live libpq connection
   empty secret не берёт `PGPASSWORD`; wrong stored password не заменяется pgpass;
   `PGOPTIONS` не достигает server `search_path`; exception и captured logs не
   содержат secret, env name, host, user, dbname, SQLSTATE или driver text
+
+## Requirement: S12-TARGET-01 — удалённый target только с verify-full и якорем SQLplus
+Host connection SHALL считаться локальным, только если в нём нет запятой и он
+равен ровно `localhost`, является loopback IP literal либо каталогом Unix
+socket (начинается с `/` или `@`). Любой другой host удалённый, в том числе
+`LOCALHOST`, `localhost.`, `127.1`, `0.0.0.0` и список hosts, и SHALL
+использовать только `sslmode=verify-full`. Create с удалённым host и другим
+`sslmode`, включая default `prefer`, SHALL давать HTTP 400 `invalid_request`
+с `details.message_key=connection.tls_required` до проверки имени, secret и
+target contact. PATCH, который пишет `host` или `sslmode`, SHALL проверять
+пару, получающуюся после записи, под блокировкой строки и тем же ответом без
+изменений; PATCH других полей строки, сохранённой до среза (rename,
+deactivate, port), SHALL проходить. Connect такой строки SHALL отказывать до
+открытия secret и до DNS/connect: test и grant audit — HTTP 503
+`error_class=connection` с `connection.tls_required`, pool lease — обычный
+`TargetConnectionFailed` (run — `connection`), target connect count 0.
+
+Verify-режимы SHALL проверять сервер по `SQLPLUS_TARGET_SSLROOTCERT`: `system`
+(default; unset и empty означают то же) — trust store OpenSSL, с которым собран
+libpq, либо абсолютный путь к PEM-файлу хотя бы с одним сертификатом CA.
+Relative path, нечитаемый файл, каталог и файл без сертификата (например,
+только CRL) SHALL останавливать startup одной строкой stderr с именем
+переменной без значения. Слабые режимы `sslrootcert` не получают: с root file
+libpq проверял бы CA и для `require`, а `system` ниже `verify-full` он
+отвергает. libpq читает файл при каждом physical connect: замена файла —
+ротация CA для новых connects; PATCH connection инвалидирует её pool, pooled
+connection живёт не дольше часа. Пароль ротируется PATCH secret (commit, затем
+invalidation), `env` provider — перезапуском процесса (`docs/SECURITY.md`
+S12-TARGET-01).
+
+### Scenario: S12-TARGET-01 — create и PATCH не сохраняют удалённый host без verify-full
+- **GIVEN** admin, заглушки target test/audit и удалённый host
+- **WHEN** create идёт без `sslmode` и с каждым режимом слабее `verify-full`, а
+  PATCH меняет host или sslmode так, что пара становится удалённой без
+  verify-full
+- **THEN** каждый ответ — HTTP 400 `error_class=invalid_request` с
+  `connection.tls_required`, строка и число connections не меняются, заглушки
+  не вызваны; `verify-full`, loopback IP и каталог socket с любым режимом —
+  HTTP 201/200
+
+### Scenario: S12-TARGET-01 — строка, сохранённая до среза, не достигает target
+- **GIVEN** connection с удалённым host и `sslmode=prefer`, записанная напрямую
+- **WHEN** admin вызывает test и grant audit, pool выдаёт lease, а PATCH меняет
+  name, is_active, port, затем sslmode
+- **THEN** test и audit — HTTP 503 `error_class=connection` с
+  `connection.tls_required`, lease — `TargetConnectionFailed`, connect count не
+  растёт, secret не открыт; rename, deactivate и port — HTTP 200,
+  `sslmode=require` — HTTP 400, `verify-full` — HTTP 200
+
+### Scenario: S12-TARGET-01 — сервер проверяется якорем SQLplus, не окружением
+- **GIVEN** TLS double на 127.0.0.1, который записывает полученный пароль, и
+  сертификаты от configured CA, от другого CA, с чужим именем и self-signed
+- **WHEN** connection test, admin endpoints и pool подключаются к нему с разными
+  `sslmode`, `SQLPLUS_TARGET_SSLROOTCERT` и `PGSSLROOTCERT` процесса
+- **THEN** пароль получает только сервер configured CA с верным именем
+  (`verify-ca` — и с чужим именем, `require` — любой); `system` не доверяет
+  `PGSSLROOTCERT`, но следует `SSL_CERT_FILE`; заменённый файл действует со
+  следующего connect; все четыре admin connect и pool используют настройку
+
+### Scenario: S12-TARGET-01 — PG* процесса не меняют TLS profile connect
+- **GIVEN** `PGSSLCERT`/`PGSSLKEY` с client certificate, `PGHOSTADDR` при host —
+  каталоге socket, `PGGSSENCMODE=require`, `PGREQUIREAUTH=gss`,
+  `PGSSLCERTMODE=require`, `PGCHANNELBINDING=require`
+- **WHEN** target connect идёт к TLS double или к локальному PostgreSQL 16
+- **THEN** client certificate не предъявлен, socket host не стал TCP-connect к
+  `PGHOSTADDR`, а connect к PostgreSQL 16 с каждым значением успешен
 
 ## Requirement: D12 ограничивает один target test/audit budget
 `ConnectionTest` и `GrantAudit` SHALL разделять один module constant D12 overall

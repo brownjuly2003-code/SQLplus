@@ -6,6 +6,7 @@ import ipaddress
 import math
 import os
 import re
+import ssl
 import sys
 from urllib.parse import urlsplit
 
@@ -20,6 +21,13 @@ DEFAULT_SECRET_KEY_VERSION = 1
 PUBLIC_ORIGIN_VAR = "SQLPLUS_PUBLIC_ORIGIN"
 READY_TIMEOUT_VAR = "SQLPLUS_READY_TIMEOUT_S"
 DEFAULT_READY_TIMEOUT_S = 3.0
+# S12-TARGET-01: the trust anchor of verified target connects; `system` is
+# libpq's name for the trust store of its OpenSSL.
+TARGET_SSLROOTCERT_VAR = "SQLPLUS_TARGET_SSLROOTCERT"
+DEFAULT_TARGET_SSLROOTCERT = "system"
+SSLROOTCERT_FORM = (
+    'must be "system" or an absolute path to a readable PEM file of CA certificates'
+)
 # Decision D7: exactly 32 bytes as canonical unpadded base64url.
 KEY_FORM = (
     "must be exactly 32 bytes as canonical unpadded base64url "
@@ -66,6 +74,7 @@ class Settings(BaseModel):
     # Decision D8: only commands that issue a reset link require it.
     public_origin: str | None = None
     ready_timeout_s: float = DEFAULT_READY_TIMEOUT_S
+    target_sslrootcert: str = DEFAULT_TARGET_SSLROOTCERT
 
     def __repr__(self) -> str:
         return (
@@ -204,6 +213,30 @@ def _public_origin() -> str | None:
     return normalize_public_origin(raw)
 
 
+def _target_sslrootcert() -> str:
+    raw = os.environ.get(TARGET_SSLROOTCERT_VAR)
+    if raw is None or raw in ("", DEFAULT_TARGET_SSLROOTCERT):
+        return DEFAULT_TARGET_SSLROOTCERT
+    # libpq would resolve a relative path against the working directory of
+    # each connect, and a file without a certificate fails every verified
+    # target: both stop the start instead. Replacing the file later is a CA
+    # rotation, read by the next physical connect.
+    valid = os.path.isabs(raw)
+    if valid:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        try:
+            context.load_verify_locations(cafile=raw)
+        except (OSError, ssl.SSLError, ValueError):
+            valid = False
+        # A file of CRLs only loads too, but anchors nothing.
+        valid = valid and context.cert_store_stats()["x509"] > 0
+    if not valid:
+        message = f"{TARGET_SSLROOTCERT_VAR} {SSLROOTCERT_FORM}"
+        print(message, file=sys.stderr)
+        raise SettingsError(TARGET_SSLROOTCERT_VAR, message)
+    return raw
+
+
 def load_settings() -> Settings:
     """Read required env vars. Missing or empty names the variable on stderr."""
     database_url = _require(DATABASE_URL_VAR)
@@ -213,4 +246,5 @@ def load_settings() -> Settings:
         secret_key_version=_secret_key_version(),
         public_origin=_public_origin(),
         ready_timeout_s=_ready_timeout_s(),
+        target_sslrootcert=_target_sslrootcert(),
     )
