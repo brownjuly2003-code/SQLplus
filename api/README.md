@@ -74,6 +74,14 @@ connection stored before S12-TARGET-01 with a remote host and a weaker
 audit fail with `connection.tls_required` and its runs with a plain
 `connection` error until it is patched to `verify-full`.
 
+Every target login is SCRAM-SHA-256 (`require_auth=scram-sha-256`,
+S12-TARGET-05): the target role needs a SCRAM password (`password_encryption =
+scram-sha-256`, the default since PostgreSQL 14) and a pg_hba line with
+`scram-sha-256` (or `md5`, which runs SCRAM for such a password). A cleartext
+or md5 password request, trust, peer and certificate-only logins fail with a
+`connection` error, so the password never leaves in a form a server could
+reuse, and no cluster lets SQLplus in under the identity of the API process.
+
 The grant audit of a connection is a snapshot taken at `checked_at`
 (S12-TARGET-03): SQLplus never refreshes it by itself, so rerun it after
 changing the grants of the target role. PostgreSQL applies a REVOKE on tables,

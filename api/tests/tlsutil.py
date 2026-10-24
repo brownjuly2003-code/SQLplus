@@ -4,7 +4,8 @@ Certificates are built here, DER by hand over ECDSA P-256 keys from
 pycryptodomex, so the suite needs no openssl binary and the repository holds
 no key material. The double speaks just enough of the protocol to show what
 a target connect hands to whoever answers: TLS when the client asks for it,
-then a cleartext password request it records and refuses.
+then one authentication request (S12-TARGET-05: SCRAM by default), whose
+answer it records before it refuses the login.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 
 from Cryptodome.Hash import SHA256
 from Cryptodome.PublicKey import ECC
@@ -187,6 +189,9 @@ def empty_crl_pem(issuer: Certificate) -> str:
 
 SSL_REQUEST = 80877103
 GSSENC_REQUEST = 80877104
+# The authentication the double asks for (S12-TARGET-05). `trust` is
+# AuthenticationOk without any exchange: what trust and peer look like.
+Auth = Literal["scram", "cleartext", "md5", "trust"]
 
 
 @dataclass
@@ -197,7 +202,11 @@ class Attempt:
     handshake_error: str | None = None
     client_certificate: bool = False
     startup: dict[str, str] = field(default_factory=dict)
+    # A cleartext or md5 PasswordMessage, the SASL mechanism the client
+    # started, and whether it went on as a session after AuthenticationOk.
     password: str | None = None
+    mechanism: str | None = None
+    admitted: bool = False
 
 
 def _read(stream: socket.socket, size: int) -> bytes:
@@ -210,9 +219,32 @@ def _read(stream: socket.socket, size: int) -> bytes:
     return bytes(data)
 
 
+def _message(kind: bytes, body: bytes) -> bytes:
+    return kind + struct.pack("!I", len(body) + 4) + body
+
+
 def _refusal() -> bytes:
-    fields = b"SFATAL\0VFATAL\0C28P01\0Mthe double refuses every login\0\0"
-    return b"E" + struct.pack("!I", len(fields) + 4) + fields
+    return _message(
+        b"E", b"SFATAL\0VFATAL\0C28P01\0Mthe double refuses every login\0\0"
+    )
+
+
+# After AuthenticationOk: what libpq needs to call the connection ready.
+_READY = (
+    b"".join(
+        _message(b"S", f"{name}\0{value}\0".encode())
+        for name, value in (
+            ("server_version", "16.0"),
+            ("server_encoding", "UTF8"),
+            ("client_encoding", "UTF8"),
+            ("DateStyle", "ISO, MDY"),
+            ("integer_datetimes", "on"),
+            ("standard_conforming_strings", "on"),
+        )
+    )
+    + _message(b"K", struct.pack("!II", 1, 2))
+    + _message(b"Z", b"I")
+)
 
 
 class PgDouble:
@@ -221,7 +253,8 @@ class PgDouble:
     With `cert`/`key` it accepts SSLRequest and completes TLS when the client
     does; with `client_ca` it also asks for a client certificate. Every
     connection becomes one `Attempt`; a recorded password is what a man in
-    the middle would have learned from that connect.
+    the middle would have learned from that connect, a recorded mechanism
+    shows the client got past TLS to a SCRAM login.
     """
 
     def __init__(
@@ -230,7 +263,9 @@ class PgDouble:
         cert: Path | None = None,
         key: Path | None = None,
         client_ca: Path | None = None,
+        auth: Auth = "scram",
     ) -> None:
+        self._auth = auth
         self._context: ssl.SSLContext | None = None
         if cert is not None:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -258,6 +293,10 @@ class PgDouble:
     @property
     def passwords(self) -> list[str]:
         return [a.password for a in self.attempts if a.password is not None]
+
+    @property
+    def mechanisms(self) -> list[str]:
+        return [a.mechanism for a in self.attempts if a.mechanism is not None]
 
     def _serve(self) -> None:
         while not self._stop.is_set():
@@ -305,8 +344,26 @@ class PgDouble:
             for name, value in zip(values[0::2], values[1::2], strict=False)
             if name
         }
-        stream.sendall(b"R" + struct.pack("!II", 8, 3))  # cleartext password
-        if _read(stream, 1) == b"p":
-            (size,) = struct.unpack("!I", _read(stream, 4))
-            attempt.password = _read(stream, size - 4).rstrip(b"\0").decode()
+        if self._auth == "trust":
+            stream.sendall(_message(b"R", struct.pack("!I", 0)) + _READY)
+            # A client that sends anything now took the session as its own.
+            _read(stream, 1)
+            attempt.admitted = True
+        elif self._auth == "scram":
+            stream.sendall(_message(b"R", struct.pack("!I", 10) + b"SCRAM-SHA-256\0\0"))
+            if _read(stream, 1) == b"p":
+                (size,) = struct.unpack("!I", _read(stream, 4))
+                mechanism = _read(stream, size - 4).split(b"\0", 1)[0]
+                attempt.mechanism = mechanism.decode()
+        else:
+            # AuthenticationCleartextPassword, or MD5Password with its salt.
+            request = (
+                struct.pack("!I", 3)
+                if self._auth == "cleartext"
+                else struct.pack("!I", 5) + secrets.token_bytes(4)
+            )
+            stream.sendall(_message(b"R", request))
+            if _read(stream, 1) == b"p":
+                (size,) = struct.unpack("!I", _read(stream, 4))
+                attempt.password = _read(stream, size - 4).rstrip(b"\0").decode()
         stream.sendall(_refusal())

@@ -328,7 +328,7 @@ Runtime target connection SHALL получать пароль только из 
 пароль и любой отказ envelope SHALL давать только `SecretsUnavailable` до
 attempt target connect. Connect SHALL передавать keyword parameters `host`,
 `hostaddr=""`, `port`, `dbname`, `user`, `password`, `sslmode`,
-`sslcertmode=disable`, `gssencmode=disable`, `require_auth=!gss,!sspi`,
+`sslcertmode=disable`, `gssencmode=disable`, `require_auth=scram-sha-256`,
 `ssl_min_protocol_version=TLSv1.2`, `channel_binding=prefer`,
 `connect_timeout`, `application_name="sqlplus"`, `options=""` и только для
 `verify-ca`/`verify-full` — `sslrootcert` из `SQLPLUS_TARGET_SSLROOTCERT`
@@ -648,3 +648,30 @@ pool connection SHALL NOT готовить statements автоматически
 - **THEN** все двенадцать идут на одном backend pid после одного connect,
   `prepare_threshold` каждой connection — `None`, а `pg_prepared_statements`
   пуст
+
+## Requirement: S12-TARGET-05 — target login только по SCRAM-SHA-256
+Каждый target connect (service test, grant audit, pool lease) SHALL передавать
+`require_auth=scram-sha-256`: сервер должен завершить обмен SCRAM-SHA-256.
+Запрос cleartext- или md5-пароля SHALL NOT получать пароль, а session, которую
+сервер открыл без обмена (trust, peer, GSS, SSPI), SHALL NOT продолжаться. Оба
+случая — `TargetConnectionFailed`: test и audit — HTTP 503
+`error_class=connection` с `connection.failed`, create — тот же ответ без
+строки, run — `connection`. Правило одно для локальных и удалённых host.
+Target role SHALL хранить пароль как SCRAM, а pg_hba SHALL давать ей
+`scram-sha-256` (`md5` при SCRAM-пароле тоже выполняет SCRAM)
+(`docs/SECURITY.md` S12-TARGET-05).
+
+### Scenario: S12-TARGET-05 — запрос пароля и вход без обмена не дают ни пароля, ни session
+- **GIVEN** wire double, который просит cleartext- или md5-пароль либо сразу
+  пускает клиента (trust), и admin
+- **WHEN** service test, grant audit и pool lease подключаются к double, а
+  admin создаёт connection на double, который пускает без обмена
+- **THEN** три точки connect — HTTP n/a, `TargetConnectionFailed`: double видит
+  startup target role и не получает пароля, клиент не продолжает session;
+  create — HTTP 503 `error_class=connection` с `connection.failed`, строки нет
+
+### Scenario: S12-TARGET-05 — вход SCRAM в PostgreSQL 16 — FALSE-REJECT CONTROL
+- **GIVEN** тестовый кластер PostgreSQL 16 с pg_hba `scram-sha-256` и target
+  role с SCRAM-паролем
+- **WHEN** service test подключается к нему
+- **THEN** HTTP n/a; test возвращает `ok=true`

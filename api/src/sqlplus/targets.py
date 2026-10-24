@@ -235,12 +235,15 @@ def _connect_kwargs(
         "sslmode": target.sslmode,
         # S12-TARGET-01: the TLS profile is the row's and this process's, not
         # PG* variables or ~/.postgresql files: no client certificate, no GSS
-        # channel in place of TLS, no GSS/SSPI login with the identity of the
-        # API process, TLS 1.2 at least and SCRAM channel binding whenever
-        # the server offers it.
+        # channel in place of TLS, TLS 1.2 at least and SCRAM channel binding
+        # whenever the server offers it.
         "sslcertmode": "disable",
         "gssencmode": "disable",
-        "require_auth": "!gss,!sspi",
+        # S12-TARGET-05: the server must complete SCRAM-SHA-256, so the
+        # password itself never leaves (no cleartext or md5 answer to whoever
+        # asks), and a server that skips authentication (trust, peer, GSS,
+        # SSPI) never gets a session under the identity of the API process.
+        "require_auth": "scram-sha-256",
         "ssl_min_protocol_version": "TLSv1.2",
         "channel_binding": "prefer",
         "connect_timeout": timeout_s,

@@ -42,6 +42,8 @@ ROOTCERT_MESSAGE = (
     "file of CA certificates"
 )
 PASSWORD = "s12-target-tls-password-sentinel"
+# The double asks for SCRAM: a mechanism it records is a client past TLS.
+SCRAM = "SCRAM-SHA-256"
 REMOTE_HOST = "s12-remote-host-sentinel.example.test"
 SSLMODES = ("disable", "allow", "prefer", "require", "verify-ca", "verify-full")
 WEAK_SSLMODES = SSLMODES[:-1]
@@ -238,7 +240,7 @@ def test_connect_keywords_pin_the_tls_profile(keyring: Keyring, sslmode: str) ->
         "sslmode": sslmode,
         "sslcertmode": "disable",
         "gssencmode": "disable",
-        "require_auth": "!gss,!sspi",
+        "require_auth": "scram-sha-256",
         "ssl_min_protocol_version": "TLSv1.2",
         "channel_binding": "prefer",
         "connect_timeout": 7,
@@ -287,7 +289,7 @@ def test_configured_anchor_verifies_the_server_before_the_password(
         row = _row(keyring, port=double.port, sslmode=sslmode)
         _connect_refused(row, keyring, sslrootcert=str(pki.ca))
     assert [(a.tls, a.handshake_error) for a in double.attempts] == [(True, None)]
-    assert double.passwords == [PASSWORD]
+    assert double.mechanisms == [SCRAM]
 
 
 def test_default_anchor_is_the_system_store_never_pgsslrootcert(
@@ -297,7 +299,7 @@ def test_default_anchor_is_the_system_store_never_pgsslrootcert(
     with _server(pki) as double:
         _connect_refused(_row(keyring, port=double.port), keyring)
     assert [a.tls for a in double.attempts] == [True]
-    assert double.passwords == []
+    assert double.mechanisms == []
 
 
 def test_system_store_is_openssls_and_follows_ssl_cert_file(
@@ -307,7 +309,7 @@ def test_system_store_is_openssls_and_follows_ssl_cert_file(
     monkeypatch.setenv("SSL_CERT_FILE", str(pki.ca))
     with _server(pki) as double:
         _connect_refused(_row(keyring, port=double.port), keyring)
-    assert double.passwords == [PASSWORD]
+    assert double.mechanisms == [SCRAM]
 
 
 def test_anchor_of_another_authority_refuses_the_server(
@@ -317,7 +319,7 @@ def test_anchor_of_another_authority_refuses_the_server(
         row = _row(keyring, port=double.port)
         _connect_refused(row, keyring, sslrootcert=str(pki.other_ca))
     assert [a.tls for a in double.attempts] == [True]
-    assert double.passwords == []
+    assert double.mechanisms == []
 
 
 def test_replaced_anchor_file_applies_from_the_next_connect(
@@ -330,12 +332,12 @@ def test_replaced_anchor_file_applies_from_the_next_connect(
         _connect_refused(
             _row(keyring, port=double.port), keyring, sslrootcert=str(anchor)
         )
-        assert double.passwords == []
+        assert double.mechanisms == []
         anchor.write_bytes(pki.ca.read_bytes())
         _connect_refused(
             _row(keyring, port=double.port), keyring, sslrootcert=str(anchor)
         )
-    assert double.passwords == [PASSWORD]
+    assert double.mechanisms == [SCRAM]
 
 
 def test_verify_full_checks_the_host_name_and_verify_ca_does_not(
@@ -344,35 +346,35 @@ def test_verify_full_checks_the_host_name_and_verify_ca_does_not(
     with _server(pki, "wrong_name") as double:
         row = _row(keyring, port=double.port)
         _connect_refused(row, keyring, sslrootcert=str(pki.ca))
-    assert double.passwords == []
+    assert double.mechanisms == []
     with _server(pki, "wrong_name") as double:
         row = _row(keyring, port=double.port, sslmode="verify-ca")
         _connect_refused(row, keyring, sslrootcert=str(pki.ca))
-    assert double.passwords == [PASSWORD]
+    assert double.mechanisms == [SCRAM]
 
 
-def test_a_self_signed_server_learns_the_password_only_below_verify_ca(
+def test_a_self_signed_server_reaches_the_login_only_below_verify_ca(
     keyring: Keyring, pki: Pki
 ) -> None:
     """Why a remote host needs verify-full: `require` encrypts to anyone."""
     with _server(pki, "mitm") as double:
         row = _row(keyring, port=double.port)
         _connect_refused(row, keyring, sslrootcert=str(pki.ca))
-    assert double.passwords == []
+    assert double.mechanisms == []
     with _server(pki, "mitm") as double:
         # A weak mode never gets the anchor: with a root file libpq would
         # check the CA even for `require`.
         row = _row(keyring, port=double.port, sslmode="require")
         _connect_refused(row, keyring, sslrootcert=str(pki.ca))
     assert [a.tls for a in double.attempts] == [True]
-    assert double.passwords == [PASSWORD]
+    assert double.mechanisms == [SCRAM]
 
 
 def test_localhost_is_verified_against_its_dns_name(keyring: Keyring, pki: Pki) -> None:
     with _server(pki) as double:
         row = _row(keyring, host="localhost", port=double.port)
         _connect_refused(row, keyring, sslrootcert=str(pki.ca))
-    assert double.passwords == [PASSWORD]
+    assert double.mechanisms == [SCRAM]
 
 
 @pytest.mark.parametrize("sslmode", ["require", "verify-full"])
@@ -388,7 +390,7 @@ def test_ambient_client_certificate_is_never_presented(
             _row(keyring, port=double.port, sslmode=sslmode), keyring, **anchor
         )
     assert [(a.tls, a.client_certificate) for a in double.attempts] == [(True, False)]
-    assert double.passwords == [PASSWORD]
+    assert double.mechanisms == [SCRAM]
 
 
 def test_socket_directory_host_stays_a_socket_under_pghostaddr(
@@ -413,12 +415,12 @@ def test_pool_connects_with_the_anchor_of_its_registry(
         with pytest.raises(targets.TargetConnectionFailed):
             asyncio.run(_lease(registry, _row(keyring, port=double.port)))
     assert [a.tls for a in double.attempts] == [True]
-    assert double.passwords == []
+    assert double.mechanisms == []
     registry = targets.TargetPoolRegistry(keyring, sslrootcert=str(pki.ca))
     with _server(pki) as double:
         with pytest.raises(targets.TargetConnectionFailed):
             asyncio.run(_lease(registry, _row(keyring, port=double.port)))
-    assert double.passwords == [PASSWORD]
+    assert double.mechanisms == [SCRAM]
 
 
 @pytest.mark.parametrize(
@@ -601,7 +603,7 @@ def test_every_admin_connect_uses_the_configured_anchor(
             assert response.status_code == 503, response.text
             assert response.json()["details"] == {"message_key": "connection.failed"}
     assert [a.tls for a in double.attempts] == [True] * 4
-    assert double.passwords == [PASSWORD] * (4 if configured else 0)
+    assert double.mechanisms == [SCRAM] * (4 if configured else 0)
 
 
 @pytest.mark.parametrize("raw", [None, "", "system"])

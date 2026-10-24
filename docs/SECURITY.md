@@ -73,14 +73,14 @@ session state пула, residual author risk wrappers остаётся.
 подключается только с `sslmode=verify-full`; сервер проверяется по
 `SQLPLUS_TARGET_SSLROOTCERT` (`system` или PEM-файл CA), а TLS profile connect
 задан явно и не зависит от PG* переменных процесса. TLS-случаи проверены
-на wire double, который записывает полученный пароль.
+на wire double, который записывает начатый клиентом вход SCRAM.
 
 | Угроза | Контроль | Проверка |
 |---|---|---|
 | Удалённый target со слабым `sslmode` отдаёт пароль посреднику | Create и PATCH — `400 connection.tls_required`; строка, сохранённая до среза, отказывает до secret и DNS | 6 вариантов create, проверка пары в PATCH; test/audit — `503`, lease без connect |
-| Сертификат чужого CA, с чужим именем или self-signed | `verify-full` по якорю SQLplus | Пароль получает только сервер configured CA с верным именем |
+| Сертификат чужого CA, с чужим именем или self-signed | `verify-full` по якорю SQLplus | До входа SCRAM доходит только сервер configured CA с верным именем |
 | Якорь доверия из окружения (`PGSSLROOTCERT`, `~/.postgresql/root.crt`) | Явный `sslrootcert`, по умолчанию `system` | Ambient CA не принят ни connection test, ни pool |
-| Client certificate, GSS или адрес из окружения процесса | `sslcertmode=disable`, `gssencmode=disable`, `require_auth=!gss,!sspi`, `channel_binding=prefer`, TLS ≥ 1.2, пустой `hostaddr` | Сертификат не предъявлен, socket не стал TCP, connect к PostgreSQL 16 с каждой переменной |
+| Client certificate, GSS или адрес из окружения процесса | `sslcertmode=disable`, `gssencmode=disable`, `require_auth=scram-sha-256` (S12-TARGET-05), `channel_binding=prefer`, TLS ≥ 1.2, пустой `hostaddr` | Сертификат не предъявлен, socket не стал TCP, connect к PostgreSQL 16 с каждой переменной |
 | Негодный якорь молча ломает каждый verified connect | Startup проверяет абсолютный путь, чтение и хотя бы один сертификат | 8 отказов без печати значения, 4 положительных контроля |
 
 Остаточный риск: `system` доверяет каждому CA системного store, поэтому для
@@ -114,6 +114,25 @@ deactivate connection или `pg_terminate_backend` sessions роли SQLplus). 
 `pg_terminate_backend`, рестарта target или `idle_session_timeout` каждая
 закрытая сервером idle session роняет один run с `run.connection_unavailable`:
 проверки живости перед lease нет.
+
+Срез S12-TARGET-05 — `api/tests/test_target_auth_s12.py`: каждый target
+connect идёт с `require_auth=scram-sha-256`, и сервер должен завершить обмен
+SCRAM-SHA-256. libpq не отвечает на запрос cleartext- или md5-пароля и не
+продолжает session, которую сервер открыл без обмена (trust, peer, GSS, SSPI).
+Target role хранит пароль как SCRAM, `pg_hba` даёт ей `scram-sha-256`, иначе
+connect — `503 connection`. Находки и решение —
+[s12-target-auth.md](../s12-target-auth.md).
+
+| Угроза | Контроль | Проверка |
+|---|---|---|
+| Сервер под контролем admin (сертификат из `system` store, локальный listener) просит пароль открытым текстом или md5 и получает secret или значение `env` | Пароль не покидает API: сервер получает только доказательство SCRAM | Cleartext и md5 в service test, grant audit и lease — `TargetConnectionFailed`, double не получил ничего |
+| Connection на кластер host с trust или peer открывает `assist` под identity процесса API | Session без обмена SCRAM не продолжается | Trust в трёх точках connect и create admin — отказ, `503 connection.failed`, строки нет |
+| Ложный отказ настоящему серверу | SCRAM — default PostgreSQL 14+ | Connection test к PostgreSQL 16 тестового кластера проходит |
+
+Остаточный риск: сервер, которому отдан обмен SCRAM, может подбирать слабый
+пароль offline, поэтому смена host или port без secret и имя переменной `env`
+без префикса закрываются отдельно (S12-TARGET-06); процесс, занявший локальный
+socket или порт со слабым `sslmode`, видит данные session, но не пароль.
 
 Источники истины: `ARCHITECTURE.md` §§3.1, 4, 5, 7, 9–11;
 `DATA_MODEL.md`; `EXEC_PIPELINE.md`; `API.md`; принятые решения проходов 1–3
@@ -181,6 +200,10 @@ SQL validator снижает риск ошибки, но не сужает по�
   Ротация: CA — замена файла (читается при каждом physical connect), пароль —
   PATCH secret (commit, затем invalidation pool), `env` provider —
   перезапуск процесса.
+- Target login — только SCRAM-SHA-256 (S12-TARGET-05): пароль target не
+  уходит серверу ни открытым текстом, ни как md5, а сервер, который пускает
+  без обмена (trust, peer), session не получает. Поэтому connection на
+  `assist` или другой кластер host не открывает их под identity процесса API.
 - Grant audit — снимок прав target role на `checked_at`, а не enforcement
   (S12-TARGET-03). Права на объекты PostgreSQL проверяет на каждом
   statement; отзыв логина (NOLOGIN, REVOKE CONNECT, VALID UNTIL, новый пароль,
@@ -258,7 +281,7 @@ SQLplus. Любой новый обход этих четырёх потоков
 
 | STRIDE | Угроза | Control и источник | Остаточный риск | Проверки |
 |---|---|---|---|---|
-| Spoofing | Подмена удалённого target или DNS/TLS downgrade | Удалённый host только `verify-full` по `SQLPLUS_TARGET_SSLROOTCERT`, явный TLS profile без PG* окружения, bounded connection test и видимый grant audit | `system` доверяет каждому CA системного store; CRL не проверяется; локальный target со слабым режимом доверяет host | SEC-S2C-03, S12-TARGET-01 |
+| Spoofing | Подмена удалённого target или DNS/TLS downgrade | Удалённый host только `verify-full` по `SQLPLUS_TARGET_SSLROOTCERT`, явный TLS profile без PG* окружения, вход только SCRAM-SHA-256, bounded connection test и видимый grant audit | `system` доверяет каждому CA системного store; CRL не проверяется; локальный target со слабым режимом доверяет host | SEC-S2C-03, S12-TARGET-01, S12-TARGET-05 |
 | Tampering | DML/DDL, data-modifying CTE или side-effect function | Recursive AST rejection, minimal grants, revoked function EXECUTE/TEMP, всегда `BEGIN READ ONLY`; `ARCHITECTURE.md` §§4.1, 7 | READ ONLY не блокирует все внешние side effects; доступная функция остаётся полномочием author | SEC-S3A-01, SEC-S3A-03, SEC-S3B-02 |
 | Repudiation | Target query не связан с user/revision/SQL | `run` хранит user, revision/draft, connection, `params_hash`, `sql_hash`, budget и outcome | `params_hash` доказывает равенство запроса, но не раскрывает его для расследования | SEC-S3B-07, SEC-S10-02 |
 | Information disclosure | Author исследует данные зоны; viewer получает raw masked column | `connection_acl`, separate roles/zones, report ACL, wrapper mask до serialization | Author с `can_use` намеренно имеет все SELECT/EXECUTE полномочия роли | SEC-S2C-07, SEC-S3B-06 |
@@ -837,7 +860,7 @@ security mechanism скрытым operational assumption или UI-only запр
 |---|---|---|
 | S12-AUTH-01 | Timing/user enumeration для unknown login, bad password и lock transition; distributed guessing и lockout DoS | Закрыт 2026-10-24: единый `401` без `423`, Argon2id без блокировки строки, ingress rate-limit обязателен; измеренный residual risk принят — §5.1 |
 | S12-AUTH-02 | Session/CSRF races: concurrent login, refresh, password/role change, logout-all; replay старых cookies/reset links | Закрыт 2026-10-24: ни одна отозванная identity и ни один ротированный CSRF token не проходят guard после commit — refresh и auth handlers повторяют решение под блокировкой строки session; deactivation и `revoke-all` гасят reset links (`reset_epoch`); residual окно принятого запроса — §5.2 |
-| S12-TARGET-01 | Production TLS identity: `sslmode`, CA/hostname, DNS и credential rotation | Закрыт 2026-10-24: удалённый target только `verify-full` по `SQLPLUS_TARGET_SSLROOTCERT`, строки до среза не подключаются, TLS profile не зависит от PG* окружения; ротация CA и пароля — §1.3; residual — `system` store и отсутствие CRL |
+| S12-TARGET-01 | Production TLS identity: `sslmode`, CA/hostname, DNS и credential rotation | Закрыт 2026-10-24: удалённый target только `verify-full` по `SQLPLUS_TARGET_SSLROOTCERT`, строки до среза не подключаются, TLS profile не зависит от PG* окружения; ротация CA и пароля — §1.3; residual — `system` store и отсутствие CRL. Credential: вход только SCRAM-SHA-256, пароль не уходит открытым текстом или md5, сервер без обмена session не получает (S12-TARGET-05); имя `env` и secret при смене endpoint — S12-TARGET-06 |
 | S12-TARGET-02 | Реальные side effects доступных functions: `dblink`, large objects, `pg_notify`, FDW, untrusted extensions, SECURITY DEFINER/search_path | Закрытый deny/grant corpus по поддерживаемому PostgreSQL 16 и документированный residual author risk |
 | S12-TARGET-03 | Grant audit TOCTOU после изменения grants и pool reuse | Закрыт 2026-10-24: audit — снимок на `checked_at`, его обновляют только create и явный audit, PATCH connect-полей и secret очищает; run по нему не блокируется; PATCH и deactivate доходят до каждого процесса API через committed row; lease не выдаётся на pooled session старше часа; residual — блок среза выше и §1.3 |
 | S12-DISC-01 | PII/secret sentinels во всех pre/post-header errors, CSV partial files, caches, telemetry, crash dumps и accessibility tree | Zero raw sentinel вне явно разрешённого PII response. API-часть закрыта 2026-10-24: ошибки до и после header, partial CSV, исключение после первого byte, NOTICE target, stdout/stderr и старт с malformed `SQLPLUS_DATABASE_URL` — §6.3; открыто — accessibility tree, DOM и storage браузера; cache headers — S12-WEB-01 |

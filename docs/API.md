@@ -1079,6 +1079,13 @@ PATCH, который пишет `host` или `sslmode`, проверяет п�
 `~/.postgresql`; client certificate, GSS encryption, GSS/SSPI login и TLS
 ниже 1.2 не используются, и PG* переменные процесса этот profile не меняют.
 
+**S12-TARGET-05 — вход в target.** Каждый connect требует, чтобы сервер
+завершил обмен SCRAM-SHA-256 (`require_auth=scram-sha-256`). На запрос
+cleartext- или md5-пароля пароль не уходит, а сервер, который пускает без
+обмена (trust, peer), session не получает: test, audit и create — `503
+connection` с `connection.failed`, run — обычный `connection`. Target role
+нужен SCRAM-пароль и строка pg_hba `scram-sha-256`.
+
 `ConnectionTest` содержит `ok=true`, `latency_ms`, `server_version`.
 Failure возвращает envelope, а не `ok=false`. `GrantAudit` содержит:
 
