@@ -1,6 +1,30 @@
 # SQLplus — текущая передача
 
-Актуальное состояние S9b на 2026-10-22 — [s9b-export.md](../s9b-export.md).
+Текущий срез S12-TARGET-02: built-ins с SQL-текстом (`query_to_xml*`, `cursor_to_xml*`, `ts_stat`, `ts_rewrite`) обходили deny-list — на PG16 preview автора оставлял session advisory lock в target pool и обрывал чужую сессию той же роли. Они добавлены в deny-list, pool делает `DISCARD ALL` при возврате соединения. Весь API-набор на iMac — 1612 passed и 1 skipped; весь браузерный — 303 passed и 1 failed (`report-export.spec.ts:445`, axe contrast после смены темы; отдельно 3 из 3) — [s12-target-side-effects.md](../s12-target-side-effects.md). Следующие пункты S12: S12-AUTH-01 ждёт решения владельца (enumeration через 401→423 и lockout DoS: принять риск с ingress rate-limit или менять контракт 423), далее AUTH-02, TARGET-01/03, DISC-01, WEB-01, R3-ревью. Commit/push и MyFlow не выполнялись.
+
+Предыдущий срез S12-CRYPTO-02: сбой посреди `secrets rotate` (убитый процесс и завершённый backend) ничего не фиксирует, envelope чужой строки отклоняется, файловый `pg_dump`/`pg_restore` без keyring секретов не даёт, с keyring — даёт; 4 новых теста `api/tests/test_secrets_recovery_s12.py`, весь API-набор на iMac — 1578 passed и 1 skipped, корневые — 253 passed и 1 skipped, две мутации убиты. Границы — SECURITY.md §7.2. Commit/push и MyFlow не выполнялись.
+
+Предыдущий срез S12: после исправления authenticated JSON в secrets.open на iMac/PostgreSQL 16 прошли 114 тестов codec/adversarial/rotation/repair, exit 0. Restore проверен через TEMPLATE с подходящим keyring. Границы и прежний lint UP012 — SECURITY.md §7.2. Предыдущие log и supply срезы — §6.2 и [s12-supply-check.md](../s12-supply-check.md).
+
+Предыдущий срез S12: audit зависимостей и SBOM — [s12-supply.md](../s12-supply.md).
+
+Текущий срез S12: adversarial SQL — [s12-sql-adversarial.md](../s12-sql-adversarial.md).
+
+S12 начат: защитные заголовки API и 120 passing tests — [s12-api-headers.md](../s12-api-headers.md).
+
+Актуальный срез: функциональный DoD S10 подтверждён — [s10-acceptance.md](../s10-acceptance.md).
+Предыдущий срез S10 extensions UI — [s10-extensions-ui.md](../s10-extensions-ui.md).
+Предыдущий срез S10 discovery UI — [s10-discovery-ui.md](../s10-discovery-ui.md).
+Предыдущий срез S10 extension guard — [s10-extension-guard.md](../s10-extension-guard.md).
+Предыдущий срез S10 extensions CRUD API — [s10-extensions-api.md](../s10-extensions-api.md).
+Предыдущий срез S10 discovery API — [s10-discovery.md](../s10-discovery.md).
+Предыдущий срез S10 retention UI — [s10-retention-ui.md](../s10-retention-ui.md).
+Предыдущий срез S10 retention API — [s10-retention.md](../s10-retention.md).
+Предыдущий срез S10 runs UI на 2026-10-23 — [s10-runs-ui.md](../s10-runs-ui.md).
+Предыдущий срез S10 runs API — [s10-runs.md](../s10-runs.md).
+Предыдущий срез S10 connections — [s10-connections.md](../s10-connections.md).
+Предыдущий срез S10 users — [s10-users.md](../s10-users.md).
+Предыдущий завершённый срез S9b — [s9b-export.md](../s9b-export.md).
 Ниже сохранена передача предыдущих срезов на 2026-10-05.
 
 Обновлено 2026-10-05. Последний слайс — S9a, коммит `b29a7a0` (локальный,

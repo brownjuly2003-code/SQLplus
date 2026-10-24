@@ -19,6 +19,13 @@ Shell SHALL поддерживать три режима shadcn tokens: `light`,
 ## Requirement: production CSP без inline и HSTS на всех страницах
 Production responses SHALL задавать CSP без inline execution и HSTS. Security headers SHALL NOT ослабляться для admin/author pages. Cookie flags SHALL оставаться exact (`docs/SECURITY.md` SI-13, SI-19; `docs/ACCEPTANCE.md` UI-8).
 
+API data responses SHALL задавать `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'` и `X-Content-Type-Options: nosniff`, включая ошибки и streaming. При настроенном HTTPS `SQLPLUS_PUBLIC_ORIGIN` API SHALL задавать `Strict-Transport-Security: max-age=31536000`; HTTP или отсутствующий origin SHALL NOT включать HSTS. Недоверенные `Forwarded`/`X-Forwarded-Proto` SHALL NOT выбирать профиль. Это не заменяет CSP отдельно обслуживаемого HTML frontend.
+
+### Scenario: S12 API — профиль на успешных ответах, ошибках и потоке
+- **GIVEN** HTTP, HTTPS или отсутствующий public origin
+- **WHEN** клиент получает health, 404, 500 или NDJSON с подставленным proxy header
+- **THEN** CSP/nosniff присутствуют; HSTS определяется только public origin; тело потока сохранено
+
 ### Scenario: SEC-S6-04 / SI-19 — CSP блокирует inline, HSTS есть, cookie exact
 - **GIVEN** production header profile и страницы viewer/author/admin
 - **WHEN** загружают shell/report, пытаются inline script/style и inspect headers/cookie

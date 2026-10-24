@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import re
 from secrets import token_bytes
 from typing import Any
@@ -20,7 +21,7 @@ from Cryptodome.Cipher import AES
 from psycopg.pq import TransactionStatus
 
 from sqlplus.keys import MAX_KEY_VERSION, decode_master_key, hkdf_sha256
-from sqlplus.strict_json import is_contract_text
+from sqlplus.strict_json import is_contract_text, parse_strict_json
 
 ENVELOPE_INFO = b"sqlplus:v1:secret-envelope"
 MESSAGE_KEY = "secrets.unavailable"
@@ -155,6 +156,8 @@ def _contract_json(value: object) -> bool:
             continue
         if not (item is None or isinstance(item, (bool, int, float))):
             return False
+        if isinstance(item, float) and not math.isfinite(item):
+            return False
     return True
 
 
@@ -222,11 +225,11 @@ def open(
     cipher.update(associated)
     try:
         plaintext = cipher.decrypt_and_verify(ciphertext, tag)
-        value = json.loads(plaintext.decode("utf-8"))
+        value = parse_strict_json(plaintext)
     except (RecursionError, TypeError, ValueError):
         # MAC check failure, invalid UTF-8 and invalid JSON are ValueErrors.
         raise SecretsUnavailable from None
-    if not isinstance(value, dict):
+    if not _contract_json(value):
         raise SecretsUnavailable
     return value
 

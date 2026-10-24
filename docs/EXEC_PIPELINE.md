@@ -361,6 +361,7 @@ unqualified вызов. Wrapper-функции всё равно не обнар
 | `pg_notify` | deny | создаёт внешний side effect вне result set |
 | `txid_*` | deny | может выделять/наблюдать transaction IDs и создавать нагрузку |
 | `pg_current_xact_id`, `pg_current_xact_id_if_assigned` | deny | выделяет либо раскрывает текущий transaction ID |
+| `query_to_xml`, `query_to_xmlschema`, `query_to_xml_and_xmlschema`, `cursor_to_xml`, `cursor_to_xmlschema`, `ts_stat`, `ts_rewrite` | deny | выполняют SQL-текст из значения: строковый литерал недоступен AST и вызывает любое имя этого списка (S12-TARGET-02) |
 | `pg_sleep`, `pg_sleep_for`, `pg_sleep_until` | allow | timeout/deadline — измеряемая граница; нужен cancellation corpus |
 
 Qualified `pg_catalog.pg_notify(...)` и unqualified `pg_notify(...)`
@@ -713,6 +714,13 @@ connection/user limits подмешиваются в `run.budget` для ауд�
 и `max_size=connection.max_concurrency`. Изменение connection generation или
 секрета создаёт новый pool; старый перестаёт принимать leases и закрывается
 после возврата текущих соединений.
+
+Pool reset — `DISCARD ALL` в reset callback `psycopg_pool` при каждом
+возврате соединения. `ROLLBACK` снимает только transaction-local состояние:
+session advisory locks, соединения `dblink`, prepared statements и session
+settings, оставленные run через target-side wrapper, иначе достались бы
+следующему lease. psycopg очищает свой кэш prepared statements по `DISCARD`.
+Ошибка reset закрывает соединение, а не возвращает его в pool (S12-TARGET-02).
 
 До pool стоит bounded FIFO admission queue. Сначала request занимает user
 slot, затем встаёт в FIFO конкретного connection; каждый request использует

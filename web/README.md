@@ -71,7 +71,7 @@ S9b добавляет «Экспорт CSV» при `can_export && export_allow
 
 Колонки редактируются в порядке capture: подписи, совместимые formats, visible/sortable/is_key и sensitivity; имена, типы и position фиксированы, link trigger показан read-only по текущим links. Контракт сортировки упорядочен, tie-breaker доступен только ключевой колонке; его отсутствие предупреждает о невозможности seal, но не блокирует Save. Визуализация сохраняет закрытый chart_config даже при виде «Таблица», предлагает только eligible колонки и использует общий ReportChart по строкам последнего Preview с таблицей рядом. После reload строки требуют нового Preview. Бюджеты и export_allowed находятся под параметрами Design; пустые caps используют profile defaults, числовые caps могут только ужесточать их. S7a3 проверяется `web/tests/authoring-columns.spec.ts` (real API/REF-1, WCAG/CSP и narrow layout) и focused контрактными тестами `tests/test_authoring_presentation_s7a3.py`.
 
-Стек закреплён в `package.json` и `package-lock.json`: Node 24.21+, Vite 8.3.0,
+Стек закреплён в `package.json` и `package-lock.json`: Node 24.21+, Vite 8.3.5,
 React 19.2.8, TypeScript 6.0.3 strict, Tailwind 4.3.3, shadcn/ui,
 TanStack Router 1.170.35 и Query 5.102.8, AG Grid Community/React 36.1.0.
 Golos Text и шрифт иконок AG Grid поставляются локально; лицензия AG Grid —

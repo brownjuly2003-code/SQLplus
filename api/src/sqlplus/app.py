@@ -188,6 +188,16 @@ class TraceAccessMiddleware(BaseHTTPMiddleware):
             **extra,
         )
         response.headers[TRACE_HEADER] = trace_id
+        # Data-only API policy; the separately served HTML shell needs its own CSP.
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'none'; frame-ancestors 'none'; "
+            "base-uri 'none'; form-action 'none'"
+        )
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        # Trust configured public origin, never client-controlled proxy headers.
+        origin = request.app.state.settings.public_origin
+        if origin and origin.startswith("https://"):
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
         reset_trace_id()
         return response
 

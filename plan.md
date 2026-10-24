@@ -224,6 +224,14 @@ graph TD
 ## Фаза 3 — Готовность к продакшену
 
 ### S12 — Security audit · M · **R3: `/security-review` + sol**
+- Authenticated plaintext secrets: strict JSON и finite numbers после AES-GCM; 15 новых cases. На iMac/PostgreSQL 16 — 114 passed с codec/rotation/repair регрессией, включая TEMPLATE restore с нужным keyring. Детали — `docs/SECURITY.md` §7.2.
+- Сбой посреди ротации, перенос envelope и файловый backup (S12-CRYPTO-02): убитый процесс `secrets rotate` и завершённый backend в фазе UPDATE ничего не фиксируют, повтор успешен; envelope чужой строки отклоняется; `pg_dump`/`pg_restore` без keyring не открывает секреты, с keyring — открывает и ротируется. 4 новых теста, весь API-набор на iMac — 1578 passed и 1 skipped, две мутации убиты; границы — `docs/SECURITY.md` §7.2.
+- Side effects доступных функций (S12-TARGET-02): built-ins с SQL-текстом (`query_to_xml*`, `cursor_to_xml*`, `ts_stat`, `ts_rewrite`) обходили deny-list — на PG16 preview оставлял session advisory lock в pool и обрывал чужую сессию той же роли. Они добавлены в deny-list, target pool делает `DISCARD ALL` при возврате соединения. 34 новых случая, весь API-набор на iMac — 1612 passed и 1 skipped; residual risk target-side wrappers остаётся — [s12-target-side-effects.md](s12-target-side-effects.md).
+- HTTP log injection и concurrent trace isolation: 17 новых adversarial cases, 46 passed с регрессией на Windows; границы S12-AUDIT-01 — `docs/SECURITY.md` §6.2.
+- Advisory audit и SBOM выполнены, Vite/shadcn исправлены; license/CI gate открыт — [s12-supply.md](s12-supply.md).
+- Офлайн-проверка audit/SBOM, явной license policy и экспорт всех Python pins: 60 CLI tests passed, snapshot web=522/api=40; утверждение license policy открыто — [s12-supply-check.md](s12-supply-check.md).
+- CI workflow: проверка сохранённого snapshot и отдельный fresh-audit со сбором advisories/SBOM; локально оба аудита без advisories, actionlint pass. GitHub-run не выполнен, policy поставки не применяется.
+- Частичные результаты: [заголовки API](s12-api-headers.md), [adversarial SQL](s12-sql-adversarial.md). Полный DoD S12 ещё открыт.
 - `docs/SECURITY.md` v1: STRIDE дополнен, таблица «угроза → контроль → тест»; adversarial-корпус сверх слайсовых негативных тестов: SQL (multi-statement, `;` в строках, `SELECT … INTO`, DDL/DML в CTE, функции-обёртки, `pg_sleep` в бюджете), параметры (тип, размер, unicode), сортировка (инъекция имени), drill (подмена target/mapping/контракта), сессии, экспорт (обход ACL и бюджета), секреты (утечка в логах/ответах/бэкапе), disclosure policy во всех четырёх путях.
 - Заголовки (CSP без inline, HSTS), аудит зависимостей (`uv`, `npm audit`), лицензии, SBOM.
 - DoD: корпус зелёный; `/security-review` без high; sol без high; SBOM в артефактах.

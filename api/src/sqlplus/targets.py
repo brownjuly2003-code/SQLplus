@@ -626,11 +626,18 @@ class TargetPoolRegistry:
         async def configure(conn: AsyncConnection[Any]) -> None:
             await conn.set_autocommit(True)
 
+        async def reset(conn: AsyncConnection[Any]) -> None:
+            # ROLLBACK keeps session state: advisory locks, dblink links and
+            # prepared statements of a run must not reach the next lease.
+            # psycopg clears its prepared-statement cache on DISCARD.
+            await conn.execute("DISCARD ALL")
+
         pool = _TargetPool(
             "",
             connection_class=_counted_connection_class(self._counter),
             kwargs=kwargs,
             configure=configure,
+            reset=reset,
             min_size=0,
             max_size=target.max_concurrency,
             open=False,

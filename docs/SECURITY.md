@@ -4,6 +4,50 @@
 разработчиков, reviewers и QA и задаёт минимальную модель угроз STRIDE,
 нормативные security-инварианты и отрицательные проверки по слайсам.
 
+Реализованная часть SI-19 на S12: API data responses (включая 404/500 и
+streaming) задают `Content-Security-Policy: default-src 'none';
+frame-ancestors 'none'; base-uri 'none'; form-action 'none'` и
+`X-Content-Type-Options: nosniff`. При HTTPS `SQLPLUS_PUBLIC_ORIGIN` добавляется
+`Strict-Transport-Security: max-age=31536000`, без includeSubDomains/preload.
+HTTP/отсутствующий origin не включает HSTS; proxy headers не выбирают профиль.
+Проверка: `api/tests/test_security_headers_s12.py`. CSP отдельно обслуживаемого
+HTML production deployment и полная проверка SI-19 ещё открыты.
+Срез dependency audit/SBOM: [s12-supply.md](../s12-supply.md) — npm и Python
+без известных advisories на дату снимка, inventory совпадает с lock-файлами.
+Утверждение license policy, GitHub-run и bundled dependencies остаются открыты;
+GPL/LGPL и прочие declarations — [LICENSES.md](LICENSES.md).
+Офлайн-проверка снимка — `tools/supply_check.py`: lock hashes, audit status,
+точный SBOM inventory и наличие license metadata; 47 CLI tests.
+Запуск и границы — [s12-supply-check.md](../s12-supply-check.md).
+Она не подтверждает свежесть advisories, provenance или разрешение лицензий.
+Workflow `supply-snapshot.yml` дополнен отдельным fresh-audit job: npm audit,
+pip-audit, новые SBOM и повторная сверка с locks. Экспорт всех Python pins
+защищён ещё 13 CLI-тестами. Локально свежий audit 2026-10-23 — без advisories,
+inventory web=522/api=40; запуск workflow на GitHub ещё не выполнен.
+
+Дополнительные доказательства S12 — `api/tests/test_sql_adversarial_s12.py`:
+
+| Угроза | Контроль | Проверка |
+|---|---|---|
+| Encoded/quoted function names в CASE, CTE, LATERAL | AST denylist после разбора PostgreSQL identifiers | 16 комбинаций, `function_not_allowed` |
+| Вложенные DML/locks, INTO и дополнительный statement | Рекурсивный AST и tokenizer | 8 payloads, структурный отказ без syntax error |
+| Sort injection и невидимые символы | Точное имя колонки и enum direction/nulls | 6 отказов без echo |
+| SQL в значении bind | Typed adaptation и psycopg bindings | 5 round-trip на PostgreSQL 16 READ ONLY |
+| Ложный отказ на SQL-подобном тексте | Tokenizer учитывает quotes/comments | 3 положительных контроля |
+
+Эти проверки не доказывают безопасность доступных user-function wrappers
+или HTTP ACL; срез S12-TARGET-02 ниже закрывает built-ins с SQL-текстом и
+session state пула, residual author risk wrappers остаётся.
+
+Срез S12-TARGET-02 — `api/tests/test_target_side_effects_s12.py`:
+
+| Угроза | Контроль | Проверка |
+|---|---|---|
+| Denied function внутри SQL-текста `query_to_xml*`, `cursor_to_xml*`, `ts_stat`, `ts_rewrite` | Эти built-ins в deny-list (`EXEC_PIPELINE.md` §3.2) | 28 комбинаций на четырёх уровнях, 3 false-reject controls |
+| Session advisory lock переживает ROLLBACK и остаётся в pool | AST-отказ; `DISCARD ALL` при возврате в pool | Preview на PostgreSQL 16: 422, lock не взят |
+| `pg_terminate_backend` сессии той же target role | AST-отказ | Preview на PostgreSQL 16: 422, сессия жива |
+| Target-side wrapper оставляет session state следующему lease | `DISCARD ALL` в reset callback pool | 7 preview на одном backend pid, lock снят после каждого |
+
 Источники истины: `ARCHITECTURE.md` §§3.1, 4, 5, 7, 9–11;
 `DATA_MODEL.md`; `EXEC_PIPELINE.md`; `API.md`; принятые решения проходов 1–3
 в `reviews/REVIEW_sol.md`. Формы таблиц и ограничения БД определяет
@@ -289,6 +333,29 @@ NL question/answer/suggested SQL и raw driver/database exception. Для
 Access log reverse proxy также должен логировать route/path без query string.
 Это defense in depth: SI-08 всё равно запрещает чувствительные значения в URL.
 
+#### Проверенный срез S12-AUDIT-01: HTTP logs и trace isolation
+
+`api/tests/test_audit_adversarial_s12.py` проверяет настоящий ASGI middleware
+без lifespan/БД. 16 случаев: CRLF с поддельной JSON-записью, Unicode line
+separators, ANSI/NUL и SQL payload в path/query/body при HTTP 200/404/400/500.
+Cookie, Authorization, User-Agent, X-Request-ID и X-Forwarded-For содержат
+контрольные значения. В stdout остаётся ровно одна allowlisted JSON-запись;
+значения не попадают в stdout/stderr или response. Для известного маршрута
+записывается template, для неизвестного raw path отсутствует.
+Входные trace headers не задают trace ответа или записи журнала.
+
+Отдельный тест удерживает восемь запросов на барьере до одновременного входа:
+каждая handler/access-запись совпадает с trace своего ответа, все trace различны.
+После отдельного последовательного запроса вне-request emit не содержит trace.
+Продуктовый код не менялся: существующие controls выдержали корпус.
+
+Проверка Windows 2026-10-23: новый корпус + `test_health.py`, `test_errors.py`,
+`test_security_headers_s12.py` — 46 passed, exit 0; Ruff check/format — exit 0.
+Есть upstream DeprecationWarning Starlette об alias AnyIO BlockingPortal.
+Граница: in-process ASGI, без production ingress, внешнего log sink,
+аутентифицированных маршрутов и journal/retention races. S12-AUDIT-01 целиком
+не закрыт; operator tampering и внешняя retention policy требуют отдельной проверки.
+
 ## 7. Каталог отрицательных проверок
 
 Обозначение `—` в колонке class означает отсутствие error envelope. Для
@@ -346,6 +413,83 @@ SEC-S2B-05/07 (PATCH, reset-link) повторяется в S10. Эта табл
 | SEC-S2C-06 | Два независимых fixtures старой key version: один с injected bad tag, второй со всеми валидными envelopes | На bad-tag fixture вызвать failing rotation; отдельно на fresh valid fixture вызвать successful `secrets rotate`; проверить old/new keys и output | HTTP n/a; bad-tag fixture: exit nonzero и все rows неизменны на старой версии; fresh valid fixture: exit 0, все rows новой версии с unique nonce, old key не decrypts; key values и secrets отсутствуют в output | SI-15 |
 | SEC-S2C-07 | Author имеет `can_use` только зоны A; роль A видит отдельный canary | Preview canary в A и тот же intent в зоне B | A: 200/— и тем самым доказана широкая власть роли; B: 403/`denied`, target B не вызван | SI-01, SI-21 |
 | SEC-S2C-08 | Backup `assist` содержит local envelopes; доступны отсутствующий, неверный и соответствующий versioned keyring cases | В изолированной среде восстановить один backup и запускать `secrets rotate` с каждым old-key case и новым key | HTTP n/a; без/с неверным old key exit nonzero, rows неизменны и secrets не раскрыты; с соответствующим keyring exit 0, все envelopes получают новую version и проходят контрольное decrypt | SI-15 |
+
+#### Срез S12-CRYPTO-01: валидация authenticated plaintext
+
+`api/tests/test_secrets_adversarial_s12.py` независимо создаёт AES-GCM envelopes
+с корректными key/AAD/tag и недопустимым содержимым. До исправления `open()`
+принимал 11 случаев: duplicate keys, NaN/Infinity, overflow `1e999`, NUL и lone
+surrogates. Это дефект проверки формата после аутентификации, а не обход AES-GCM:
+для создания такого ciphertext нужен ключ либо иной доверенный writer.
+
+`open()` теперь применяет общий strict JSON parser и проверяет contract JSON,
+включая конечность float. Нарушение даёт только `SecretsUnavailable` без key,
+plaintext или частей envelope. Валидные данные, записанные `seal()`, совместимы.
+Корпус: 12 отрицательных случаев и 3 положительных независимых envelope.
+
+Windows 2026-10-23: новый корпус, `test_secrets_codec_s2c1.py` и четыре unit-теста
+из `test_secrets_repair_s2c1.py` (600 уровней, чрезмерная глубина seal/open,
+циклы/shared objects) — 97 passed, exit 0. Начальный прогон нового корпуса:
+11 failed / 4 passed. Есть upstream warning Starlette/AnyIO.
+Новый тест проходит Ruff; в существующем `secrets.py` остался прежний UP012
+на неизменённом `.encode("utf-8")` в `aad()`, общий lint этих файлов не зелёный.
+На iMac 2026-10-23 после исправления выполнена PostgreSQL 16 регрессия:
+`python -m pytest -q tests/test_secrets_rotate_s2c1.py tests/test_secrets_repair_s2c1.py tests/test_secrets_codec_s2c1.py tests/test_secrets_adversarial_s12.py --tb=short`
+из `api/` — 114 passed, 1 upstream warning, exit 0 (8.37 s).
+Текущий API скопирован в отдельный каталог; путь импортированного `secrets.py`
+проверен до запуска. Использованы одноразовые тестовые базы, запущенный для
+проверки собственный PG16 остановлен; runner завершился `SQLPLUS_CRYPTO_EXIT=0`.
+Подтверждены успешная ротация, полный rollback при bad tag, отказ при занятом
+write lock, устаревшем keyring и неподходящей изоляции, восстановление с нужным
+keyring через копию базы `CREATE DATABASE ... TEMPLATE ...`.
+Это не проверка файлового backup/restore или аварийного завершения процесса
+посреди ротации; оба пункта закрыты следующим срезом.
+
+#### Срез S12-CRYPTO-02: сбой посреди ротации, перенос envelope, файловый backup
+
+`api/tests/test_secrets_recovery_s12.py`, четыре теста на PostgreSQL 16.
+`secrets rotate` идёт настоящим дочерним процессом (`python -m sqlplus.cli`).
+Trigger `BEFORE UPDATE` на `extension` ждёт advisory lock, который держит
+тест, поэтому процесс останавливается в фазе UPDATE: все connection envelopes
+уже перешифрованы в его транзакции, commit не сделан. Backend находится по
+`application_name` (`PGAPPNAME`), остановка подтверждается в
+`pg_stat_activity` — ожидание `Lock/advisory` на `UPDATE extension`.
+
+- Процесс убит (`kill`, на Windows TerminateProcess): exit не 0, stdout пуст;
+  после освобождения lock backend заканчивает транзакцию без commit. Все строки
+  совпадают со снимком до запуска, версия 1, каждая открывается старым ключом.
+  Повторный rotate тем же новым ключом — exit 0, все строки версии 2.
+- Backend завершён `pg_terminate_backend` (потеря серверной сессии): exit 1 и
+  одна строка `sqlplus: secrets rotate failed`, без DSN, ключей, plaintext,
+  envelope и AAD; данные не изменились, повторный rotate успешен.
+- Envelopes двух connection поменяны местами в базе: каждый целый и
+  открывается только с AAD исходной строки; rotate — exit 1
+  `an envelope does not open with the current key; nothing was changed`,
+  строки не изменились.
+- Файловый backup: `pg_dump --format=custom --compress=0` и `pg_restore
+  --no-owner` в пустую базу; бинарники — того же сервера (`BINDIR` из view
+  `pg_config`), иначе тест пропускается. В файле есть envelopes, но нет master
+  key и plaintext. Восстановленная база равна исходной; чужой ключ не открывает
+  ни одного envelope, rotate с ним — exit 1 без изменений; с исходным keyring
+  все секреты открываются и ротация проходит.
+
+Проверки 2026-10-23, iMac/PostgreSQL 16 через `imac_e2e.sh --api-pytest`:
+новый файл — 4 passed (backup-тест выполнялся, не пропущен); весь API-набор —
+1578 passed и 1 skipped (`test_loop.py`, Windows-only), exit 0, 327 с.
+Windows: корневые тесты — 253 passed и 1 skipped; `ruff check .` и
+`ruff format --check .` (системный ruff 0.15.22, как в gate) — без замечаний.
+Прежнее замечание UP012 относится к ruff 0.16.7 из `api/.venv`: его набор
+правил по умолчанию шире и даёт замечания по всему коду, gate его не использует.
+Мутации в клоне (`IMAC_E2E_TREE`): rotate в autocommit без транзакции — оба
+crash-теста красные (строки connection уже версии 2); AAD без `row_id` — красный
+только тест перестановки. Первый прогон был зелёным сразу, поэтому способность
+тестов падать показана мутациями.
+
+Границы: аварийная остановка самого PostgreSQL посреди ротации не
+воспроизводилась (она остановила бы общий тестовый кластер); атомарность
+обеспечивает одна транзакция и WAL сервера. Резервная копия keyring, её
+хранение и процедура вывода старого ключа — эксплуатационная часть S14a
+(`docs/DEPLOY.md`).
 
 ### 7.3 S3a — bind rewrite и AST validation
 

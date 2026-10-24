@@ -3,6 +3,16 @@
 ## Requirement: AST допускает только один SelectStmt без DML
 Токенизатор `:name` и рекурсивный AST SHALL принимать один statement с корнем `SelectStmt` и SHALL отклонять DML/DDL в CTE и подзапросах, `SELECT INTO`, locking clause, `COPY`, `LOCK` и denylist функций. Отклонение до target SHALL давать HTTP 422 и `error_class=sql_rejected`; `details.position` MAY быть null, если pglast 8.4 не даёт location (`docs/EXEC_PIPELINE.md` §§2–3; `docs/SECURITY.md` SI-04; `docs/EVIDENCE.md` S1b2-2).
 
+### Scenario: S12 — encoded names и вложенные конструкции не обходят guard
+- **GIVEN** SQL с Unicode-escaped именами опасных функций, quoted qualification, nested CTE, CASE и LATERAL
+- **WHEN** его проверяют через `validate_sql`
+- **THEN** опасные вызовы отклонены с `function_not_allowed`, DML/locks/INTO/multi-statement — структурным guard, а не syntax error; SQL-подобные литералы и комментарии принимаются
+
+### Scenario: S12 — sort payload отвергается, bind payload остаётся данными
+- **GIVEN** SQL payload в column/direction/nulls либо text bind, включая Unicode и placeholder-подобные строки
+- **WHEN** сортировка проходит `normalize_sort`, а bind выполняется драйвером на PostgreSQL 16 под `northwind_ro` в READ ONLY
+- **THEN** sort даёт `InvalidParameter` с `name=sort` без echo payload; bind возвращается ровно одним NFC-нормализованным значением
+
 ### Scenario: SEC-S3A-01 / SI-04 — DML CTE отклоняется до target
 - **GIVEN** author имеет все ACL
 - **WHEN** вызывают preview/seal с `WITH d AS (DELETE ... RETURNING ...) SELECT * FROM d` и другими DML CTE
@@ -14,7 +24,12 @@
 - **THEN** запрещённый SQL даёт HTTP 422 и `error_class=sql_rejected`; invalid runtime sort даёт HTTP 400, `error_class=invalid_parameter` и `details.name="sort"`; ни один injected statement не выполнен
 
 ## Requirement: denylist built-ins и отсутствие EXECUTE на user function
-Опасные built-ins (`pg_notify` без безопасной qualified fixture, `pg_catalog.set_config`) SHALL отклоняться AST. User function без `EXECUTE` grant SHALL падать драйвером до stream. Accepted qualified `reporting.pg_notify` control SHALL требовать временную безопасную `IMMUTABLE` fixture с cleanup до исходного snapshot (`docs/EXEC_PIPELINE.md` §3.2; `docs/EVIDENCE.md` S1b2-1; `docs/SECURITY.md` SI-03).
+Опасные built-ins (`pg_notify` без безопасной qualified fixture, `pg_catalog.set_config`) SHALL отклоняться AST. Built-ins, выполняющие SQL-текст из значения (`query_to_xml*`, `cursor_to_xml*`, `ts_stat`, `ts_rewrite`), SHALL отклоняться так же. Target connection SHALL возвращаться в pool только после `DISCARD ALL`. User function без `EXECUTE` grant SHALL падать драйвером до stream. Accepted qualified `reporting.pg_notify` control SHALL требовать временную безопасную `IMMUTABLE` fixture с cleanup до исходного snapshot (`docs/EXEC_PIPELINE.md` §3.2; `docs/EVIDENCE.md` S1b2-1; `docs/SECURITY.md` SI-03).
+
+### Scenario: S12 — SQL-текст в built-in и session state пула
+- **GIVEN** author SQL передаёт `pg_advisory_lock` или `pg_terminate_backend` сессии той же target role внутри SQL-текста `query_to_xml`, а отдельный target-side wrapper берёт session advisory lock
+- **WHEN** preview выполняется на PostgreSQL 16 под `northwind_ro`, wrapper — семь раз подряд
+- **THEN** SQL-текст в built-in даёт HTTP 422 и `error_class=sql_rejected` (`function_not_allowed`), lock не взят и чужая сессия жива; каждый preview wrapper — HTTP 200 без error_class, после него lock снят, а все семь идут на одном backend pid
 
 ### Scenario: SEC-S3A-03 — fixture control ACCEPT, built-ins rejected, cleanup полный
 - **GIVEN** harness снимком фиксирует schema/function/grants и на время case создаёт безопасную `reporting.pg_notify(text,text) IMMUTABLE` fixture с минимальным `EXECUTE`

@@ -1,0 +1,403 @@
+[
+    {
+        "name":  "alembic",
+        "version":  "1.20.0",
+        "source":  "https://pypi.org/pypi/alembic/1.20.0/json",
+        "license_expression":  "MIT",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "annotated-doc",
+        "version":  "0.0.5",
+        "source":  "https://pypi.org/pypi/annotated-doc/0.0.5/json",
+        "license_expression":  "MIT",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "annotated-types",
+        "version":  "0.8.0",
+        "source":  "https://pypi.org/pypi/annotated-types/0.8.0/json",
+        "license_expression":  "MIT",
+        "license_classifiers":  [
+                                    "License :: OSI Approved :: MIT License"
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "anyio",
+        "version":  "4.15.1",
+        "source":  "https://pypi.org/pypi/anyio/4.15.1/json",
+        "license_expression":  "MIT",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "argon2-cffi",
+        "version":  "25.1.0",
+        "source":  "https://pypi.org/pypi/argon2-cffi/25.1.0/json",
+        "license_expression":  "MIT",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "argon2-cffi-bindings",
+        "version":  "25.1.0",
+        "source":  "https://pypi.org/pypi/argon2-cffi-bindings/25.1.0/json",
+        "license_expression":  "MIT",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "cffi",
+        "version":  "2.1.1",
+        "source":  "https://pypi.org/pypi/cffi/2.1.1/json",
+        "license_expression":  "MIT-0",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "click",
+        "version":  "8.5.0",
+        "source":  "https://pypi.org/pypi/click/8.5.0/json",
+        "license_expression":  "BSD-3-Clause",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "colorama",
+        "version":  "0.4.6",
+        "source":  "https://pypi.org/pypi/colorama/0.4.6/json",
+        "license_expression":  null,
+        "license_classifiers":  [
+                                    "License :: OSI Approved :: BSD License"
+                                ],
+        "license":  ""
+    },
+    {
+        "name":  "fastapi",
+        "version":  "0.141.1",
+        "source":  "https://pypi.org/pypi/fastapi/0.141.1/json",
+        "license_expression":  "MIT",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "greenlet",
+        "version":  "3.5.5",
+        "source":  "https://pypi.org/pypi/greenlet/3.5.5/json",
+        "license_expression":  "MIT AND PSF-2.0",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "h11",
+        "version":  "0.16.0",
+        "source":  "https://pypi.org/pypi/h11/0.16.0/json",
+        "license_expression":  null,
+        "license_classifiers":  [
+                                    "License :: OSI Approved :: MIT License"
+                                ],
+        "license":  "MIT"
+    },
+    {
+        "name":  "httpcore2",
+        "version":  "2.12.0",
+        "source":  "https://pypi.org/pypi/httpcore2/2.12.0/json",
+        "license_expression":  "BSD-3-Clause",
+        "license_classifiers":  [
+                                    "License :: OSI Approved :: BSD License"
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "httpx2",
+        "version":  "2.12.0",
+        "source":  "https://pypi.org/pypi/httpx2/2.12.0/json",
+        "license_expression":  "BSD-3-Clause",
+        "license_classifiers":  [
+                                    "License :: OSI Approved :: BSD License"
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "httpx2-jsfetch",
+        "version":  "1.0",
+        "source":  "https://pypi.org/pypi/httpx2-jsfetch/1.0/json",
+        "license_expression":  "BSD-3-Clause",
+        "license_classifiers":  [
+                                    "License :: OSI Approved :: BSD License"
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "idna",
+        "version":  "3.19",
+        "source":  "https://pypi.org/pypi/idna/3.19/json",
+        "license_expression":  "BSD-3-Clause",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "iniconfig",
+        "version":  "2.3.0",
+        "source":  "https://pypi.org/pypi/iniconfig/2.3.0/json",
+        "license_expression":  "MIT",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "mako",
+        "version":  "1.4.1",
+        "source":  "https://pypi.org/pypi/mako/1.4.1/json",
+        "license_expression":  "MIT",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "markupsafe",
+        "version":  "3.0.3",
+        "source":  "https://pypi.org/pypi/markupsafe/3.0.3/json",
+        "license_expression":  "BSD-3-Clause",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "packaging",
+        "version":  "26.3",
+        "source":  "https://pypi.org/pypi/packaging/26.3/json",
+        "license_expression":  "Apache-2.0 OR BSD-2-Clause",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "pglast",
+        "version":  "8.4",
+        "source":  "https://pypi.org/pypi/pglast/8.4/json",
+        "license_expression":  "GPL-3.0-or-later",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "pluggy",
+        "version":  "1.6.0",
+        "source":  "https://pypi.org/pypi/pluggy/1.6.0/json",
+        "license_expression":  null,
+        "license_classifiers":  [
+                                    "License :: OSI Approved :: MIT License"
+                                ],
+        "license":  "MIT"
+    },
+    {
+        "name":  "psutil",
+        "version":  "7.2.2",
+        "source":  "https://pypi.org/pypi/psutil/7.2.2/json",
+        "license_expression":  null,
+        "license_classifiers":  [
+
+                                ],
+        "license":  "BSD-3-Clause"
+    },
+    {
+        "name":  "psycopg",
+        "version":  "3.3.5",
+        "source":  "https://pypi.org/pypi/psycopg/3.3.5/json",
+        "license_expression":  "LGPL-3.0-only",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "psycopg-binary",
+        "version":  "3.3.5",
+        "source":  "https://pypi.org/pypi/psycopg-binary/3.3.5/json",
+        "license_expression":  "LGPL-3.0-only",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "psycopg-pool",
+        "version":  "3.3.1",
+        "source":  "https://pypi.org/pypi/psycopg-pool/3.3.1/json",
+        "license_expression":  "LGPL-3.0-only",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "pycparser",
+        "version":  "3.0",
+        "source":  "https://pypi.org/pypi/pycparser/3.0/json",
+        "license_expression":  "BSD-3-Clause",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "pycryptodomex",
+        "version":  "3.23.0",
+        "source":  "https://pypi.org/pypi/pycryptodomex/3.23.0/json",
+        "license_expression":  null,
+        "license_classifiers":  [
+                                    "License :: OSI Approved :: BSD License",
+                                    "License :: Public Domain"
+                                ],
+        "license":  "BSD, Public Domain"
+    },
+    {
+        "name":  "pydantic",
+        "version":  "2.13.5",
+        "source":  "https://pypi.org/pypi/pydantic/2.13.5/json",
+        "license_expression":  "MIT",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "pydantic-core",
+        "version":  "2.46.5",
+        "source":  "https://pypi.org/pypi/pydantic-core/2.46.5/json",
+        "license_expression":  "MIT",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "pygments",
+        "version":  "2.21.0",
+        "source":  "https://pypi.org/pypi/pygments/2.21.0/json",
+        "license_expression":  "BSD-2-Clause",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "pytest",
+        "version":  "9.1.1",
+        "source":  "https://pypi.org/pypi/pytest/9.1.1/json",
+        "license_expression":  "MIT",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "ruff",
+        "version":  "0.16.7",
+        "source":  "https://pypi.org/pypi/ruff/0.16.7/json",
+        "license_expression":  "MIT",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "sqlalchemy",
+        "version":  "2.0.52",
+        "source":  "https://pypi.org/pypi/sqlalchemy/2.0.52/json",
+        "license_expression":  null,
+        "license_classifiers":  [
+
+                                ],
+        "license":  "MIT"
+    },
+    {
+        "name":  "starlette",
+        "version":  "1.6.0",
+        "source":  "https://pypi.org/pypi/starlette/1.6.0/json",
+        "license_expression":  "BSD-3-Clause",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "truststore",
+        "version":  "0.10.4",
+        "source":  "https://pypi.org/pypi/truststore/0.10.4/json",
+        "license_expression":  "MIT",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "typing-extensions",
+        "version":  "4.16.0",
+        "source":  "https://pypi.org/pypi/typing-extensions/4.16.0/json",
+        "license_expression":  "PSF-2.0",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "typing-inspection",
+        "version":  "0.4.4",
+        "source":  "https://pypi.org/pypi/typing-inspection/0.4.4/json",
+        "license_expression":  "MIT",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    },
+    {
+        "name":  "tzdata",
+        "version":  "2026.4",
+        "source":  "https://pypi.org/pypi/tzdata/2026.4/json",
+        "license_expression":  null,
+        "license_classifiers":  [
+
+                                ],
+        "license":  "Apache-2.0"
+    },
+    {
+        "name":  "uvicorn",
+        "version":  "0.52.4",
+        "source":  "https://pypi.org/pypi/uvicorn/0.52.4/json",
+        "license_expression":  "BSD-3-Clause",
+        "license_classifiers":  [
+
+                                ],
+        "license":  null
+    }
+]

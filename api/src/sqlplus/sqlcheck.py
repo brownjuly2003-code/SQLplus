@@ -679,6 +679,14 @@ _DENIED_EXACT = frozenset(
         "pg_notify",
         "pg_current_xact_id",
         "pg_current_xact_id_if_assigned",
+        # Run SQL text from a value, which would reach every name above.
+        "query_to_xml",
+        "query_to_xmlschema",
+        "query_to_xml_and_xmlschema",
+        "cursor_to_xml",
+        "cursor_to_xmlschema",
+        "ts_stat",
+        "ts_rewrite",
     }
 )
 _DENIED_PREFIXES = ("pg_advisory_", "lo_", "txid_")
