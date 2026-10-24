@@ -7,8 +7,16 @@ import {
   type ReactNode,
 } from 'react'
 import { Link, useRouterState } from '@tanstack/react-router'
-import { LayoutGrid, Menu, PenLine, Search, Settings2 } from 'lucide-react'
+import {
+  LayoutGrid,
+  Menu,
+  MessageCircle,
+  PenLine,
+  Search,
+  Settings2,
+} from 'lucide-react'
 import type { User } from '@/api/client'
+import { useEnabledExtensions } from '@/lib/extensions'
 import { Brand } from './brand'
 import { ThemeSelect } from './theme-provider'
 import { UserMenu } from './user-menu'
@@ -38,9 +46,11 @@ export function useReportSearch() {
 
 function Navigation({
   user,
+  canAsk,
   onNavigate,
 }: {
   user: User
+  canAsk: boolean
   onNavigate?: () => void
 }) {
   return (
@@ -65,6 +75,16 @@ function Navigation({
           Авторство
         </Link>
       )}
+      {canAsk && (
+        <Link
+          to="/ask"
+          activeProps={{ className: 'active', 'aria-current': 'page' }}
+          onClick={onNavigate}
+        >
+          <MessageCircle aria-hidden="true" size={18} />
+          Спросить
+        </Link>
+      )}
       {user.role === 'admin' && (
         <Link
           to="/admin/users"
@@ -80,6 +100,8 @@ function Navigation({
 }
 
 export function Shell({ user, children }: { user: User; children: ReactNode }) {
+  const extensions = useEnabledExtensions(user)
+  const canAsk = extensions.isSuccess && extensions.data.items.length > 0
   const [open, setOpen] = useState(false)
   const [sheet, setSheet] = useState(false)
   const opener = useRef<HTMLElement | null>(null)
@@ -135,7 +157,11 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
                 <SheetTitle>Навигация</SheetTitle>
                 <SheetDescription>Разделы SQLplus</SheetDescription>
               </SheetHeader>
-              <Navigation user={user} onNavigate={() => setSheet(false)} />
+              <Navigation
+                user={user}
+                canAsk={canAsk}
+                onNavigate={() => setSheet(false)}
+              />
             </SheetContent>
           </Sheet>
           <Button
@@ -154,7 +180,7 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
           </div>
         </header>
         <aside className="desktop-sidebar">
-          <Navigation user={user} />
+          <Navigation user={user} canAsk={canAsk} />
           <div className="sidebar-footer">
             <span className="sidebar-rule" />
             SQLplus<span>Отчёты и данные</span>

@@ -171,10 +171,32 @@ stdout (uvicorn's access log is disabled).
 
 ## Endpoints and OpenAPI
 
-Every other `docs/API.md` index row is routed (`sqlplus.routes`, one module
-per API.md section). Until its slice implements it, an endpoint answers HTTP
-501 with the envelope `error_class`=`not_implemented`; that status is
-scaffolding and is not in the OpenAPI document. Path identifiers (`slug`,
+S10 extensions: admin registry CRUD and enabled-only author/admin discovery
+are implemented; credentials are encrypted and write-only. See
+[s10-extensions-api.md](../s10-extensions-api.md). The ask route now enforces
+session/CSRF/role/report/connection guards. Without the optional X1 adapter,
+enabled extensions return safe 503; no provider probe or ext-run is performed.
+See [s10-extension-guard.md](../s10-extension-guard.md).
+
+S10 retention: `POST /api/v1/admin/retention/purge` handles one admin + CSRF
+protected batch, with dry-run and SKIP LOCKED; see [s10-retention.md](../s10-retention.md).
+
+S10 run journal: `GET /api/v1/admin/runs` is admin-only and returns
+`Page<AdminRun>` with the existing run status fields plus nullable user login,
+report id (the value of the `report_id` filter), report slug and connection
+name. Filters cover user/report/connection, status,
+error class, completeness, exact trace and a half-open UTC start-time interval.
+Signed D11 cursors preserve `started_at DESC, trace_id DESC`, including ties;
+unknown, duplicate or invalid query fields return 400. Preview runs resolve the
+draft's report; extension runs without a report or connection remain visible.
+The journal reads only assist metadata and never returns parameters, budgets,
+SQL text, credentials or secret provider payloads. Verification and remaining
+S10 work: [s10-runs.md](../s10-runs.md); the `/admin/runs` screen:
+[s10-runs-ui.md](../s10-runs-ui.md).
+
+Every `docs/API.md` index row is routed (`sqlplus.routes`, one module
+per API.md section); no indexed route currently uses the generic 501 handler.
+The extension success path still requires optional X1. Path identifiers (`slug`,
 bigint ids, `trace_id`, `kind`) are Starlette path convertors with the
 API.md rules: a malformed value does not match the route and gets the same
 404 `not_found` as an unknown route, never 400/422. A path that differs from
@@ -217,10 +239,17 @@ Implemented rows: `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`,
   `current_password` is 400 `auth.current_password_invalid` (D6), success
   sets the new hash, revokes every session of the user and issues a new
   one (200 `AuthSession`).
-- `sqlplus.users.change_user` is the service operation for role change,
-  deactivation and reactivation: the first two revoke every session of the
-  user, reactivation revokes and revives nothing. The HTTP
-  `PATCH /api/v1/admin/users/{user_id}` stays 501 until S10.
+- `sqlplus.users.change_user` handles display-name, role and activity edits.
+  A role change or deactivation revokes every session in the same transaction;
+  renaming and reactivation revoke and revive nothing. S10 connects it to
+  `PATCH /api/v1/admin/users/{user_id}` with strict, nonempty partial bodies.
+- S10 users: admin-only list/create/patch/reset-link endpoints return safe
+  metadata. The list supports role/activity/literal substring filters and
+  signed keyset cursors; login uniqueness is case-insensitive. Creation uses
+  the shared 15..1024-character password policy. Reset links use
+  `SQLPLUS_PUBLIC_ORIGIN`, a fragment token and a 60..86400-second lifetime
+  (default 900); changing the password invalidates the link. Coverage:
+  `tests/test_admin_users_s10.py`.
 - Every auth timestamp comes from `app.state.clock` (UTC); tests replace
   the clock and `app.state.passwords`, never through the environment.
   Lock-then-clock: the clock is read only after the row is locked

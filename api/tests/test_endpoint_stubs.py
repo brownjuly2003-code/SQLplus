@@ -87,7 +87,15 @@ def test_well_formed_identifier_reaches_stub(
 ) -> None:
     # FALSE-REJECT control: boundary values accepted by API.md must match.
     method, url = _url(name, value)
-    if name in {"slug", "revision_id", "connection_id", "trace_id"}:
+    if name in {
+        "slug",
+        "revision_id",
+        "connection_id",
+        "trace_id",
+        "user_id",
+        "extension_id",
+        "kind",
+    }:
         _assert_envelope(client.request(method, url), 401, "unauthenticated")
     else:
         body = _assert_envelope(client.request(method, url), 501, "not_implemented")
@@ -143,6 +151,7 @@ def test_trailing_newline_or_slash_is_unknown_route(
     elif control.endswith("/draft") or control in {
         "/api/v1/reports/abc",
         "/api/v1/reports",
+        "/api/v1/admin/users/1",
     }:
         expected = 401
     else:
@@ -171,6 +180,13 @@ def test_every_non_health_contract_row_answers_501(client: TestClient) -> None:
     # Rows with real handlers; without a database or cookie
     # they answer their own contract error, never 501.
     implemented = {
+        ("POST", "/api/ext/{kind}/v1/ask"): (401, "unauthenticated"),
+        ("GET", "/api/v1/admin/extensions"): (401, "unauthenticated"),
+        ("POST", "/api/v1/admin/extensions"): (401, "unauthenticated"),
+        ("GET", "/api/v1/admin/extensions/{extension_id}"): (401, "unauthenticated"),
+        ("PATCH", "/api/v1/admin/extensions/{extension_id}"): (401, "unauthenticated"),
+        ("DELETE", "/api/v1/admin/extensions/{extension_id}"): (401, "unauthenticated"),
+        ("GET", "/api/v1/extensions"): (401, "unauthenticated"),
         ("POST", "/api/v1/auth/login"): (400, "invalid_request"),
         ("POST", "/api/v1/auth/logout"): (401, "unauthenticated"),
         ("POST", "/api/v1/auth/logout-all"): (401, "unauthenticated"),
@@ -205,6 +221,10 @@ def test_every_non_health_contract_row_answers_501(client: TestClient) -> None:
         ("POST", "/api/v1/reports/{slug}/rollback"): (401, "unauthenticated"),
         ("GET", "/api/v1/connections"): (401, "unauthenticated"),
         ("GET", "/api/v1/admin/connections"): (401, "unauthenticated"),
+        ("GET", "/api/v1/admin/users"): (401, "unauthenticated"),
+        ("POST", "/api/v1/admin/users"): (401, "unauthenticated"),
+        ("PATCH", "/api/v1/admin/users/{user_id}"): (401, "unauthenticated"),
+        ("POST", "/api/v1/admin/users/{user_id}/reset-link"): (401, "unauthenticated"),
         ("POST", "/api/v1/admin/connections"): (401, "unauthenticated"),
         ("GET", "/api/v1/admin/connections/{connection_id}"): (
             401,
@@ -234,6 +254,8 @@ def test_every_non_health_contract_row_answers_501(client: TestClient) -> None:
         ("POST", "/api/v1/reports/{slug}/drill"): (401, "unauthenticated"),
         ("POST", "/api/v1/reports/{slug}/export"): (401, "unauthenticated"),
         ("GET", "/api/v1/runs/{trace_id}"): (401, "unauthenticated"),
+        ("GET", "/api/v1/admin/runs"): (401, "unauthenticated"),
+        ("POST", "/api/v1/admin/retention/purge"): (401, "unauthenticated"),
     }
     checked = 0
     seen_implemented = set()
@@ -251,7 +273,7 @@ def test_every_non_health_contract_row_answers_501(client: TestClient) -> None:
         assert body["details"] == {"message_key": "http.not_implemented"}, url
         checked += 1
     assert seen_implemented == set(implemented)
-    assert checked == 13
+    assert checked == 0
 
 
 def test_malformed_json_body_never_422(client: TestClient) -> None:

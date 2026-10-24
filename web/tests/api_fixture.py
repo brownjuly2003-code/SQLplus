@@ -38,7 +38,11 @@ def seed(url: str, master: bytes) -> None:
     passwords = Passwords()
     with psycopg.connect(url) as conn:
         users = {}
-        for role, name in (("viewer", "Анна Смирнова"), ("author", "Олег Волков")):
+        for role, name in (
+            ("viewer", "Анна Смирнова"),
+            ("author", "Олег Волков"),
+            ("admin", "Мария Белова"),
+        ):
             row = conn.execute(
                 "INSERT INTO app_user (login, display_name, role, password_hash) "
                 "VALUES (%s, %s, %s, %s) RETURNING id",
@@ -190,6 +194,9 @@ else:
         throwaway_database(admin_url) as target_url,
     ):
         os.environ["SQLPLUS_DATABASE_URL"] = url
+        os.environ["SQLPLUS_PUBLIC_ORIGIN"] = os.environ.get(
+            "SQLPLUS_WEB_URL", "http://localhost:4173"
+        )
         master = secrets.token_bytes(32)
         os.environ["SQLPLUS_SECRET_KEY"] = (
             base64.urlsafe_b64encode(master).decode().rstrip("=")

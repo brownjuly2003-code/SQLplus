@@ -67,7 +67,13 @@ function decodeState(value: unknown): unknown {
 
 // Ids are decimal strings beyond the safe integer range: the default codec
 // would turn them into numbers, so they are read and written as they are.
-const idKeys = ['connection_id', 'revision_id', 'against_revision_id']
+const idKeys = [
+  'connection_id',
+  'revision_id',
+  'against_revision_id',
+  'user_id',
+  'report_id',
+]
 // A report state has one spelling: its keys are written in this order however
 // the object was built, so Back and the breadcrumb of a frame share one URL.
 const stateKeys = ['params', 'sort', 'offset', 'path']

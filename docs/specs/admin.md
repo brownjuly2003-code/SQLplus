@@ -8,6 +8,61 @@
 - **WHEN** вызывают каждый class `/api/v1/admin/*` и direct UI route `/admin/*`
 - **THEN** API даёт HTTP 403 и `error_class=denied`; UI не показывает data/menu (`route.forbidden`); handler side effects отсутствуют
 
+## Requirement: управление пользователями и одноразовый сброс пароля
+Admin SHALL видеть список пользователей с фильтрами role/is_active/search и
+подписанной keyset pagination по lower(login), user_id. Создание SHALL применять
+общую password policy и case-insensitive uniqueness login. PATCH SHALL принимать
+только display_name/role/is_active; изменение роли или деактивация атомарно
+отзывают все сессии. Reactivation не восстанавливает отозванные сессии.
+Reset link SHALL использовать configured public origin и текущий password state;
+пароль, hash и token не попадают в список, логи, URL экрана или browser cache.
+
+### Scenario: S10-ACCEPTANCE-01 — первый запуск после отказа расширения
+- **GIVEN** admin создаёт viewer и подключение через UI; тестовый отчёт и ACL
+  подготовлены через API на этом подключении; у viewer ещё нет запусков
+- **WHEN** включённое расширение без X1 adapter отвечает на HTTP ask отказом,
+  затем новый viewer входит и открывает отчёт через UI
+- **THEN** ask даёт 503 `extension_unavailable`, `reason=unreachable` и
+  `message_key=extension.adapter_unavailable`; SQL возвращает 42 в таблице,
+  статус `succeeded`, completeness `complete`; admin видит в журнале тот же
+  Trace ID, пользователя, отчёт и подключение
+- **Verification**: `web/tests/admin-acceptance.spec.ts`; форма вопроса X1
+  этим сценарием не проверяется, запрос к guard выполняется через HTTP.
+
+### Scenario: S10-USERS-01 — создание, фильтры и отзыв сессий
+- **GIVEN** admin и действующая сессия редактируемого пользователя
+- **WHEN** admin создаёт viewer, фильтрует список, меняет имя, роль и активность
+- **THEN** новый viewer может войти; duplicate login даёт 409; фильтры и cursor
+  сохраняются в URL; изменение имени оставляет сессии, роль/deactivation отзывают
+  их в той же транзакции; role/deactivation требуют подтверждения в UI
+
+### Scenario: S10-USERS-02 — одноразовая ссылка и безопасный интерфейс
+- **GIVEN** admin выпускает reset link через явное действие
+- **WHEN** пользователь меняет пароль по ссылке, затем повторяет её
+- **THEN** первый reset даёт 204 и отзывает сессии, повтор даёт 400; UI показывает
+  ссылку только в текущем диалоге, очищает её при закрытии и temporary password
+  после ответа; viewer/author не получают admin data или menu
+
+## Requirement: управление подключениями без раскрытия секрета
+Admin SHALL управлять подключениями через `/admin/connections`: фильтры,
+cursor и выбранный detail сохраняются в URL. Создание использует серверные
+connection test и grant audit; credential вводится только для записи и очищается
+после ответа. Изменение секрета/активности и полная замена ACL требуют подтверждения.
+
+### Scenario: S10-CONNECTIONS-01 — создание и обслуживание подключения
+- **GIVEN** admin и доступная PostgreSQL с read-only ролью
+- **WHEN** admin создаёт подключение, проверяет связь, обновляет аудит и отключает его
+- **THEN** UI показывает безопасные metadata и результат аудита; ошибки остаются
+  ошибками; отмена подтверждения не меняет подключение; секрет не попадает в URL
+  или ответы и не остаётся в форме после успеха/ошибки
+
+### Scenario: S10-CONNECTIONS-02 — ACL и доступность интерфейса
+- **GIVEN** новое подключение без ACL и отдельная сессия author
+- **WHEN** admin подтверждает замену ACL с can_use для author, затем удаляет правило
+- **THEN** подключение появляется и исчезает из списка выбора author; прямой admin
+  UI недоступен author/viewer; detail восстанавливается после reload; интерфейс
+  доступен с клавиатуры и на 390 px без горизонтальной прокрутки страницы
+
 ## Requirement: чужой run status скрыт, журнал только admin
 `GET /runs/{trace_id}` SHALL быть доступен owner и admin. Общий journal SHALL быть только admin. Чужой trace для author SHALL давать HTTP 403 и `error_class=denied` (`docs/SECURITY.md` SI-18; `docs/API.md` Runs).
 
@@ -16,6 +71,51 @@
 - **WHEN** читают status и общий journal
 - **THEN** чужой trace даёт HTTP 403 и `error_class=denied`; owner/admin дают HTTP 200; admin journal для author даёт HTTP 403 и `error_class=denied`
 
+## Requirement: журнал фильтруется без потери audit outcomes
+`GET /api/v1/admin/runs` SHALL возвращать `Page<AdminRun>` с независимыми
+фильтрами user/report/connection, status/error_class/completeness, exact trace
+и полуинтервалом `[started_from, started_to)` в UTC. Подписанный D11 cursor
+SHALL сохранять порядок `started_at DESC, trace_id DESC`, включая совпадающее
+время и весь диапазон UUID. Неверные, неизвестные и повторные query fields,
+подменённые либо несовместимые с фильтрами cursors SHALL давать 400.
+Preview SHALL находить report через draft, view/drill/export — через revision;
+ext без report/connection SHALL оставаться в списке с nullable именами.
+Ответ SHALL содержать только RunStatus и user_login/report_id/report_slug/connection_name.
+
+### Scenario: S10-RUNS-01 — фильтры, keyset и безопасный DTO
+- **GIVEN** admin и запуски разных пользователей/отчётов со всеми состояниями,
+  включая одинаковое время, preview и ext без report/connection
+- **WHEN** admin комбинирует фильтры и читает страницы, между страницами
+  появляется более новый запуск
+- **THEN** порядок стабилен, прежние строки не теряются и не повторяются;
+  границы времени соблюдены; DTO совпадает с деталями run плюс report_id и три имени;
+  parameters, budget, SQL text и secrets отсутствуют
+
+### Scenario: S10-RUNS-02 — фактические результаты runtime
+- **GIVEN** viewer запускает отчёт, другой запуск получает timeout,
+  просроченный running завершается штатным reaper
+- **WHEN** admin читает журнал по trace/status/error_class
+- **THEN** видны succeeded, failed/timeout и aborted/deadline_reaper;
+  viewer/author не могут прочитать журнал даже с неверными query fields
+
+## Requirement: журнал запусков в интерфейсе Admin
+`/admin/runs` SHALL быть доступен только admin. Фильтры status/error_class/
+completeness, exact trace, интервал начала и отбор по user/report/connection
+SHALL храниться в URL в формате API (время — RFC 3339 UTC, в форме — местное).
+Неверные trace и время SHALL отклоняться в форме до запроса, неверная ссылка —
+страницей ошибки без запроса. Detail SHALL читать `GET /api/v1/runs/{trace_id}`,
+показывать только поля RunStatus и имена журнала и вести к связанным запускам.
+
+### Scenario: S10-RUNS-03 — фильтры, detail и состояния журнала в интерфейсе
+- **GIVEN** admin и реальные запуски viewer: успех, timeout, schema drift,
+  aborted от штатного reaper и 51 запуск одного отчёта
+- **WHEN** admin фильтрует журнал, открывает detail, переходит к запускам
+  пользователя и отчёта, листает страницы и перезагружает экран
+- **THEN** каждый outcome виден в строке и detail с ключом `run.*` из SCREENS
+  §2.3; URL восстанавливает фильтры и страницу; невозможный набор фильтров
+  показывает `admin.empty`; неверные значения и ссылки не дают запроса;
+  viewer/author получают 403; экран доступен с клавиатуры и на 390 px
+
 ## Requirement: purge удаляет только eligible terminal и expired session
 Retention purge SHALL требовать CSRF и admin. SHALL удалять только terminal runs старше `keep_days` и expired sessions; running runs и immutable history SHALL сохраняться (`docs/DATA_MODEL.md` Retention; `docs/SECURITY.md` SI-12, SI-18).
 
@@ -23,6 +123,19 @@ Retention purge SHALL требовать CSRF и admin. SHALL удалять т�
 - **GIVEN** есть running run, old terminal run, expired/active sessions и immutable history
 - **WHEN** purge без CSRF, затем valid dry-run и run
 - **THEN** без CSRF HTTP 403 и `error_class=csrf`; valid HTTP 200; удалены только eligible terminal/expired rows; history и running сохранены
+- **Verification**: `api/tests/test_retention_s10.py` — dry-run, bounded batches,
+  строгая граница cutoff, effective expiry и revoke, все terminal statuses,
+  изменение политики, отсутствие политики, SKIP LOCKED, сохранность истории,
+  session → CSRF → admin и строгий body.
+
+### Scenario: S10-RETENTION-01 — расчёт и подтверждение каждого пакета
+- **GIVEN** admin открыл Runs, есть старые завершённые запуски и истёкшие сессии
+- **WHEN** admin рассчитывает пакет, отменяет подтверждение, затем подтверждает удаление
+- **THEN** расчёт и отмена не удаляют строки; подтверждение удаляет только один пакет;
+  следующий пакет требует нового расчёта и подтверждения; изменение параметров
+  сбрасывает расчёт; pending блокирует повтор и закрытие; ошибка не вызывает retry
+- **Verification**: `web/tests/admin-retention.spec.ts` — реальный API, отмена,
+  сессии, пустой пакет, изменение размера, удержанный запрос, 503, axe и 390/1440 px.
 
 ## Requirement: admin DTO не содержит secret envelope
 Admin list/detail/journal SHALL отдавать только configured booleans и safe grant metadata. Secret, envelope, `env_var` и auth token SHALL NOT появляться в responses и logs (`docs/SECURITY.md` SI-14, SI-17; `docs/API.md` ConnectionAdmin/ExtensionAdmin).
@@ -32,8 +145,32 @@ Admin list/detail/journal SHALL отдавать только configured boolean
 - **WHEN** просматривают все admin list/detail/journal responses и logs
 - **THEN** HTTP 200; только configured booleans и safe grant metadata; ни одного secret/envelope/env sentinel
 
+## Requirement: UI реестра сохраняет границы admin и write-only auth
+Реестр SHALL быть доступен только admin. Токен SHALL оставаться write-only;
+очистка токена и удаление записи SHALL требовать отдельного подтверждения.
+
+### Scenario: S10-EXTENSIONS-01 — управление реестром через интерфейс
+- **GIVEN** admin и отдельный реестр расширений
+- **WHEN** создаёт запись, меняет enabled и токен, листает/фильтрует реестр,
+  отменяет и затем подтверждает удаление
+- **THEN** discovery следует enabled; токен не читается обратно; очистка токена
+  подтверждается отдельно; conflict сохраняет форму, enabled delete запрещён;
+  URL восстанавливает страницу и фильтр, author/viewer не читают admin API
+- **Verification**: `web/tests/admin-extensions.spec.ts`, реальные API и CSRF,
+  1440/390 px, axe violations, фокус после удаления.
+
 ## Requirement: CI dependency/license/SBOM gate не пропускает violation
 CI SHALL выполнять dependency/license audit и создавать SBOM. Violating fixture SHALL завершаться nonzero; clean graph SHALL содержать SBOM без secrets (`docs/SECURITY.md` SI-19; `plan.md` S12/S14b).
+
+Офлайн-проверка снимка SHALL отклонять advisory, ошибку/неполный audit report,
+расхождение SHA-256 lock-файла, missing/extra/duplicate SBOM component и
+отсутствующие license declarations. Ошибки SHALL NOT выводить входные данные.
+PASS этой проверки SHALL NOT означать свежий advisory scan или одобрение лицензии.
+
+### Scenario: S12 — offline supply snapshot fail-closed
+- **GIVEN** полный чистый snapshot и его варианты с advisory, подменой lock, неполным SBOM или license metadata
+- **WHEN** запускают `python tools/supply_check.py --snapshot <directory>`
+- **THEN** чистый snapshot даёт exit 0, каждый нарушенный — exit 1 без echo входных данных
 
 ### Scenario: SEC-S10-06 / SI-19 — violating fixture nonzero, clean SBOM
 - **GIVEN** dependency с test advisory/license policy violation и clean control

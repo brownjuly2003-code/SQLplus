@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal, NoReturn
+from urllib.parse import quote
 
 from fastapi import Depends, Request, Response
 from psycopg.errors import UniqueViolation
@@ -20,12 +22,28 @@ from pydantic import (
     model_validator,
 )
 
-from sqlplus import cursors, targets
-from sqlplus.app import ApiError, UTF8JSONResponse, api_error
+from sqlplus import cursors, reset_tokens, targets, users
+from sqlplus.app import ApiError, UTF8JSONResponse, api_error, service_unavailable
+from sqlplus.clock import rfc3339
 from sqlplus.cursors import CursorInvalid
 from sqlplus.db import assist_connection
 from sqlplus.keys import decode_master_key
+from sqlplus.passwords import run_argon2, violates_password_policy
+from sqlplus.routes.admin_extensions import (
+    CreateExtensionRequest,
+    ExtensionAdmin,
+    ExtensionAdminPage,
+    PatchExtensionRequest,
+    create_extension,
+    delete_extension,
+    get_extension,
+    list_extensions,
+    patch_extension,
+)
+from sqlplus.routes.admin_runs import AdminRunPage, list_runs
 from sqlplus.routes.base import BIGINT_REGEX, Op, stub_router
+from sqlplus.routes.retention import PurgeRequest, PurgeResult, purge
+from sqlplus.schemas import UserSelf
 from sqlplus.secrets import (
     Keyring,
     SecretsUnavailable,
@@ -413,8 +431,10 @@ def _single_query(request: Request, name: str) -> str | None:
     return values[0] if values else None
 
 
-def _list_query(request: Request) -> tuple[int, bool | None, str | None, str | None]:
-    allowed = {"limit", "is_active", "search", "cursor"}
+def _list_query(
+    request: Request, *, extra: frozenset[str] = frozenset()
+) -> tuple[int, bool | None, str | None, str | None]:
+    allowed = {"limit", "is_active", "search", "cursor"} | extra
     if any(key not in allowed for key in request.query_params):
         raise api_error(400)
     limit_raw = _single_query(request, "limit")
@@ -802,13 +822,263 @@ async def audit_connection(
     return UTF8JSONResponse(audit)
 
 
+class AdminUser(UserSelf):
+    is_active: bool
+    failed_attempts: int
+    locked_until: datetime | None
+    password_changed_at: datetime
+    created_at: datetime
+
+
+class AdminUserPage(BaseModel):
+    items: list[AdminUser]
+    next_cursor: str | None
+
+
+class CreateUserRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    login: Annotated[StrictStr, Field(min_length=1, max_length=128)]
+    display_name: Annotated[StrictStr, Field(min_length=1, max_length=256)]
+    role: Literal["admin", "author", "viewer"]
+    temporary_password: StrictStr = Field(min_length=15, max_length=1024, repr=False)
+
+    @field_validator("login", "display_name")
+    @classmethod
+    def _name(cls, value: str) -> str:
+        if not value.strip(" "):
+            raise ValueError("invalid user name")
+        return value
+
+    @field_validator("login")
+    @classmethod
+    def _login(cls, value: str) -> str:
+        if value != value.strip(" "):
+            raise ValueError("invalid login")
+        return value
+
+    @field_validator("temporary_password")
+    @classmethod
+    def _password(cls, value: str) -> str:
+        if violates_password_policy(value):
+            raise ValueError("invalid password length")
+        return value
+
+
+class PatchUserRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    display_name: Annotated[StrictStr, Field(min_length=1, max_length=256)] | None = (
+        None
+    )
+    role: Literal["admin", "author", "viewer"] | None = None
+    is_active: StrictBool | None = None
+
+    @model_validator(mode="after")
+    def _nonempty(self) -> PatchUserRequest:
+        if not self.model_fields_set or any(
+            getattr(self, field) is None for field in self.model_fields_set
+        ):
+            raise ValueError("empty or null patch")
+        if self.display_name is not None and not self.display_name.strip(" "):
+            raise ValueError("empty display name")
+        return self
+
+
+class ResetLinkRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    expires_in_seconds: Annotated[StrictInt, Field(ge=60, le=86400)] = 900
+
+
+class ResetLink(BaseModel):
+    reset_url: str
+    expires_at: datetime
+
+
+def _user_dto(row: dict) -> dict:
+    result = {key: value for key, value in row.items() if key in users.USER_COLUMNS}
+    result["user_id"] = str(result.pop("id"))
+    for key in ("locked_until", "password_changed_at", "created_at"):
+        if result[key] is not None:
+            result[key] = rfc3339(result[key])
+    return result
+
+
+async def list_users(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_role("admin"))],
+) -> Response:
+    del principal
+    limit, is_active, search, cursor_value = _list_query(
+        request, extra=frozenset({"role"})
+    )
+    role = _single_query(request, "role")
+    if role is not None and role not in {"admin", "author", "viewer"}:
+        raise api_error(400)
+    filters = {"role": role, "is_active": is_active, "search": search}
+    clauses = []
+    params: dict[str, object] = {"limit": limit + 1}
+    for key, value in (("role", role), ("is_active", is_active)):
+        if value is not None:
+            clauses.append(f"{key} = %({key})s")
+            params[key] = value
+    if search is not None:
+        clauses.append(
+            "(strpos(lower(login), lower(%(search)s)) > 0 OR "
+            "strpos(lower(display_name), lower(%(search)s)) > 0)"
+        )
+        params["search"] = search
+    if cursor_value is not None:
+        try:
+            params["cursor_login"], params["cursor_id"] = cursors.decode(
+                _cursor_master(request), "admin.users", filters, cursor_value
+            )
+        except CursorInvalid:
+            raise api_error(400) from None
+        clauses.append("(lower(login), id) > (%(cursor_login)s, %(cursor_id)s)")
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    async with assist_connection(request.app.state.assist_pool) as conn:
+        cursor = await conn.execute(
+            f"SELECT {users.USER_SELECT}, lower(login) FROM app_user{where} "
+            "ORDER BY lower(login), id LIMIT %(limit)s",
+            params,
+        )
+        rows = [
+            dict(zip((*users.USER_COLUMNS, "sort_login"), row, strict=True))
+            for row in await cursor.fetchall()
+        ]
+    page = rows[:limit]
+    next_cursor = None
+    if len(rows) > limit:
+        last = page[-1]
+        next_cursor = cursors.encode(
+            _cursor_master(request),
+            "admin.users",
+            filters,
+            (last["sort_login"], last["id"]),
+        )
+    return UTF8JSONResponse(
+        {"items": [_user_dto(row) for row in page], "next_cursor": next_cursor}
+    )
+
+
+async def create_user(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_role("admin"))],
+) -> Response:
+    del principal
+    if request.query_params:
+        raise api_error(400)
+    body = await read_strict_body(request, CreateUserRequest)
+    state = request.app.state
+    encoded = await run_argon2(
+        state.argon2_limiter, state.passwords.hash, body.temporary_password
+    )
+    try:
+        async with assist_connection(state.assist_pool) as conn, conn.transaction():
+            now = state.clock()
+            cursor = await conn.execute(
+                "INSERT INTO app_user (login, display_name, role, password_hash, "
+                "password_changed_at, created_at) VALUES (%s, %s, %s, %s, %s, %s) "
+                f"RETURNING {users.USER_SELECT}",
+                (body.login, body.display_name, body.role, encoded, now, now),
+            )
+            row = dict(zip(users.USER_COLUMNS, await cursor.fetchone(), strict=True))
+    except UniqueViolation:
+        raise _conflict() from None
+    return UTF8JSONResponse(_user_dto(row), status_code=201)
+
+
+async def patch_user(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_role("admin"))],
+) -> Response:
+    del principal
+    if request.query_params:
+        raise api_error(400)
+    body = await read_strict_body(request, PatchUserRequest)
+    state = request.app.state
+    row = await users.change_user(
+        state.assist_pool,
+        state.clock,
+        int(request.path_params["user_id"]),
+        **body.model_dump(exclude_unset=True),
+    )
+    return UTF8JSONResponse(_user_dto(row))
+
+
+async def user_reset_link(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_role("admin"))],
+) -> Response:
+    del principal
+    if request.query_params:
+        raise api_error(400)
+    body = await read_strict_body(request, ResetLinkRequest)
+    state = request.app.state
+    user_id = int(request.path_params["user_id"])
+    async with assist_connection(state.assist_pool) as conn, conn.transaction():
+        cursor = await conn.execute(
+            "SELECT password_changed_at, password_hash FROM app_user WHERE id=%s FOR UPDATE",
+            (user_id,),
+        )
+        row = await cursor.fetchone()
+        if row is None:
+            raise api_error(404)
+        if state.settings.public_origin is None:
+            raise service_unavailable()
+        exp = (
+            reset_tokens.unix_micros(state.clock()) // 1_000_000
+            + body.expires_in_seconds
+        )
+        token = reset_tokens.issue(
+            _cursor_master(request),
+            user_id,
+            exp,
+            reset_tokens.unix_micros(row[0]),
+            row[1],
+        )
+    return UTF8JSONResponse(
+        {
+            "reset_url": f"{state.settings.public_origin}/login#reset_token={quote(token, safe='')}",
+            "expires_at": rfc3339(datetime.fromtimestamp(exp, tz=UTC)),
+        },
+        status_code=201,
+    )
+
+
 router = stub_router(
     "admin",
     [
-        Op("GET", f"{ADMIN}/users", 200, (400, 401, 403, 503)),
-        Op("POST", f"{ADMIN}/users", 201, (400, 401, 403, 409, 503)),
-        Op("PATCH", USER, 200, (400, 401, 403, 404, 409, 503)),
-        Op("POST", f"{USER}/reset-link", 201, (400, 401, 403, 404, 503)),
+        Op(
+            "GET",
+            f"{ADMIN}/users",
+            200,
+            (400, 401, 403, 503),
+            success_model=AdminUserPage,
+        ),
+        Op(
+            "POST",
+            f"{ADMIN}/users",
+            201,
+            (400, 401, 403, 409, 503),
+            CreateUserRequest,
+            AdminUser,
+        ),
+        Op(
+            "PATCH",
+            USER,
+            200,
+            (400, 401, 403, 404, 409, 503),
+            PatchUserRequest,
+            AdminUser,
+        ),
+        Op(
+            "POST",
+            f"{USER}/reset-link",
+            201,
+            (400, 401, 403, 404, 503),
+            ResetLinkRequest,
+            ResetLink,
+        ),
         Op("GET", f"{ADMIN}/connections", 200, (400, 401, 403, 503)),
         Op("POST", f"{ADMIN}/connections", 201, (400, 401, 403, 409, 503, 504)),
         Op("GET", CONNECTION, 200, (401, 403, 404, 503)),
@@ -817,15 +1087,59 @@ router = stub_router(
         Op("POST", f"{CONNECTION}/grant-audit", 200, (401, 403, 404, 503, 504)),
         Op("GET", f"{CONNECTION}/acl", 200, (401, 403, 404, 503)),
         Op("PUT", f"{CONNECTION}/acl", 200, (400, 401, 403, 404, 503)),
-        Op("GET", f"{ADMIN}/runs", 200, (400, 401, 403, 503)),
-        Op("GET", f"{ADMIN}/extensions", 200, (400, 401, 403, 503)),
-        Op("POST", f"{ADMIN}/extensions", 201, (400, 401, 403, 409, 503)),
-        Op("GET", EXTENSION, 200, (401, 403, 404, 503)),
-        Op("PATCH", EXTENSION, 200, (400, 401, 403, 404, 409, 503)),
+        Op(
+            "GET",
+            f"{ADMIN}/runs",
+            200,
+            (400, 401, 403, 503),
+            success_model=AdminRunPage,
+        ),
+        Op(
+            "GET",
+            f"{ADMIN}/extensions",
+            200,
+            (400, 401, 403, 503),
+            success_model=ExtensionAdminPage,
+        ),
+        Op(
+            "POST",
+            f"{ADMIN}/extensions",
+            201,
+            (400, 401, 403, 409, 503),
+            CreateExtensionRequest,
+            ExtensionAdmin,
+        ),
+        Op("GET", EXTENSION, 200, (401, 403, 404, 503), success_model=ExtensionAdmin),
+        Op(
+            "PATCH",
+            EXTENSION,
+            200,
+            (400, 401, 403, 404, 409, 503),
+            PatchExtensionRequest,
+            ExtensionAdmin,
+        ),
         Op("DELETE", EXTENSION, 204, (401, 403, 404, 409, 503)),
-        Op("POST", f"{ADMIN}/retention/purge", 200, (400, 401, 403, 503)),
+        Op(
+            "POST",
+            f"{ADMIN}/retention/purge",
+            200,
+            (400, 401, 403, 503),
+            PurgeRequest,
+            PurgeResult,
+        ),
     ],
     handlers={
+        ("GET", f"{ADMIN}/extensions"): list_extensions,
+        ("POST", f"{ADMIN}/extensions"): create_extension,
+        ("GET", EXTENSION): get_extension,
+        ("PATCH", EXTENSION): patch_extension,
+        ("DELETE", EXTENSION): delete_extension,
+        ("POST", f"{ADMIN}/retention/purge"): purge,
+        ("GET", f"{ADMIN}/runs"): list_runs,
+        ("GET", f"{ADMIN}/users"): list_users,
+        ("POST", f"{ADMIN}/users"): create_user,
+        ("PATCH", USER): patch_user,
+        ("POST", f"{USER}/reset-link"): user_reset_link,
         ("GET", f"{ADMIN}/connections"): list_connections,
         ("POST", f"{ADMIN}/connections"): create_connection,
         ("GET", CONNECTION): get_connection,

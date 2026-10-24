@@ -1084,12 +1084,15 @@ reference, и оба остаются write-only.
 | `cursor`, `limit` | Общая pagination |
 
 Порядок `started_at DESC, trace_id DESC`. Ответ `200 Page<AdminRun>`, где
-`AdminRun` — `RunStatus` плюс nullable `user_login`, `report_slug`,
-`connection_name`. Ошибки: `invalid_request`, `unauthenticated`, `denied`,
-`service_unavailable`. Journal показывает в том числе
+`AdminRun` — `RunStatus` плюс nullable `user_login`, `report_id`,
+`report_slug`, `connection_name`; `report_id` — значение для фильтра
+`report_id`, найденное так же, как `report_slug`. Ошибки: `invalid_request`,
+`unauthenticated`, `denied`, `service_unavailable`. Journal показывает в том числе
 `schema_drift`, `timeout`, `cancelled` и `aborted/deadline_reaper`.
 
 ### Extensions CRUD
+
+Реализован в S10: [проверки и границы](../s10-extensions-api.md).
 
 Admin namespace — единственный HTTP owner таблицы `extension`.
 `ExtensionAdmin` содержит обязательные `extension_id`, `kind`, `name`,
@@ -1131,6 +1134,13 @@ enabled extension нельзя: сначала PATCH `enabled=false`, иначе
 runs старше 180 дней и sessions старше 30 дней после effective expiry
 eligible; revisions, publication events и Git exports не удаляются.
 
+`matched` — число строк выбранного пакета (не больше `batch_size`),
+`deleted` — фактически удалённые строки. Dry-run не блокирует строки;
+real batch использует `FOR UPDATE SKIP LOCKED`. `has_more` сообщает,
+остались ли eligible строки вне пакета, включая временно заблокированные.
+Это снимок состояния, не резервирование результата dry-run. Следующий
+пакет требует отдельного запроса. Отсутствие политики даёт 503 без удаления.
+
 `POST /api/v1/admin/retention/purge` возвращает `200 PurgeResult`.
 Guard: session → CSRF → admin. Ошибки: `invalid_request`,
 `unauthenticated`, `csrf`, `denied`, `service_unavailable`.
@@ -1140,6 +1150,12 @@ Guard: session → CSRF → admin. Ошибки: `invalid_request`,
 Core v1 предоставляет guarded route, но реальная NL integration остаётся
 независимым треком X1. Несконфигурированное/disabled расширение не ломает
 остальной продукт.
+
+Core guard реализован в S10: [проверки](../s10-extension-guard.md).
+До X1 enabled row также получает `503 extension_unavailable`,
+`reason=unreachable`, `message_key=extension.adapter_unavailable`:
+адаптер отсутствует, сетевой probe и ext-run не выполняются. Success/proxy
+контракт ниже относится к X1.
 
 `EnabledExtension` содержит обязательные `extension_id`, `kind`, `name` и не
 содержит `base_url`, `auth_ref` или `auth_configured`. `GET

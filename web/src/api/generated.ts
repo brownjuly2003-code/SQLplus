@@ -9,11 +9,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Not Implemented
-         * @description Scaffolding answer until the owning slice implements the endpoint.
-         */
-        post: operations["not_implemented_api_ext__kind__v1_ask_post"];
+        /** Ask */
+        post: operations["ask_api_ext__kind__v1_ask_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -115,17 +112,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Not Implemented
-         * @description Scaffolding answer until the owning slice implements the endpoint.
-         */
-        get: operations["not_implemented_api_v1_admin_extensions_get"];
+        /** List Extensions */
+        get: operations["list_extensions_api_v1_admin_extensions_get"];
         put?: never;
-        /**
-         * Not Implemented
-         * @description Scaffolding answer until the owning slice implements the endpoint.
-         */
-        post: operations["not_implemented_api_v1_admin_extensions_post"];
+        /** Create Extension */
+        post: operations["create_extension_api_v1_admin_extensions_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -139,25 +130,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Not Implemented
-         * @description Scaffolding answer until the owning slice implements the endpoint.
-         */
-        get: operations["not_implemented_api_v1_admin_extensions__extension_id__get"];
+        /** Get Extension */
+        get: operations["get_extension_api_v1_admin_extensions__extension_id__get"];
         put?: never;
         post?: never;
-        /**
-         * Not Implemented
-         * @description Scaffolding answer until the owning slice implements the endpoint.
-         */
-        delete: operations["not_implemented_api_v1_admin_extensions__extension_id__delete"];
+        /** Delete Extension */
+        delete: operations["delete_extension_api_v1_admin_extensions__extension_id__delete"];
         options?: never;
         head?: never;
-        /**
-         * Not Implemented
-         * @description Scaffolding answer until the owning slice implements the endpoint.
-         */
-        patch: operations["not_implemented_api_v1_admin_extensions__extension_id__patch"];
+        /** Patch Extension */
+        patch: operations["patch_extension_api_v1_admin_extensions__extension_id__patch"];
         trace?: never;
     };
     "/api/v1/admin/retention/purge": {
@@ -169,11 +151,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Not Implemented
-         * @description Scaffolding answer until the owning slice implements the endpoint.
-         */
-        post: operations["not_implemented_api_v1_admin_retention_purge_post"];
+        /** Purge */
+        post: operations["purge_api_v1_admin_retention_purge_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -187,11 +166,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Not Implemented
-         * @description Scaffolding answer until the owning slice implements the endpoint.
-         */
-        get: operations["not_implemented_api_v1_admin_runs_get"];
+        /** List Runs */
+        get: operations["list_runs_api_v1_admin_runs_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -207,17 +183,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Not Implemented
-         * @description Scaffolding answer until the owning slice implements the endpoint.
-         */
-        get: operations["not_implemented_api_v1_admin_users_get"];
+        /** List Users */
+        get: operations["list_users_api_v1_admin_users_get"];
         put?: never;
-        /**
-         * Not Implemented
-         * @description Scaffolding answer until the owning slice implements the endpoint.
-         */
-        post: operations["not_implemented_api_v1_admin_users_post"];
+        /** Create User */
+        post: operations["create_user_api_v1_admin_users_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -237,11 +207,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /**
-         * Not Implemented
-         * @description Scaffolding answer until the owning slice implements the endpoint.
-         */
-        patch: operations["not_implemented_api_v1_admin_users__user_id__patch"];
+        /** Patch User */
+        patch: operations["patch_user_api_v1_admin_users__user_id__patch"];
         trace?: never;
     };
     "/api/v1/admin/users/{user_id}/reset-link": {
@@ -253,11 +220,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Not Implemented
-         * @description Scaffolding answer until the owning slice implements the endpoint.
-         */
-        post: operations["not_implemented_api_v1_admin_users__user_id__reset_link_post"];
+        /** User Reset Link */
+        post: operations["user_reset_link_api_v1_admin_users__user_id__reset_link_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -430,11 +394,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Not Implemented
-         * @description Scaffolding answer until the owning slice implements the endpoint.
-         */
-        get: operations["not_implemented_api_v1_extensions_get"];
+        /** List Enabled */
+        get: operations["list_enabled_api_v1_extensions_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -843,6 +804,110 @@ export interface components {
             /** Tie Breaker */
             tie_breaker: boolean;
         };
+        /** AdminRun */
+        AdminRun: {
+            /** Byte Count */
+            byte_count: number;
+            /** Completeness */
+            completeness: ("complete" | "complete_empty" | "truncated") | null;
+            /** Connection Id */
+            connection_id: string | null;
+            /** Connection Name */
+            connection_name: string | null;
+            /**
+             * Deadline At
+             * Format: date-time
+             */
+            deadline_at: string;
+            /** Draft Id */
+            draft_id: string | null;
+            /** Duration Ms */
+            duration_ms: number | null;
+            /** Error Class */
+            error_class: ("invalid_parameter" | "denied" | "sql_rejected" | "timeout" | "byte_cap" | "queue_timeout" | "schema_drift" | "draft_conflict" | "connection" | "driver" | "cancelled" | "deadline_reaper") | null;
+            /** Finished At */
+            finished_at: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "view" | "preview" | "drill" | "export" | "ext";
+            /** Report Id */
+            report_id: string | null;
+            /** Report Slug */
+            report_slug: string | null;
+            /** Revision Id */
+            revision_id: string | null;
+            /** Row Count */
+            row_count: number;
+            /** Schema Fingerprint Seen */
+            schema_fingerprint_seen: string | null;
+            /** Sql Hash */
+            sql_hash: string | null;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "succeeded" | "failed" | "cancelled" | "aborted";
+            /**
+             * Trace Id
+             * Format: uuid
+             */
+            trace_id: string;
+            /** User Id */
+            user_id: string;
+            /** User Login */
+            user_login: string | null;
+        };
+        /** AdminRunPage */
+        AdminRunPage: {
+            /** Items */
+            items: components["schemas"]["AdminRun"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** AdminUser */
+        AdminUser: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Display Name */
+            display_name: string;
+            /** Failed Attempts */
+            failed_attempts: number;
+            /** Is Active */
+            is_active: boolean;
+            /** Locked Until */
+            locked_until: string | null;
+            /** Login */
+            login: string;
+            /**
+             * Password Changed At
+             * Format: date-time
+             */
+            password_changed_at: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "admin" | "author" | "viewer";
+            /** User Id */
+            user_id: string;
+        };
+        /** AdminUserPage */
+        AdminUserPage: {
+            /** Items */
+            items: components["schemas"]["AdminUser"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /** AuthSession */
         AuthSession: {
             /** Csrf Token */
@@ -858,6 +923,16 @@ export interface components {
              */
             session_expires_at: string;
             user: components["schemas"]["UserSelf"];
+        };
+        /** BearerAuth */
+        BearerAuth: {
+            /** Token */
+            token: string;
+            /**
+             * Type
+             * @constant
+             */
+            type: "bearer";
         };
         /** ChartConfig */
         ChartConfig: {
@@ -880,6 +955,25 @@ export interface components {
             /** Csrf Token */
             csrf_token: string;
         };
+        /** EnabledExtension */
+        EnabledExtension: {
+            /** Extension Id */
+            extension_id: string;
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "nl";
+            /** Name */
+            name: string;
+        };
+        /** EnabledExtensionPage */
+        EnabledExtensionPage: {
+            /** Items */
+            items: components["schemas"]["EnabledExtension"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /**
          * ErrorEnvelope
          * @description Four-field error envelope (docs/API.md «Error envelope»).
@@ -895,6 +989,31 @@ export interface components {
             message: string;
             /** Trace Id */
             trace_id: string;
+        };
+        /** ExtensionAdmin */
+        ExtensionAdmin: {
+            /** Auth Configured */
+            auth_configured: boolean;
+            /** Base Url */
+            base_url: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Extension Id */
+            extension_id: string;
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "nl";
+            /** Name */
+            name: string;
+        };
+        /** ExtensionAdminPage */
+        ExtensionAdminPage: {
+            /** Items */
+            items: components["schemas"]["ExtensionAdmin"][];
+            /** Next Cursor */
+            next_cursor: string | null;
         };
         /** NumericFormat */
         NumericFormat: {
@@ -913,6 +1032,24 @@ export interface components {
              * @enum {string}
              */
             kind: "boolean" | "date" | "datetime" | "plain" | "text";
+        };
+        /** PurgeResult */
+        PurgeResult: {
+            /** Cutoff */
+            cutoff: string;
+            /** Deleted */
+            deleted: number;
+            /**
+             * Entity
+             * @enum {string}
+             */
+            entity: "run" | "session";
+            /** Has More */
+            has_more: boolean;
+            /** Keep Days */
+            keep_days: number;
+            /** Matched */
+            matched: number;
         };
         /** ReportCapabilities */
         ReportCapabilities: {
@@ -974,6 +1111,16 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** ResetLink */
+        ResetLink: {
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Reset Url */
+            reset_url: string;
+        };
         /** UserSelf */
         UserSelf: {
             /** Display Name */
@@ -997,7 +1144,7 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    not_implemented_api_ext__kind__v1_ask_post: {
+    ask_api_ext__kind__v1_ask_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -1006,7 +1153,22 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Connection Id */
+                    connection_id: string;
+                    /** Draft Version */
+                    draft_version?: number | null;
+                    /** Extension Name */
+                    extension_name: string;
+                    /** Question */
+                    question: string;
+                    /** Report Slug */
+                    report_slug?: string | null;
+                };
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -1587,7 +1749,7 @@ export interface operations {
             };
         };
     };
-    not_implemented_api_v1_admin_extensions_get: {
+    list_extensions_api_v1_admin_extensions_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -1602,7 +1764,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json; charset=utf-8": unknown;
+                    "application/json; charset=utf-8": components["schemas"]["ExtensionAdminPage"];
                 };
             };
             /** @description Error envelope */
@@ -1643,14 +1805,34 @@ export interface operations {
             };
         };
     };
-    not_implemented_api_v1_admin_extensions_post: {
+    create_extension_api_v1_admin_extensions_post: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    auth?: components["schemas"]["BearerAuth"] | null;
+                    /** Base Url */
+                    base_url: string;
+                    /**
+                     * Enabled
+                     * @default false
+                     */
+                    enabled?: boolean;
+                    /**
+                     * Kind
+                     * @constant
+                     */
+                    kind: "nl";
+                    /** Name */
+                    name: string;
+                };
+            };
+        };
         responses: {
             /** @description Successful Response */
             201: {
@@ -1658,7 +1840,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json; charset=utf-8": unknown;
+                    "application/json; charset=utf-8": components["schemas"]["ExtensionAdmin"];
                 };
             };
             /** @description Error envelope */
@@ -1708,7 +1890,7 @@ export interface operations {
             };
         };
     };
-    not_implemented_api_v1_admin_extensions__extension_id__get: {
+    get_extension_api_v1_admin_extensions__extension_id__get: {
         parameters: {
             query?: never;
             header?: never;
@@ -1725,7 +1907,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json; charset=utf-8": unknown;
+                    "application/json; charset=utf-8": components["schemas"]["ExtensionAdmin"];
                 };
             };
             /** @description Error envelope */
@@ -1766,7 +1948,7 @@ export interface operations {
             };
         };
     };
-    not_implemented_api_v1_admin_extensions__extension_id__delete: {
+    delete_extension_api_v1_admin_extensions__extension_id__delete: {
         parameters: {
             query?: never;
             header?: never;
@@ -1831,7 +2013,7 @@ export interface operations {
             };
         };
     };
-    not_implemented_api_v1_admin_extensions__extension_id__patch: {
+    patch_extension_api_v1_admin_extensions__extension_id__patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -1840,7 +2022,28 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    auth?: components["schemas"]["BearerAuth"] | null;
+                    /**
+                     * Base Url
+                     * @default
+                     */
+                    base_url?: string;
+                    /**
+                     * Enabled
+                     * @default false
+                     */
+                    enabled?: boolean;
+                    /**
+                     * Name
+                     * @default
+                     */
+                    name?: string;
+                };
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -1848,7 +2051,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json; charset=utf-8": unknown;
+                    "application/json; charset=utf-8": components["schemas"]["ExtensionAdmin"];
                 };
             };
             /** @description Error envelope */
@@ -1907,14 +2110,34 @@ export interface operations {
             };
         };
     };
-    not_implemented_api_v1_admin_retention_purge_post: {
+    purge_api_v1_admin_retention_purge_post: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * Batch Size
+                     * @default 1000
+                     */
+                    batch_size?: number;
+                    /**
+                     * Dry Run
+                     * @default false
+                     */
+                    dry_run?: boolean;
+                    /**
+                     * Entity
+                     * @enum {string}
+                     */
+                    entity: "run" | "session";
+                };
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -1922,7 +2145,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json; charset=utf-8": unknown;
+                    "application/json; charset=utf-8": components["schemas"]["PurgeResult"];
                 };
             };
             /** @description Error envelope */
@@ -1963,7 +2186,7 @@ export interface operations {
             };
         };
     };
-    not_implemented_api_v1_admin_runs_get: {
+    list_runs_api_v1_admin_runs_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -1978,7 +2201,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json; charset=utf-8": unknown;
+                    "application/json; charset=utf-8": components["schemas"]["AdminRunPage"];
                 };
             };
             /** @description Error envelope */
@@ -2019,7 +2242,7 @@ export interface operations {
             };
         };
     };
-    not_implemented_api_v1_admin_users_get: {
+    list_users_api_v1_admin_users_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -2034,7 +2257,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json; charset=utf-8": unknown;
+                    "application/json; charset=utf-8": components["schemas"]["AdminUserPage"];
                 };
             };
             /** @description Error envelope */
@@ -2075,14 +2298,30 @@ export interface operations {
             };
         };
     };
-    not_implemented_api_v1_admin_users_post: {
+    create_user_api_v1_admin_users_post: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Display Name */
+                    display_name: string;
+                    /** Login */
+                    login: string;
+                    /**
+                     * Role
+                     * @enum {string}
+                     */
+                    role: "admin" | "author" | "viewer";
+                    /** Temporary Password */
+                    temporary_password: string;
+                };
+            };
+        };
         responses: {
             /** @description Successful Response */
             201: {
@@ -2090,7 +2329,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json; charset=utf-8": unknown;
+                    "application/json; charset=utf-8": components["schemas"]["AdminUser"];
                 };
             };
             /** @description Error envelope */
@@ -2140,7 +2379,7 @@ export interface operations {
             };
         };
     };
-    not_implemented_api_v1_admin_users__user_id__patch: {
+    patch_user_api_v1_admin_users__user_id__patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -2149,7 +2388,18 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Display Name */
+                    display_name?: string | null;
+                    /** Is Active */
+                    is_active?: boolean | null;
+                    /** Role */
+                    role?: ("admin" | "author" | "viewer") | null;
+                };
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -2157,7 +2407,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json; charset=utf-8": unknown;
+                    "application/json; charset=utf-8": components["schemas"]["AdminUser"];
                 };
             };
             /** @description Error envelope */
@@ -2216,7 +2466,7 @@ export interface operations {
             };
         };
     };
-    not_implemented_api_v1_admin_users__user_id__reset_link_post: {
+    user_reset_link_api_v1_admin_users__user_id__reset_link_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -2225,7 +2475,17 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * Expires In Seconds
+                     * @default 900
+                     */
+                    expires_in_seconds?: number;
+                };
+            };
+        };
         responses: {
             /** @description Successful Response */
             201: {
@@ -2233,7 +2493,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json; charset=utf-8": unknown;
+                    "application/json; charset=utf-8": components["schemas"]["ResetLink"];
                 };
             };
             /** @description Error envelope */
@@ -2680,7 +2940,7 @@ export interface operations {
             };
         };
     };
-    not_implemented_api_v1_extensions_get: {
+    list_enabled_api_v1_extensions_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -2695,7 +2955,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json; charset=utf-8": unknown;
+                    "application/json; charset=utf-8": components["schemas"]["EnabledExtensionPage"];
                 };
             };
             /** @description Error envelope */

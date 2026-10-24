@@ -752,14 +752,47 @@ CRUD dialog получает initial focus на первом field; generated re
 
 ### 8.1 Users calls
 
+Реализовано в S10 users: `/admin/users`, страницы по 20 записей, фильтры
+`role/is_active/search` с явным применением и `cursor` в URL. Следующая
+страница и «В начало списка» заменяют текущую выборку; изменение фильтров
+сбрасывает cursor. Пустой список и ошибка с повтором показаны отдельно.
+Таблица содержит имя/логин, роль, активность, дату смены пароля, неудачные
+входы и блокировку; hash, пароль и reset token в ней отсутствуют.
+Создание и редактирование открываются в Dialog. Смена роли/деактивация
+требует AlertDialog и завершает сессии; изменение своего доступа возвращает
+на `/login`. Reset URL показан только до закрытия диалога, получает фокус
+и выделение для копирования. На 390 px фильтры находятся в Sheet,
+таблица сохраняет горизонтальную прокрутку. Остальные вкладки Admin
+из §8, кроме подключений (§8.2) и журнала (§8.3), — последующие части S10.
+
+Проверенные снимки Users: [светлая тема, 1440 px](img/s10-users-1440.png)
+и [тёмная тема, 390 px](img/s10-users-390.png).
+
 | METHOD PATH | Момент вызова |
 |---|---|
-| `GET /api/v1/admin/users` | Route loader, filter change и cursor |
+| `GET /api/v1/admin/users` | После role guard при открытии, применении фильтров и смене cursor |
 | `POST /api/v1/admin/users` | Подтверждённое создание с write-only temporary password |
 | `PATCH /api/v1/admin/users/{user_id}` | Save display name/role/activity; deactivation/role change подтверждается |
 | `POST /api/v1/admin/users/{user_id}/reset-link` | Явный one-time reset action; URL показывается только в этом response |
 
 ### 8.2 Connections calls
+
+Реализовано в S10 connections: `/admin/connections`, страницы по 20,
+поиск по названию и фильтр активности; фильтры, cursor и `connection_id`
+сохраняются в URL. Карточка открывается в Sheet и восстанавливается после
+reload. Форма создаёт подключение, меняет metadata, SSL, concurrency и восемь
+лимитов. Секрет вводится только для создания/замены и очищается после ответа.
+Смена активности или секрета требует подтверждения. Проверка соединения
+и аудит прав выполняются явно, ошибки и предупреждения о записи видны.
+ACL ролей и отдельных пользователей сохраняется полной заменой с подтверждением.
+Сохраняется серверная семантика S2c: у ACL нет optimistic locking.
+На узком экране таблица прокручивается в своей области, карточка — вертикально.
+
+Проверенные снимки: список [1440 px](img/s10-connections-list-1440.png)
+и [390 px](img/s10-connections-list-390.png), карточка
+[1440 px](img/s10-connections-1440.png) и [390 px](img/s10-connections-390.png).
+Сценарии — `web/tests/admin-connections.spec.ts`; результаты и границы —
+[s10-connections.md](../s10-connections.md).
 
 | METHOD PATH | Момент вызова |
 |---|---|
@@ -774,6 +807,37 @@ CRUD dialog получает initial focus на первом field; generated re
 
 ### 8.3 Runs и retention calls
 
+Реализовано в S10 runs UI: `/admin/runs`, страницы по 50 с cursor в URL.
+Фильтры состояния, класса ошибки, полноты результата, trace ID и интервала
+начала хранятся в URL в формате API (UTC). Форма показывает местное время,
+граница «до» не входит в период. Неверный trace или время отклоняются
+до запроса, неверная ссылка открывает страницу ошибки. Отбор по пользователю,
+отчёту и подключению задаётся из карточки запуска и снимается кнопкой
+фильтра. Строка показывает вид, начало и длительность, пользователя, отчёт,
+подключение, результат и объём. Timeout, queue_timeout, schema_drift
+и truncated несут ключи §2.3. Карточка открывается в Sheet и показывает
+факты запуска без параметров и SQL. На 390 px фильтры находятся в Sheet,
+таблица прокручивается в своей области.
+
+Кнопка «Очистить старые записи» открывает диалог: завершённые запуски или
+истёкшие сессии, размер пакета 1..10000, затем явный расчёт без удаления.
+Результат показывает число строк в пакете, срок хранения и cutoff UTC.
+Фильтры журнала не ограничивают очистку; это указано до расчёта и в отдельном
+подтверждении. Изменение параметров сбрасывает расчёт. Во время запроса
+элементы управления и закрытие заблокированы. После удаления журнал
+обновляется; следующий пакет требует нового расчёта и подтверждения.
+Ошибка не повторяет удаление автоматически и требует нового расчёта.
+
+Очистка: снимки [1440 px](img/s10-retention-1440.png) и
+[390 px](img/s10-retention-390.png); проверки и границы —
+[s10-retention-ui.md](../s10-retention-ui.md).
+
+Проверенные снимки: список [1440 px](img/s10-runs-list-1440.png)
+и [390 px](img/s10-runs-list-390.png), карточка
+[1440 px](img/s10-runs-1440.png) и [390 px](img/s10-runs-390.png).
+Сценарии — `web/tests/admin-runs.spec.ts`; результаты и границы —
+[s10-runs-ui.md](../s10-runs-ui.md).
+
 | METHOD PATH | Момент вызова |
 |---|---|
 | `GET /api/v1/admin/runs` | Route loader и каждое validated filter/cursor change; строки показывают timeout, drift, queue, cancelled, aborted |
@@ -782,10 +846,17 @@ CRUD dialog получает initial focus на первом field; generated re
 
 ### 8.4 Extensions calls
 
+Реализован `/admin/extensions`: таблица с фильтром enabled, страницы по 20,
+карточка в диалоге с отдельным GET, создание и PATCH изменённых полей.
+Токен заменяется через пустое password-поле; очистка токена и удаление
+disabled расширения требуют отдельных подтверждений. После записи
+обновляются список и shell discovery. Проверки и снимки:
+[s10-extensions-ui.md](../s10-extensions-ui.md).
+
 | METHOD PATH | Момент вызова |
 |---|---|
 | `GET /api/v1/admin/extensions` | Route loader, enabled filter и cursor; не используется shell discovery |
-| `GET /api/v1/admin/extensions/{extension_id}` | Открытие detail drawer |
+| `GET /api/v1/admin/extensions/{extension_id}` | Открытие карточки в диалоге |
 | `POST /api/v1/admin/extensions` | Подтверждённое create; bearer token write-only |
 | `PATCH /api/v1/admin/extensions/{extension_id}` | Save name/base URL/enabled/auth; `auth=null` только после clear confirmation |
 | `DELETE /api/v1/admin/extensions/{extension_id}` | Явное delete только disabled row; 409 оставляет row без изменений |
@@ -796,6 +867,11 @@ CRUD dialog получает initial focus на первом field; generated re
 environment variable name.
 
 ## 9. Экран 7 — «Спросить»
+
+S10 реализует discovery в shell и core-состояние `/ask`: пустой реестр →
+application 404; viewer → 403; enabled → сообщение о недоступности вопросов
+до подключения X1. Ниже описан полный целевой интерфейс X1, ещё не реализованный.
+Проверки текущего состояния: [s10-discovery-ui.md](../s10-discovery-ui.md).
 
 Назначение: отправить вопрос enabled NL extension, показать недоверенный ответ
 и предложенный draft, а затем по отдельному подтверждению сохранить draft.

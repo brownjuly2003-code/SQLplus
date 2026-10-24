@@ -17,7 +17,14 @@ const python =
   )
 
 export async function fixtureControl(
-  action: 'idle' | 'drift' | 'restore' | 'wait-for-slot' | 'baseline',
+  action:
+    | 'idle'
+    | 'drift'
+    | 'restore'
+    | 'wait-for-slot'
+    | 'baseline'
+    | 'reap'
+    | 'retention',
 ) {
   const { stdout } = await execute(
     python,

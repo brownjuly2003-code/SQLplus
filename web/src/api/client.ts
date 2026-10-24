@@ -8,6 +8,102 @@ import type {
 } from './report-types'
 
 export type User = components['schemas']['UserSelf']
+export type AdminUser = components['schemas']['AdminUser']
+export type AdminExtension = components['schemas']['ExtensionAdmin']
+export type ExtensionFilters = { enabled?: boolean; cursor?: string }
+export type CreateExtensionBody =
+  paths['/api/v1/admin/extensions']['post']['requestBody']['content']['application/json']
+export type PatchExtensionBody =
+  paths['/api/v1/admin/extensions/{extension_id}']['patch']['requestBody']['content']['application/json']
+export type AdminUserPage = components['schemas']['AdminUserPage']
+export type CreateUserBody =
+  paths['/api/v1/admin/users']['post']['requestBody']['content']['application/json']
+export type PatchUserBody =
+  paths['/api/v1/admin/users/{user_id}']['patch']['requestBody']['content']['application/json']
+export type ResetLink = components['schemas']['ResetLink']
+export type UserFilters = {
+  role?: User['role']
+  is_active?: boolean
+  search?: string
+  cursor?: string
+}
+// S2c responses use untyped OpenAPI bodies; these are the documented safe DTOs.
+export type ConnectionFilters = {
+  is_active?: boolean
+  search?: string
+  cursor?: string
+  connection_id?: string
+}
+export type GrantAudit = {
+  checked_at: string
+  server_version: string
+  current_user: string
+  superuser: boolean
+  createdb: boolean
+  can_temp: boolean
+  write_capability_warning: boolean
+  schemas: { name: string; privileges: string[] }[]
+  tables: { name: string; privileges: string[] }[]
+  functions: { name: string; privileges: string[] }[]
+}
+export type ConnectionFields = {
+  name: string
+  host: string
+  port: number
+  dbname: string
+  username: string
+  sslmode:
+    | 'disable'
+    | 'allow'
+    | 'prefer'
+    | 'require'
+    | 'verify-ca'
+    | 'verify-full'
+  default_budget: Record<string, number>
+  max_concurrency: number
+  is_active: boolean
+}
+export type ConnectionWrite = ConnectionFields & {
+  secret_provider: 'local_aead' | 'env'
+  secret: { password: string } | { env_var: string }
+}
+export type AdminConnection = ConnectionFields & {
+  connection_id: string
+  secret_provider: ConnectionWrite['secret_provider']
+  secret_configured: boolean
+  grant_audit: Partial<GrantAudit>
+}
+export type ConnectionAclEntry = {
+  role: User['role'] | null
+  user_id: string | null
+  can_use: boolean
+}
+export type ConnectionAcl = {
+  connection_id: string
+  entries: ConnectionAclEntry[]
+}
+export type AdminRun = components['schemas']['AdminRun']
+export type AdminRunPage = components['schemas']['AdminRunPage']
+export type PurgeRequest =
+  paths['/api/v1/admin/retention/purge']['post']['requestBody']['content']['application/json']
+export type PurgeResult = components['schemas']['PurgeResult']
+// GET /runs/{trace_id} is untyped in OpenAPI; its body is AdminRun without names.
+export type RunStatusBody = Omit<
+  AdminRun,
+  'user_login' | 'report_id' | 'report_slug' | 'connection_name'
+>
+export type RunFilters = {
+  user_id?: string
+  report_id?: string
+  connection_id?: string
+  status?: AdminRun['status']
+  error_class?: NonNullable<AdminRun['error_class']>
+  completeness?: NonNullable<AdminRun['completeness']>
+  trace_id?: string
+  started_from?: string
+  started_to?: string
+  cursor?: string
+}
 export type ReportCard = components['schemas']['ReportCard']
 export type ReportView = Omit<
   components['schemas']['ReportView'],
@@ -172,7 +268,7 @@ async function csrf(): Promise<string> {
 async function requestResponse(
   path: string,
   options: {
-    method?: 'GET' | 'POST' | 'PUT'
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
     body?: unknown
     public?: boolean
     signal?: AbortSignal
@@ -186,7 +282,8 @@ async function requestResponse(
   if (options.body !== undefined)
     headers.set('Content-Type', 'application/json')
   if (
-    (options.method === 'POST' || options.method === 'PUT') &&
+    options.method !== undefined &&
+    options.method !== 'GET' &&
     !options.public
   )
     headers.set('X-CSRF-Token', await csrf())
@@ -235,6 +332,102 @@ async function request<T>(
 }
 
 export const api = {
+  adminExtensions: (filters: ExtensionFilters, signal?: AbortSignal) => {
+    const query = new URLSearchParams({ limit: '20' })
+    for (const [key, value] of Object.entries(filters))
+      if (value !== undefined) query.set(key, String(value))
+    return request<components['schemas']['ExtensionAdminPage']>(
+      `/admin/extensions?${query}`,
+      { signal },
+    )
+  },
+  adminExtension: (id: string, signal?: AbortSignal) =>
+    request<AdminExtension>(`/admin/extensions/${encodeURIComponent(id)}`, {
+      signal,
+    }),
+  createExtension: (body: CreateExtensionBody) =>
+    request<AdminExtension>('/admin/extensions', { method: 'POST', body }),
+  patchExtension: (id: string, body: PatchExtensionBody) =>
+    request<AdminExtension>(`/admin/extensions/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body,
+    }),
+  deleteExtension: (id: string) =>
+    request<void>(`/admin/extensions/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  enabledExtensions: (signal?: AbortSignal) =>
+    request<components['schemas']['EnabledExtensionPage']>(
+      '/extensions?kind=nl&limit=100',
+      { signal },
+    ),
+  purgeRetention: (body: PurgeRequest) =>
+    request<PurgeResult>('/admin/retention/purge', { method: 'POST', body }),
+  adminConnections: (filters: ConnectionFilters, signal?: AbortSignal) => {
+    const query = new URLSearchParams({ limit: '20' })
+    for (const key of ['is_active', 'search', 'cursor'] as const)
+      if (filters[key] !== undefined) query.set(key, String(filters[key]))
+    return request<{ items: AdminConnection[]; next_cursor: string | null }>(
+      `/admin/connections?${query}`,
+      { signal },
+    )
+  },
+  adminConnection: (id: string, signal?: AbortSignal) =>
+    request<AdminConnection>(`/admin/connections/${encodeURIComponent(id)}`, {
+      signal,
+    }),
+  createConnection: (body: ConnectionWrite) =>
+    request<AdminConnection>('/admin/connections', { method: 'POST', body }),
+  patchConnection: (id: string, body: Partial<ConnectionWrite>) =>
+    request<AdminConnection>(`/admin/connections/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body,
+    }),
+  testConnection: (id: string) =>
+    request<{ ok: true; latency_ms: number; server_version: string }>(
+      `/admin/connections/${encodeURIComponent(id)}/test`,
+      { method: 'POST' },
+    ),
+  auditConnection: (id: string) =>
+    request<GrantAudit>(
+      `/admin/connections/${encodeURIComponent(id)}/grant-audit`,
+      { method: 'POST' },
+    ),
+  connectionAcl: (id: string, signal?: AbortSignal) =>
+    request<ConnectionAcl>(`/admin/connections/${encodeURIComponent(id)}/acl`, {
+      signal,
+    }),
+  putConnectionAcl: (id: string, entries: ConnectionAclEntry[]) =>
+    request<ConnectionAcl>(`/admin/connections/${encodeURIComponent(id)}/acl`, {
+      method: 'PUT',
+      body: { entries },
+    }),
+  adminRuns: (filters: RunFilters, signal?: AbortSignal) => {
+    const query = new URLSearchParams({ limit: '50' })
+    for (const [key, value] of Object.entries(filters))
+      if (value !== undefined) query.set(key, value)
+    return request<AdminRunPage>(`/admin/runs?${query}`, { signal })
+  },
+  adminRun: (traceId: string, signal?: AbortSignal) =>
+    request<RunStatusBody>(`/runs/${encodeURIComponent(traceId)}`, { signal }),
+  users: (filters: UserFilters, signal?: AbortSignal) => {
+    const query = new URLSearchParams({ limit: '20' })
+    for (const [key, value] of Object.entries(filters))
+      if (value !== undefined) query.set(key, String(value))
+    return request<AdminUserPage>(`/admin/users?${query}`, { signal })
+  },
+  createUser: (body: CreateUserBody) =>
+    request<AdminUser>('/admin/users', { method: 'POST', body }),
+  patchUser: (id: string, body: PatchUserBody) =>
+    request<AdminUser>(`/admin/users/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body,
+    }),
+  resetLink: (id: string) =>
+    request<ResetLink>(`/admin/users/${encodeURIComponent(id)}/reset-link`, {
+      method: 'POST',
+      body: {},
+    }),
   reportAcl: (slug: string, signal?: AbortSignal) =>
     request<ReportAcl>(`/reports/${encodeURIComponent(slug)}/acl`, { signal }),
   saveReportAcl: (

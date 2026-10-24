@@ -110,5 +110,54 @@ elif action in {"drift", "restore", "wait-for-slot"}:
                     raise RuntimeError("fixture target slot was not occupied")
                 time.sleep(0.02)
     print(json.dumps({"action": action}))
+elif action == "reap":
+    # S10 journal: an expired running view of `orders` by acc_viewer, aborted
+    # by the real reaper, as a deadline passed under a stopped worker.
+    from uuid import uuid4
+
+    from sqlplus.execution.runs import reap_runs
+
+    with psycopg.connect(database_url(state["admin_url"], state["name"])) as conn:
+        row = conn.execute(
+            "SELECT app_user.id, report.published_revision_id, report.connection_id "
+            "FROM report JOIN app_user ON app_user.login = 'acc_viewer' "
+            "WHERE report.slug = 'orders'"
+        ).fetchone()
+        trace = uuid4()
+        conn.execute(
+            "INSERT INTO run (trace_id, user_id, revision_id, connection_id, kind, "
+            "params_hash, budget, status, started_at, deadline_at, sql_hash) "
+            "VALUES (%s, %s, %s, %s, 'view', %s, '{}', 'running', "
+            "clock_timestamp() - interval '2 minutes', "
+            "clock_timestamp() - interval '1 minute', %s)",
+            (trace, *row, "e" * 64, "b" * 64),
+        )
+        conn.commit()
+        if trace not in reap_runs(conn):
+            raise RuntimeError("the reaper did not abort the expired run")
+    print(json.dumps({"trace_id": str(trace)}))
+elif action == "retention":
+    from uuid import uuid4
+
+    with psycopg.connect(database_url(state["admin_url"], state["name"])) as conn:
+        owner = conn.execute(
+            "SELECT id FROM app_user WHERE login='acc_viewer'"
+        ).fetchone()[0]
+        traces = [uuid4(), uuid4()]
+        for trace in traces:
+            conn.execute(
+                "INSERT INTO run (trace_id, user_id, kind, params_hash, budget, status, "
+                "completeness, started_at, deadline_at, finished_at) "
+                "VALUES (%s,%s,'ext',%s,'{}','succeeded','complete_empty', "
+                "now()-interval '182 days',now()-interval '181 days',now()-interval '182 days')",
+                (trace, owner, "a" * 64),
+            )
+        conn.execute(
+            "INSERT INTO session (user_id, token_hash, csrf_hash, created_at, last_seen_at, "
+            "expires_at, idle_expires_at) VALUES (%s,%s,%s,now()-interval '33 days', "
+            "now()-interval '33 days',now()-interval '32 days',now()-interval '32 days')",
+            (owner, uuid4().bytes + uuid4().bytes, uuid4().bytes + uuid4().bytes),
+        )
+    print(json.dumps({"traces": [str(trace) for trace in traces]}))
 else:
     raise RuntimeError("unknown fixture control")

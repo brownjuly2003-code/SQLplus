@@ -44,6 +44,31 @@ import {
   validateRevisionSearch,
 } from '@/lib/report-state'
 import { drillNavigation, keepDrillBlock } from '@/lib/drill-block'
+import { usersSearch } from '@/lib/admin-users'
+import { connectionsSearch } from '@/lib/admin-connections'
+import { runsSearch } from '@/lib/admin-runs'
+import { AskPage } from '@/pages/ask'
+import { extensionsSearch } from '@/lib/admin-extensions'
+
+const AdminExtensionsPage = lazyRouteComponent(
+  () => import('@/pages/admin-extensions'),
+  'AdminExtensionsPage',
+)
+
+const AdminConnectionsPage = lazyRouteComponent(
+  () => import('@/pages/admin-connections'),
+  'AdminConnectionsPage',
+)
+
+const AdminRunsPage = lazyRouteComponent(
+  () => import('@/pages/admin-runs'),
+  'AdminRunsPage',
+)
+
+const AdminUsersPage = lazyRouteComponent(
+  () => import('@/pages/admin-users'),
+  'AdminUsersPage',
+)
 
 const ReportPage = lazyRouteComponent(
   () => import('@/pages/report'),
@@ -417,18 +442,113 @@ function HistoryScreen() {
 const adminRoute = createRoute({
   getParentRoute: () => authenticated,
   path: '/admin/users',
-  validateSearch: noSearch,
+  validateSearch: usersSearch,
   beforeLoad: ({ context }) => {
     if (context.user.role !== 'admin')
       throw redirect({ to: '/403', replace: true })
   },
-  component: () => (
-    <div className="page-heading">
-      <h1>Пользователи</h1>
-      <p className="muted">Администрирование ещё не реализовано.</p>
-    </div>
-  ),
+  component: AdminUsersScreen,
 })
+
+function AdminUsersScreen() {
+  const filters = adminRoute.useSearch()
+  const navigate = adminRoute.useNavigate()
+  return (
+    <AdminUsersPage
+      user={adminRoute.useRouteContext().user}
+      filters={filters}
+      onNavigate={(search) => {
+        void navigate({ search })
+      }}
+    />
+  )
+}
+
+const connectionsRoute = createRoute({
+  getParentRoute: () => authenticated,
+  path: '/admin/connections',
+  validateSearch: connectionsSearch,
+  beforeLoad: ({ context }) => {
+    if (context.user.role !== 'admin')
+      throw redirect({ to: '/403', replace: true })
+  },
+  component: AdminConnectionsScreen,
+})
+
+function AdminConnectionsScreen() {
+  const search = connectionsRoute.useSearch()
+  const navigate = connectionsRoute.useNavigate()
+  return (
+    <AdminConnectionsPage
+      userId={connectionsRoute.useRouteContext().user.user_id}
+      filters={search}
+      onNavigate={(next) => {
+        void navigate({ search: next })
+      }}
+    />
+  )
+}
+
+const runsRoute = createRoute({
+  getParentRoute: () => authenticated,
+  path: '/admin/runs',
+  validateSearch: runsSearch,
+  beforeLoad: ({ context }) => {
+    if (context.user.role !== 'admin')
+      throw redirect({ to: '/403', replace: true })
+  },
+  component: AdminRunsScreen,
+})
+
+function AdminRunsScreen() {
+  const search = runsRoute.useSearch()
+  const navigate = runsRoute.useNavigate()
+  return (
+    <AdminRunsPage
+      userId={runsRoute.useRouteContext().user.user_id}
+      filters={search}
+      onNavigate={(next) => {
+        void navigate({ search: next })
+      }}
+    />
+  )
+}
+
+const askRoute = createRoute({
+  getParentRoute: () => authenticated,
+  path: '/ask',
+  validateSearch: noSearch,
+  beforeLoad: ({ context }) => {
+    if (context.user.role === 'viewer')
+      throw redirect({ to: '/403', replace: true })
+  },
+  component: () => <AskPage user={askRoute.useRouteContext().user} />,
+})
+
+const extensionsRoute = createRoute({
+  getParentRoute: () => authenticated,
+  path: '/admin/extensions',
+  validateSearch: extensionsSearch,
+  beforeLoad: ({ context }) => {
+    if (context.user.role !== 'admin')
+      throw redirect({ to: '/403', replace: true })
+  },
+  component: ExtensionsScreen,
+})
+
+function ExtensionsScreen() {
+  const filters = extensionsRoute.useSearch()
+  const navigate = extensionsRoute.useNavigate()
+  return (
+    <AdminExtensionsPage
+      userId={extensionsRoute.useRouteContext().user.user_id}
+      filters={filters}
+      onNavigate={(search) => {
+        void navigate({ search })
+      }}
+    />
+  )
+}
 
 export const router = createRouter({
   parseSearch,
@@ -443,6 +563,10 @@ export const router = createRouter({
       editorRoute,
       historyRoute,
       adminRoute,
+      connectionsRoute,
+      runsRoute,
+      askRoute,
+      extensionsRoute,
     ]),
   ]),
   context: { queryClient },

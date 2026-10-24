@@ -4,6 +4,12 @@
 discovery, guarded proxy и wire contract NL extension. Он не делает внешний
 сервис частью ядра или release gate.
 
+S10 реализует registry, discovery и core admission guard. Пока X1 transport
+не подключён, enabled row получает `503 extension_unavailable/unreachable`
+с `message_key=extension.adapter_unavailable`, без provider probe и ext-run.
+Это не проверка доступности внешнего сервиса; стадии HTTP transport ниже — X1.
+Проверки core: [s10-extension-guard.md](../s10-extension-guard.md).
+
 Источники истины: `ARCHITECTURE.md` §9; `API.md` «Extensions runtime»;
 `DATA_MODEL.md` (`extension`, `run`); `SECURITY.md` SI-14, SI-17, SI-20;
 `SCREENS.md` «Экран 7 — Спросить». HTTP route, guards, status и

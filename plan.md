@@ -201,6 +201,17 @@ graph TD
 - Зависимости: S6b.
 
 ### S10 — Админка, журнал, реестр расширений · M · `opus-high`
+- Retention API реализован и проверен: [s10-retention.md](s10-retention.md).
+  Интерфейс dry-run/подтверждения на Runs реализован: [s10-retention-ui.md](s10-retention-ui.md).
+  Discovery API расширений реализован: [s10-discovery.md](s10-discovery.md).
+  Admin CRUD расширений реализован: [s10-extensions-api.md](s10-extensions-api.md).
+  Core guard реализован: [s10-extension-guard.md](s10-extension-guard.md).
+  Discovery в shell и core-состояние `/ask`: [s10-discovery-ui.md](s10-discovery-ui.md).
+  UI управления реестром: [s10-extensions-ui.md](s10-extensions-ui.md).
+  Функциональный DoD S10 подтверждён: [s10-acceptance.md](s10-acceptance.md),
+  новый сквозной тест + 48 браузерных регрессионных тестов. Следующий серийный
+  этап — S12; transport и форма вопроса остаются X1.
+- Реализованы пользователи, подключения и журнал запусков. `/admin/users` — создание, фильтры и pagination, имя/роль/активность, отзыв сессий и одноразовая ссылка сброса. `/admin/connections` — список, карточка, создание, metadata и лимиты, смена секрета, test, grant audit и ACL. Журнал запусков: сервер `GET /api/v1/admin/runs` (фильтры, D11 pagination, безопасные DTO) и экран `/admin/runs` — фильтры в URL, карточка запуска, переходы к связанным запускам, реальные timeout, schema drift и aborted от reaper. Проверки и границы — [s10-users.md](s10-users.md), [s10-connections.md](s10-connections.md), [s10-runs.md](s10-runs.md), [s10-runs-ui.md](s10-runs-ui.md).
 - `/admin/users` (создание, деактивация, сброс пароля), `/admin/connections` (создание, grant audit, `connection_acl`, отключение; секрет вводится и не показывается), `/admin/runs` (фильтры по пользователю, отчёту, `status`, `error_class`, `completeness`, подключению; trace_id), `/admin/extensions` (единственный владелец CRUD `extension`), retention purge как admin-команда. Маршрут `/api/ext/{kind}/…` за guard с ответом 503 при отсутствии сервиса; вкладка «Спросить» скрыта при `enabled=false`.
 - DoD: admin заводит viewer и подключение и видит его первый запуск в журнале; author → `/admin/*` 403 и пункт меню скрыт; журнал показывает `aborted` от reaper и `timeout`; расширение выключено → вкладки нет; включено без сервиса → 503 и остальной продукт работает (Playwright).
 - Зависимости: S4b, S5b, S2c.
