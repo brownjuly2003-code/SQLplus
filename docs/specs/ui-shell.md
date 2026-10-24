@@ -31,6 +31,19 @@ API data responses SHALL задавать `Content-Security-Policy: default-src 
 - **WHEN** загружают shell/report, пытаются inline script/style и inspect headers/cookie
 - **THEN** page HTTP 200; CSP не допускает inline; HSTS присутствует; cookie flags exact; payload не выполняется
 
+## Requirement: S12-WEB-01 — ответы API не кэшируются и не читаются чужим origin
+Каждый response API SHALL нести `Cache-Control: no-store`: JSON, потоки NDJSON и CSV, конверты ошибок до и после session guard, health. Ни один response SHALL NOT нести заголовков `Access-Control-*`, какой бы `Origin` ни назвал запрос; preflight `OPTIONS` SHALL обрабатываться как неизвестный маршрут: HTTP 404 `not_found` без `Allow` (`docs/API.md` §Конвенции; `docs/SECURITY.md` SI-19, §10 S12-WEB-01).
+
+### Scenario: S12-WEB-01 — no-store на каждом классе ответа
+- **GIVEN** viewer с правом export на published report и admin
+- **WHEN** запрашивают me без session, неверный и верный login viewer, me, csrf, каталог, report, run, его status, export, run без CSRF, неизвестный report, admin-список от имени viewer, preflight, login admin, шесть admin- и author-списков, `/health/live` и `/health/ready`; отдельно без database — health, 404, 500 и NDJSON
+- **THEN** успешные запросы — HTTP 200 (run — NDJSON, export — CSV); me без session и неверный login — 401; run без CSRF — 403 `csrf`; admin-список от имени viewer — 403 `denied`; неизвестный report и preflight — 404; у каждого response `Cache-Control: no-store`
+
+### Scenario: S12-WEB-01 — чужой Origin не получает разрешения
+- **GIVEN** каждый запрос предыдущего scenario с `Origin: https://evil.example`; preflight с `Access-Control-Request-Method: POST` и `Access-Control-Request-Headers: content-type, x-csrf-token`
+- **WHEN** читают заголовки ответов
+- **THEN** ни у одного нет `Access-Control-*`; preflight — HTTP 404 `not_found` без `Allow`
+
 ## Requirement: оболочка проходит WCAG 2.2 A/AA на login, shell и каталоге
 Login, shell и каталог SHALL не иметь axe violations с тегами wcag2a/aa, wcag21a/aa, wcag22a/aa независимо от impact. `incomplete` с этими тегами SHALL разбираться явно (`docs/ACCEPTANCE.md` UI-8; `plan.md` S5a/S6b).
 

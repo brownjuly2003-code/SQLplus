@@ -23,6 +23,12 @@ OpenAPI генерируется из кода в S2a и обязан совпа
 - Каждый response получает `X-SQLplus-Trace-Id`. Это UUID запроса; для
   execution endpoints он равен `run.trace_id`. До создания `run` тот же
   идентификатор остаётся только в response и structured log.
+- Каждый response несёт `Cache-Control: no-store`: JSON, потоки NDJSON и CSV,
+  конверты ошибок до и после session guard, health. Ни browser, ни shared
+  cache ответ не хранят (S12-WEB-01).
+- CORS не включён: ни один response не несёт заголовков `Access-Control-*`,
+  какой бы `Origin` ни назвал запрос. Preflight `OPTIONS` — метод, которого
+  индекс не объявляет: `404 not_found` без `Allow`.
 - Неизвестные JSON fields и duplicate object keys запрещены. Ошибка JSON
   syntax либо query/body DTO возвращает `400 invalid_request`; validation
   runtime execution inputs после разрешения ревизии возвращает

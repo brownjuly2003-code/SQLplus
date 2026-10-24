@@ -194,6 +194,8 @@ class TraceAccessMiddleware(BaseHTTPMiddleware):
             "base-uri 'none'; form-action 'none'"
         )
         response.headers["X-Content-Type-Options"] = "nosniff"
+        # S12-WEB-01: every response is per-user data or state; no cache keeps it.
+        response.headers["Cache-Control"] = "no-store"
         # Trust configured public origin, never client-controlled proxy headers.
         origin = request.app.state.settings.public_origin
         if origin and origin.startswith("https://"):
