@@ -270,7 +270,10 @@ Implemented rows: `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`,
   current and the user active.
 - Sessions (`sqlplus.sessions`): 32-byte secrets as unpadded base64url; the
   database keeps SHA-256 only. Idle 30 minutes, absolute 12 hours. Cookie
-  line: `sqlplus_session=<token>; HttpOnly; Secure; SameSite=Lax; Path=/`.
+  line: `__Host-sqlplus_session=<token>; HttpOnly; Secure; SameSite=Lax; Path=/`.
+  `presented_token` reads every Cookie field itself: the exact name (only SP
+  and HTAB trimmed, no unquoting); two values for the name are no session
+  (S12-WEB-01).
 - Guard order (`sqlplus.sessions`): session → CSRF → role gate. The CSRF
   stage covers every authenticated POST/PUT/PATCH/DELETE: SHA-256 of
   `X-CSRF-Token` against this session's `csrf_hash`, constant time; a
@@ -279,7 +282,7 @@ Implemented rows: `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`,
   accepted; a rejected request moves nothing.
 - Logout revokes the current session, logout-all every session of the user;
   both answer 204 and clear the cookie with
-  `sqlplus_session=""; Max-Age=0; HttpOnly; Secure; SameSite=Lax; Path=/`.
+  `__Host-sqlplus_session=""; Max-Age=0; HttpOnly; Secure; SameSite=Lax; Path=/`.
 - Password policy (D5, `sqlplus.passwords.violates_password_policy`): a new
   password is 15..1024 characters, otherwise 400 `auth.password_policy`.
   `PUT /api/v1/auth/password` runs session → CSRF, then one transaction:

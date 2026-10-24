@@ -1172,7 +1172,7 @@ def test_export_disconnect_cancels_the_run(
     with _socket_server(app) as (_server, _loop, port, _thread):
         with httpx.Client(base_url=f"http://127.0.0.1:{port}") as client:
             headers = _login(client, "s9a-exporter")
-            cookie = client.cookies.get("sqlplus_session")
+            cookie = client.cookies.get("__Host-sqlplus_session")
             assert cookie is not None
             body = b'{"parameters":{}}'
             received = b""
@@ -1186,7 +1186,7 @@ def test_export_disconnect_cancels_the_run(
                     b"POST /api/v1/reports/s9a-slow/export HTTP/1.1\r\n"
                     + f"Host: 127.0.0.1:{port}\r\n".encode()
                     + b"Content-Type: application/json\r\n"
-                    + f"Cookie: sqlplus_session={cookie}\r\n".encode()
+                    + f"Cookie: __Host-sqlplus_session={cookie}\r\n".encode()
                     + f"X-CSRF-Token: {headers['X-CSRF-Token']}\r\n".encode()
                     + f"Content-Length: {len(body)}\r\n\r\n".encode()
                     + body
@@ -1248,7 +1248,7 @@ def test_export_disconnect_cancels_the_run(
                 )
             status = client.get(
                 f"/api/v1/runs/{trace_id}",
-                headers={"Cookie": f"sqlplus_session={cookie}"},
+                headers={"Cookie": f"__Host-sqlplus_session={cookie}"},
             )
             assert status.status_code == 200, status.text
             assert (status.json()["status"], status.json()["error_class"]) == (
@@ -1275,9 +1275,9 @@ def test_export_of_200000_rows_is_truncated_within_the_memory_bound(
     with _socket_server(app) as (_server, _loop, port, _thread):
         with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=120) as client:
             headers = _login(client, "s9a-exporter")
-            cookie = client.cookies.get("sqlplus_session")
+            cookie = client.cookies.get("__Host-sqlplus_session")
             assert cookie is not None
-            headers["Cookie"] = f"sqlplus_session={cookie}"
+            headers["Cookie"] = f"__Host-sqlplus_session={cookie}"
             assert client.get("/health/ready").status_code == 200
             assert _run_count(db_url) == 0
             baseline_samples = []

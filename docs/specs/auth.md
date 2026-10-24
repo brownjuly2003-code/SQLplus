@@ -157,12 +157,12 @@ Reset-mode `/login#reset_token=…` SHALL сразу очищать fragment и 
 - **THEN** exit 0; stdout — ровно две строки: `reset_url` (origin + `/login#reset_token=` + token) и `expires_at` в RFC 3339, равный expiry token; сброс даёт HTTP 204; без origin, с некорректным origin, с неизвестным login или lifetime вне 60..86400 — ненулевой exit, одна строка stderr с причиной и без secrets
 
 ## Requirement: logout очищает cookie теми же атрибутами
-`POST /api/v1/auth/logout` и `POST /api/v1/auth/logout-all` SHALL отвечать HTTP 204 без body и SHALL выдавать ровно одну строку `Set-Cookie: sqlplus_session=""; Max-Age=0; HttpOnly; Secure; SameSite=Lax; Path=/` без `Domain` (`Expires` в прошлом рядом с `Max-Age=0` допустим). Logout SHALL отзывать только текущую session; logout-all — каждую session user, включая текущую (`docs/SECURITY.md` §5.3).
+`POST /api/v1/auth/logout` и `POST /api/v1/auth/logout-all` SHALL отвечать HTTP 204 без body и SHALL выдавать ровно одну строку `Set-Cookie: __Host-sqlplus_session=""; Max-Age=0; HttpOnly; Secure; SameSite=Lax; Path=/` без `Domain` (`Expires` в прошлом рядом с `Max-Age=0` допустим). Logout SHALL отзывать только текущую session; logout-all — каждую session user, включая текущую (`docs/SECURITY.md` §5.3).
 
 ### Scenario: logout и logout-all очищают cookie точной строкой
 - **GIVEN** у user несколько active sessions
 - **WHEN** выполняют logout одной session, затем отдельно logout-all
-- **THEN** каждый mutator даёт HTTP 204 без body и ровно одну строку `Set-Cookie` `sqlplus_session=""; Max-Age=0; HttpOnly; Secure; SameSite=Lax; Path=/`; после logout отозвана только текущая session, после logout-all — каждая session user
+- **THEN** каждый mutator даёт HTTP 204 без body и ровно одну строку `Set-Cookie` `__Host-sqlplus_session=""; Max-Age=0; HttpOnly; Secure; SameSite=Lax; Path=/`; после logout отозвана только текущая session, после logout-all — каждая session user
 
 ## Requirement: сервисная операция изменения user отзывает sessions
 Role change и deactivation через сервисную операцию изменения user SHALL в одной transaction с заблокированной строкой user отзывать все его sessions, а deactivation — ещё и поднимать `reset_epoch`, гася выданные reset links; reactivation SHALL NOT ничего отзывать и SHALL NOT оживлять отозванные cookie и links; неизменённое значение SHALL быть no-op без revocation (`docs/SECURITY.md` §7.0). Timestamps SHALL вычисляться часами приложения после блокировки строки. HTTP `PATCH /api/v1/admin/users/{user_id}` остаётся заглушкой до S10.
@@ -186,7 +186,7 @@ Authenticated POST/PUT/PATCH/DELETE, кроме public login/reset, SHALL тре
 - **THEN** без/с чужим token — HTTP 403 и `error_class=csrf`, report/`report_acl`/connection lookup не вызваны; свой token без `can_edit` — HTTP 403 и `error_class=denied`, report/ACL lookup вызван, connection lookup не вызван; authorized control — HTTP 200
 
 ## Requirement: cookie flags exact, raw secrets не покидают Set-Cookie
-Cookie `sqlplus_session` SHALL иметь атрибуты `HttpOnly; Secure; SameSite=Lax; Path=/` без `Domain`. Responses и structured logs SHALL NOT содержать raw cookie, password, CSRF или reset token вне разрешённых token fields и `Set-Cookie` (`docs/SECURITY.md` §§5.3, 6.2, SI-13).
+Cookie `__Host-sqlplus_session` SHALL иметь атрибуты `HttpOnly; Secure; SameSite=Lax; Path=/` без `Domain`. Responses и structured logs SHALL NOT содержать raw cookie, password, CSRF или reset token вне разрешённых token fields и `Set-Cookie` (`docs/SECURITY.md` §§5.3, 6.2, SI-13).
 
 ### Scenario: SEC-S2B-07 / SI-13 — sentinels не попадают в тело и логи
 - **GIVEN** sentinels в password, cookie, CSRF и reset token
@@ -223,12 +223,25 @@ Request body `POST /api/v1/auth/login` SHALL разбираться строго
 - **THEN** B и A дают HTTP 401 и `error_class=unauthenticated`; cookie после этого даёт HTTP 401; session row не изменена
 
 ## Requirement: строка Set-Cookie session фиксирована
-Успешный login SHALL выдавать ровно одну строку `Set-Cookie: sqlplus_session=<token>; HttpOnly; Secure; SameSite=Lax; Path=/`, где `<token>` — unpadded base64url от 32 bytes CSPRNG. Строка SHALL NOT содержать `Domain`, `Max-Age` или `Expires`: expiry обеспечивает сервер. CSRF token SHALL иметь ту же форму, а `token_hash`/`csrf_hash` SHALL быть SHA-256 ASCII bytes wire-строки. `ip` и `user_agent` session SHALL оставаться NULL: v1 не хранит client data (`docs/SECURITY.md` §5.3).
+Успешный login SHALL выдавать ровно одну строку `Set-Cookie: __Host-sqlplus_session=<token>; HttpOnly; Secure; SameSite=Lax; Path=/`, где `<token>` — unpadded base64url от 32 bytes CSPRNG. Строка SHALL NOT содержать `Domain`, `Max-Age` или `Expires`: expiry обеспечивает сервер. CSRF token SHALL иметь ту же форму, а `token_hash`/`csrf_hash` SHALL быть SHA-256 ASCII bytes wire-строки. `ip` и `user_agent` session SHALL оставаться NULL: v1 не хранит client data (`docs/SECURITY.md` §5.3).
 
 ### Scenario: cookie line exact
 - **GIVEN** active unlocked user
 - **WHEN** выполняют успешный login
-- **THEN** HTTP 200; единственный `Set-Cookie` равен `sqlplus_session=<token>; HttpOnly; Secure; SameSite=Lax; Path=/`, `<token>` — 43 символа base64url без `=`; session row имеет `ip IS NULL` и `user_agent IS NULL`
+- **THEN** HTTP 200; единственный `Set-Cookie` равен `__Host-sqlplus_session=<token>; HttpOnly; Secure; SameSite=Lax; Path=/`, `<token>` — 43 символа base64url без `=`; session row имеет `ip IS NULL` и `user_agent IS NULL`
+
+## Requirement: S12-WEB-01 — session cookie под префиксом `__Host-` читается по точному имени
+Session cookie SHALL называться `__Host-sqlplus_session`: под этим префиксом browser не примет cookie с этим именем от соседнего subdomain, потому что требует `Secure`, `Path=/` и отсутствия `Domain`. Session stage SHALL читать cookie из всех полей `Cookie` сам: имя сравнивается побайтно, вокруг имени и значения отбрасываются только SP и HTAB, значение не раскавычивается. Имя с любым отличием (старое `sqlplus_session`, Unicode whitespace по краям, другой регистр, percent-encoding) SHALL NOT давать session; два значения этого имени в одном поле или в разных SHALL давать HTTP 401 `unauthenticated`, какое бы из них ни было действующим (`docs/SECURITY.md` §5.3, §10 S12-WEB-01).
+
+### Scenario: S12-WEB-01 — подброшенная cookie не становится session
+- **GIVEN** действующие sessions victim и tosser
+- **WHEN** `GET /api/v1/auth/me` получает token victim под старым именем, под точным именем с U+00A0, U+0085 или U+001C впереди или с U+00A0 в конце, в нижнем или верхнем регистре, percent-encoded или в кавычках; затем оба token под точным именем в одном поле в любом порядке и в двух полях, один token дважды, token рядом с malformed значением
+- **THEN** каждый ответ — HTTP 401 `unauthenticated`
+
+### Scenario: S12-WEB-01 — подлинная cookie не теряется среди посторонних
+- **GIVEN** действующие sessions victim и tosser
+- **WHEN** token victim под точным именем приходит один, среди посторонних cookies, во втором поле `Cookie` или рядом с token tosser под именем с U+00A0 или U+0085 впереди либо под старым именем
+- **THEN** HTTP 200, `login` — victim; logout очищает cookie строкой `__Host-sqlplus_session=""; Max-Age=0; HttpOnly; Secure; SameSite=Lax; Path=/`, и тот же token даёт HTTP 401
 
 ## Requirement: истёкший lock и неактивный user при login
 После окончания lock первая неверная попытка SHALL начинать новое окно из пяти попыток: `failed_attempts=1`, `locked_until=NULL`, HTTP 401 и `error_class=unauthenticated`; пятая неверная попытка нового окна SHALL снова ставить lock на 15 minutes. Login неактивного user SHALL обрабатываться как login неизвестного: dummy Argon2id verify, HTTP 401 и `error_class=unauthenticated` с тем же телом, в том числе при действующем `locked_until`, без изменения `failed_attempts` и `locked_until`. Lockout `docs/SECURITY.md` §5.1 описан для active user, а `is_active=false` по `docs/API.md` «Session, CSRF, role и ACL» даёт 401; lock-состояние login не раскрывает ни для active, ни для деактивированной учётной записи: обе отвечают тем же 401 (S12-AUTH-01).

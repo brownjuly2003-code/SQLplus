@@ -219,7 +219,7 @@ def test_password_change_invalidates_unused_link(
     changed = client.put(
         PASSWORD,
         json={"current_password": base.PASSWORD, "new_password": NEW_PASSWORD},
-        headers={"Cookie": f"sqlplus_session={cookie}", "X-CSRF-Token": csrf},
+        headers={"Cookie": f"__Host-sqlplus_session={cookie}", "X-CSRF-Token": csrf},
     )
     assert changed.status_code == 200, changed.text
     anonymous_body(reset_request(client, link))
@@ -265,7 +265,7 @@ def test_password_change_at_the_same_clock_reading_kills_link(
         PASSWORD,
         json={"current_password": base.PASSWORD, "new_password": NEW_PASSWORD},
         headers={
-            "Cookie": f"sqlplus_session={cookie}",
+            "Cookie": f"__Host-sqlplus_session={cookie}",
             "X-CSRF-Token": login.json()["csrf_token"],
         },
     )
@@ -967,14 +967,20 @@ def test_reset_sentinels_absent_from_bodies_logs_and_cli_output(
                 "current_password": RESET_SENTINEL,
                 "new_password": NEW_PASSWORD,
             },
-            headers={"Cookie": f"sqlplus_session={cookie2}", "X-CSRF-Token": csrf2},
+            headers={
+                "Cookie": f"__Host-sqlplus_session={cookie2}",
+                "X-CSRF-Token": csrf2,
+            },
         )
         assert changed.status_code == 200, changed.text
         cookie3 = base.issued_cookie(changed)
         csrf3 = changed.json()["csrf_token"]
         logged_out = scoped.post(
             LOGOUT,
-            headers={"Cookie": f"sqlplus_session={cookie3}", "X-CSRF-Token": csrf3},
+            headers={
+                "Cookie": f"__Host-sqlplus_session={cookie3}",
+                "X-CSRF-Token": csrf3,
+            },
         )
         assert logged_out.status_code == 204
         assert logged_out.content == b""

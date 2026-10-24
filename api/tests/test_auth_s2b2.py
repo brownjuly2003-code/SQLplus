@@ -33,7 +33,9 @@ PASSWORD = "/api/v1/auth/password"
 TEST_ROUTE = "/__test/s2b2/admin-only"
 JSON_CT = {"Content-Type": "application/json"}
 # docs/specs/auth.md: logout clears the cookie with the same attributes.
-CLEAR_COOKIE = 'sqlplus_session=""; Max-Age=0; HttpOnly; Secure; SameSite=Lax; Path=/'
+CLEAR_COOKIE = (
+    '__Host-sqlplus_session=""; Max-Age=0; HttpOnly; Secure; SameSite=Lax; Path=/'
+)
 NEW_PASSWORD = "s2b2-new-sentinel-Ωmega15"
 WRONG_CURRENT = "s2b2-wrong-current-Ω"
 
@@ -68,7 +70,7 @@ def auth_request(
     client.cookies.clear()
     headers = dict(kwargs.pop("headers", {}))
     if cookie is not None:
-        headers["Cookie"] = f"sqlplus_session={cookie}"
+        headers["Cookie"] = f"__Host-sqlplus_session={cookie}"
     if csrf is not None:
         headers["X-CSRF-Token"] = csrf
     response = client.request(method, path, headers=headers, **kwargs)

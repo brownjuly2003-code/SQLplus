@@ -74,7 +74,7 @@ def test_access_record_allowlist_and_sentinels(
 ) -> None:
     with _client() as client:
         capsys.readouterr()
-        client.cookies.set("sqlplus_session", SENTINEL_COOKIE)
+        client.cookies.set("__Host-sqlplus_session", SENTINEL_COOKIE)
         response = client.get(
             f"/health/live?q={SENTINEL_QUERY}",
             headers={

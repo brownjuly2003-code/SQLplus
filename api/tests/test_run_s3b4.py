@@ -594,7 +594,7 @@ def test_asgi_disconnect_releases_stream_slots_and_target_pool(
             )
             assert login.status_code == 200, login.text
             csrf = login.json()["csrf_token"]
-            cookie = client.cookies.get("sqlplus_session")
+            cookie = client.cookies.get("__Host-sqlplus_session")
             assert cookie is not None
             body = b'{"parameters":{}}'
             scope = {
@@ -609,7 +609,7 @@ def test_asgi_disconnect_releases_stream_slots_and_target_pool(
                 "root_path": "",
                 "headers": [
                     (b"content-type", b"application/json"),
-                    (b"cookie", f"sqlplus_session={cookie}".encode()),
+                    (b"cookie", f"__Host-sqlplus_session={cookie}".encode()),
                     (b"x-csrf-token", csrf.encode()),
                 ],
                 "client": ("testclient", 12345),

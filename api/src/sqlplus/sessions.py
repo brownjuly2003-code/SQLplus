@@ -21,7 +21,11 @@ from fastapi import Request
 from sqlplus.app import access_denied, api_error, csrf_rejected
 from sqlplus.db import assist_connection
 
-COOKIE_NAME = "sqlplus_session"
+# S12-WEB-01: under __Host- the browser refuses this name from a sibling
+# subdomain (Secure, Path=/ and no Domain are required).
+COOKIE_NAME = "__Host-sqlplus_session"
+# RFC 6265: only SP and HTAB surround a cookie name or value.
+_COOKIE_WSP = " \t"
 CSRF_HEADER = "x-csrf-token"
 IDLE_TTL = timedelta(minutes=30)
 ABSOLUTE_TTL = timedelta(hours=12)
@@ -57,11 +61,23 @@ def cleared_cookie_line() -> str:
 
 
 def presented_token(request: Request) -> str | None:
-    """The session cookie if it has the wire shape; anything else is absent."""
-    value = request.cookies.get(COOKIE_NAME)
-    if value is None or not _WIRE_SECRET_RE.fullmatch(value):
+    """The session cookie if it is the only one and has the wire shape.
+
+    S12-WEB-01: the name compares exactly, over every Cookie field.
+    Starlette's parser strips Unicode whitespace from a name and keeps the
+    last duplicate, so a name led by U+00A0, which a sibling subdomain may
+    set past the browser's prefix check, would read as this one. Two values
+    for the name are no session: the genuine one cannot be told apart.
+    """
+    values = [
+        value.strip(_COOKIE_WSP)
+        for field in request.headers.getlist("cookie")
+        for name, eq, value in (pair.partition("=") for pair in field.split(";"))
+        if eq and name.strip(_COOKIE_WSP) == COOKIE_NAME
+    ]
+    if len(values) != 1 or not _WIRE_SECRET_RE.fullmatch(values[0]):
         return None
-    return value
+    return values[0]
 
 
 def idle_deadline(now: datetime, expires_at: datetime) -> datetime:

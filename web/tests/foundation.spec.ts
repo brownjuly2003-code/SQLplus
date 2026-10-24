@@ -131,7 +131,9 @@ test('login creates a real server session and opens the shell', async ({
     page.getByRole('button', { name: /Анна Смирнова/ }),
   ).toBeVisible()
   const cookies = await page.context().cookies()
-  const session = cookies.find((cookie) => cookie.name === 'sqlplus_session')
+  const session = cookies.find(
+    (cookie) => cookie.name === '__Host-sqlplus_session',
+  )
   expect(session).toMatchObject({
     httpOnly: true,
     secure: true,
@@ -267,7 +269,7 @@ test('reload obtains an in-memory CSRF token before confirmed logout', async ({
   expect(storage).not.toContain(csrf)
   expect(await page.context().cookies()).not.toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ name: 'sqlplus_session' }),
+      expect.objectContaining({ name: '__Host-sqlplus_session' }),
     ]),
   )
 })

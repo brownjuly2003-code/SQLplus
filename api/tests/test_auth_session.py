@@ -37,7 +37,7 @@ ENVELOPE_FIELDS = {"error_class", "message", "details", "trace_id"}
 UUID_RE = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 WIRE_SECRET_RE = re.compile(r"[A-Za-z0-9_-]{43}")
 COOKIE_RE = re.compile(
-    r"sqlplus_session=([A-Za-z0-9_-]{43}); HttpOnly; Secure; SameSite=Lax; Path=/"
+    r"__Host-sqlplus_session=([A-Za-z0-9_-]{43}); HttpOnly; Secure; SameSite=Lax; Path=/"
 )
 TS_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z")
 
@@ -157,7 +157,7 @@ def do_login(
     cookie: str | None = None,
 ):
     client.cookies.clear()
-    headers = {} if cookie is None else {"Cookie": f"sqlplus_session={cookie}"}
+    headers = {} if cookie is None else {"Cookie": f"__Host-sqlplus_session={cookie}"}
     response = client.post(
         LOGIN, json={"login": login, "password": password}, headers=headers
     )
@@ -175,7 +175,7 @@ def issued_cookie(response) -> str:
 
 def get(client: TestClient, path: str, cookie: str | None):
     client.cookies.clear()
-    headers = {} if cookie is None else {"Cookie": f"sqlplus_session={cookie}"}
+    headers = {} if cookie is None else {"Cookie": f"__Host-sqlplus_session={cookie}"}
     response = client.get(path, headers=headers)
     client.cookies.clear()
     return response

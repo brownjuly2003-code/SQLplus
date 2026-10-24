@@ -293,7 +293,7 @@ SQLplus. Любой новый обход этих четырёх потоков
 | SI-10 | Login всегда создаёт новые session и CSRF secrets из CSPRNG и не переиспользует предъявленную cookie. В БД находятся только 32-byte SHA-256 hashes. Idle TTL v1 — 30 минут, absolute TTL — 12 часов; absolute expiry не продлевается | Auth service и `session` constraints | SEC-S2B-01, SEC-S2B-03 |
 | SI-11 | Active session требует `revoked_at IS NULL`, active user и текущее время строго раньше обоих expiry. Logout, logout-all, password change/reset, role change и deactivation отзывают предусмотренные sessions; reactivation их не восстанавливает | Общая session guard и атомарные identity transactions | SEC-S2B-03, SEC-S2B-04, SEC-S2B-05 |
 | SI-12 | CSRF token привязан к одной session, хранится только как hash и нужен на всех authenticated POST/PUT/PATCH/DELETE, кроме public login/reset. CSRF проверяется до role/resource ACL; `GET /auth/csrf` меняет только CSRF secret | Guard middleware | SEC-S2B-06 |
-| SI-13 | Cookie имеет exact attributes `HttpOnly; Secure; SameSite=Lax; Path=/`; auth responses и logs не содержат raw cookie вне `Set-Cookie` | HTTP middleware и log redaction | SEC-S2B-07 |
+| SI-13 | Cookie `__Host-sqlplus_session` имеет exact attributes `HttpOnly; Secure; SameSite=Lax; Path=/`; server читает её по точному имени и не принимает двух значений; auth responses и logs не содержат raw cookie вне `Set-Cookie` | HTTP middleware, разбор `Cookie` в session stage и log redaction | SEC-S2B-07, S12-WEB-01 |
 | SI-14 | Connection secret и non-null `extension.auth_ref` хранятся только как exact versioned AES-256-GCM envelope; `env` хранит только exact `env_var` reference. Plaintext живёт только во время request/CLI processing; все формы write-only | DTO allowlists, model CHECK, AEAD с row-bound AAD | SEC-S2C-05, SEC-S10-04 |
 | SI-15 | `secrets rotate` работает offline под exclusive maintenance lock и атомарно перешифровывает все local envelopes с новыми nonces. Ошибка откатывает всё; key value не попадает в argv/output. Backup `assist` без соответствующего versioned keyring непригоден | CLI contract и restore rehearsal | SEC-S2C-06, SEC-S2C-08 |
 | SI-16 | Первый admin создаётся только `sqlplus admin create`; password reset token одноразовый; `sqlplus sessions revoke-all` доступен operator для incident response и гасит все выданные reset links. Публичного HTTP bootstrap нет | CLI и отсутствие route | SEC-S2B-08 |
@@ -438,8 +438,20 @@ CSRF secret имеет не меньше 256 bits entropy, передаётся 
 этому запросу `403 csrf`
 без отзыва session (S12-AUTH-02).
 
-`sqlplus_session` — host-only cookie: контракт не задаёт `Domain`, задаёт
-`Path=/`, `HttpOnly`, `Secure`, `SameSite=Lax`. Logout очищает cookie с теми же
+`__Host-sqlplus_session` — host-only cookie: контракт не задаёт `Domain`,
+задаёт `Path=/`, `HttpOnly`, `Secure`, `SameSite=Lax`. Префикс `__Host-`
+требует того же от browser: cookie с этим именем, которую соседний subdomain
+ставит на родительский domain (cookie tossing), browser не примет
+(S12-WEB-01). Одного префикса мало: разбор Starlette срезает с имени Unicode
+whitespace и оставляет последнее из двух значений, а Chromium 153 принимает
+от соседнего subdomain имя с U+00A0 или U+0085 впереди и отправляет его
+сырыми bytes. Поэтому session stage читает все поля `Cookie` сам: имя
+сравнивается побайтно, вокруг имени и значения отбрасываются только SP и
+HTAB, значение не раскавычивается; два значения этого имени — нет session,
+`401 unauthenticated`. Остаток: nameless cookie со значением
+`__Host-sqlplus_session=…` на wire не отличить от настоящей. Chromium 153 её
+отвергает (RFC 6265bis); browser без этого правила при своей session даст
+`401`, без неё — чужую session. Logout очищает cookie с теми же
 Path/SameSite/Secure attributes. CORS credential sharing с произвольными
 origins в v1 не допускается.
 
@@ -833,7 +845,7 @@ security mechanism скрытым operational assumption или UI-only запр
 | S12-NL-01 | SSRF, DNS rebinding, redirect, HTTP cleartext, proxy env, response/body limits и upstream auth scoping | До closure X1 production enable запрещён либо risk явно принят |
 | S12-NL-02 | Prompt/data exfiltration, malicious suggestion, HTML/Markdown rendering и сохранение draft | Доказать неизменность fixed outbound body/header allowlist из `API.md`, закрыть renderer allowlist и требовать обычный save/preview/seal path |
 | S12-DOS-01 | Fairness/starvation, slow clients, queue churn, compressed/request bombs, huge cell и cancellation storms | Пороговые измерения S1b/S13 и отсутствие pool/session leak |
-| S12-WEB-01 | CSP (`script-src`, `object-src`, `base-uri`, `frame-ancestors`), HSTS, cookie scope, CORS, cache headers и XSS в metadata/NL/error strings | Browser tests на production header profile без unsafe inline/eval. Частично 2026-10-24: `Cache-Control: no-store` на каждом response API, CORS не включён (ни одного `Access-Control-*`, preflight — `404 not_found`) — `api/tests/test_web_profile_s12.py`; CSP и HSTS профиля HTML shell — `web/tests/foundation.spec.ts`. Открыто: cookie scope (префикс `__Host-`), XSS-корпус metadata и error strings в браузере, production-раздача HTML — S14a |
+| S12-WEB-01 | CSP (`script-src`, `object-src`, `base-uri`, `frame-ancestors`), HSTS, cookie scope, CORS, cache headers и XSS в metadata/NL/error strings | Browser tests на production header profile без unsafe inline/eval. Частично 2026-10-24: `Cache-Control: no-store` на каждом response API, CORS не включён (ни одного `Access-Control-*`, preflight — `404 not_found`) — `api/tests/test_web_profile_s12.py`; CSP и HSTS профиля HTML shell — `web/tests/foundation.spec.ts`; cookie scope: имя `__Host-sqlplus_session`, точный разбор `Cookie`, два значения — `401` (§5.3) — `api/tests/test_cookie_scope_s12.py`. Открыто: XSS-корпус metadata и error strings в браузере, production-раздача HTML — S14a |
 | S12-AUDIT-01 | Log injection, trace spoofing, journal ACL, retention races, IP/user-agent privacy и operator tampering | Safe structured schema; documented external log trust/retention |
 | S12-SUPPLY-01 | Locked dependencies, advisories, licenses, SBOM completeness, artifact provenance и secret scan | Reproducible clean gate либо release blocked |
 

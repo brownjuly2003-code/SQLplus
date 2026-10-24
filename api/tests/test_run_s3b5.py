@@ -149,7 +149,7 @@ def test_queued_socket_disconnect_finishes_without_target_lease(db_url: str) -> 
                 json={"login": "s3b5-viewer", "password": PASSWORD},
             )
             assert login.status_code == 200, login.text
-            cookie = client.cookies.get("sqlplus_session")
+            cookie = client.cookies.get("__Host-sqlplus_session")
             assert cookie is not None
             queue = app.state.admission
             async with queue._condition:
@@ -169,7 +169,7 @@ def test_queued_socket_disconnect_finishes_without_target_lease(db_url: str) -> 
                 "root_path": "",
                 "headers": [
                     (b"content-type", b"application/json"),
-                    (b"cookie", f"sqlplus_session={cookie}".encode()),
+                    (b"cookie", f"__Host-sqlplus_session={cookie}".encode()),
                     (b"x-csrf-token", login.json()["csrf_token"].encode()),
                 ],
                 "client": ("testclient", 12345),
@@ -240,7 +240,7 @@ def test_real_socket_disconnect_cancels_named_fetch_and_reuses_pool(
                 json={"login": "s3b5-viewer", "password": PASSWORD},
             )
             assert login.status_code == 200, login.text
-            cookie = client.cookies.get("sqlplus_session")
+            cookie = client.cookies.get("__Host-sqlplus_session")
             assert cookie is not None
             body = b'{"parameters":{}}'
             with socket.create_connection(("127.0.0.1", port), timeout=5) as raw:
@@ -249,7 +249,7 @@ def test_real_socket_disconnect_cancels_named_fetch_and_reuses_pool(
                     b"POST /api/v1/reports/s3b4-report/run HTTP/1.1\r\n"
                     + f"Host: 127.0.0.1:{port}\r\n".encode()
                     + b"Content-Type: application/json\r\n"
-                    + f"Cookie: sqlplus_session={cookie}\r\n".encode()
+                    + f"Cookie: __Host-sqlplus_session={cookie}\r\n".encode()
                     + f"X-CSRF-Token: {login.json()['csrf_token']}\r\n".encode()
                     + f"Content-Length: {len(body)}\r\n\r\n".encode()
                     + body
@@ -350,7 +350,7 @@ def test_real_socket_disconnect_cancels_named_fetch_and_reuses_pool(
             assert pid == backend_pid
             status = client.get(
                 f"/api/v1/runs/{trace_id}",
-                headers={"Cookie": f"sqlplus_session={cookie}"},
+                headers={"Cookie": f"__Host-sqlplus_session={cookie}"},
             )
             assert status.status_code == 200, status.text
             assert status.json()["status"] == "cancelled"
@@ -579,9 +579,9 @@ def test_overall_deadline_during_named_fetch_emits_timeout_trailer(
     with _socket_server(app) as (_server, _loop, port, _thread):
         with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=6) as client:
             headers = _login(client, "s3b5-viewer")
-            cookie = client.cookies.get("sqlplus_session")
+            cookie = client.cookies.get("__Host-sqlplus_session")
             assert cookie is not None
-            headers["Cookie"] = f"sqlplus_session={cookie}"
+            headers["Cookie"] = f"__Host-sqlplus_session={cookie}"
             with client.stream(
                 "POST",
                 "/api/v1/reports/s3b4-report/run",
@@ -720,9 +720,9 @@ def test_signal_drains_rejects_new_run_and_preserves_active_outcome(
     ):
         with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=8) as client:
             headers = _login(client, "s3b5-viewer")
-            cookie = client.cookies.get("sqlplus_session")
+            cookie = client.cookies.get("__Host-sqlplus_session")
             assert cookie is not None
-            headers["Cookie"] = f"sqlplus_session={cookie}"
+            headers["Cookie"] = f"__Host-sqlplus_session={cookie}"
             run_result: list[httpx.Response] = []
             run_errors: list[Exception] = []
 

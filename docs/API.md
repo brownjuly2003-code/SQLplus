@@ -62,8 +62,13 @@ NULL или поле явно объявлено nullable.
 
 ### Session, CSRF, role и ACL
 
-Cookie называется `sqlplus_session`; это opaque random token. Сервер хранит
-только hash. Атрибуты: `HttpOnly; Secure; SameSite=Lax; Path=/`. Login
+Cookie называется `__Host-sqlplus_session`; это opaque random token. Сервер
+хранит только hash. Атрибуты: `HttpOnly; Secure; SameSite=Lax; Path=/`, без
+`Domain`: префикс `__Host-` требует их, и browser не примет cookie с этим
+именем от соседнего subdomain. Сервер ищет cookie во всех полях `Cookie` по
+точному имени: без Unicode whitespace, другого регистра и percent-decoding;
+значение не раскавычивается. Два значения этого имени дают
+`401 unauthenticated`, а не выбор одного (`docs/SECURITY.md` §5.3). Login
 всегда ротирует session. Idle expiry, absolute expiry, revoke или
 `is_active=false` дают `401 unauthenticated`.
 

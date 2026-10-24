@@ -70,7 +70,7 @@ def test_request_metadata_never_becomes_log_content(capsys, payload, case, statu
             "X-Request-ID": SENTINEL,
             "User-Agent": SENTINEL,
             "Authorization": "Bearer " + SENTINEL,
-            "Cookie": "sqlplus_session=" + SENTINEL,
+            "Cookie": "__Host-sqlplus_session=" + SENTINEL,
             "X-Forwarded-For": "192.0.2.123",
         },
     )

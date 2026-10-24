@@ -36,7 +36,7 @@ def auth(client, login):
     response = base.do_login(client, login)
     assert response.status_code == 200
     return {
-        "Cookie": f"sqlplus_session={base.issued_cookie(response)}",
+        "Cookie": f"__Host-sqlplus_session={base.issued_cookie(response)}",
         "X-CSRF-Token": response.json()["csrf_token"],
     }
 

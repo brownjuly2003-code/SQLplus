@@ -57,7 +57,7 @@ def catalog(db_url: str, client: TestClient) -> TestClient:
             )
     response = base.do_login(client)
     assert response.status_code == 200, response.text
-    client.cookies.set("sqlplus_session", base.issued_cookie(response))
+    client.cookies.set("__Host-sqlplus_session", base.issued_cookie(response))
     return client
 
 
@@ -143,7 +143,7 @@ def test_cyrillic_connection_duplicate_returns_api_conflict(
         other_id = _connection(conn, "Другое")
     login = base.do_login(client)
     assert login.status_code == 200, login.text
-    client.cookies.set("sqlplus_session", base.issued_cookie(login))
+    client.cookies.set("__Host-sqlplus_session", base.issued_cookie(login))
     response = client.patch(
         f"/api/v1/admin/connections/{other_id}",
         headers={"X-CSRF-Token": login.json()["csrf_token"]},
