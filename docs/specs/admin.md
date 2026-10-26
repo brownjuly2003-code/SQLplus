@@ -159,6 +159,15 @@ Admin list/detail/journal SHALL отдавать только configured boolean
 - **WHEN** просматривают все admin list/detail/journal responses и logs
 - **THEN** HTTP 200; только configured booleans и safe grant metadata; ни одного secret/envelope/env sentinel
 
+## Requirement: token extension не уходит на новый origin
+PATCH, который переносит `base_url` row с сохранённым `auth_ref` на другой origin — scheme, host или порт (по умолчанию 80 у `http` и 443 у `https`), — без поля `auth` SHALL давать HTTP 400 `invalid_request` с `extension.auth_required` под блокировкой строки и SHALL NOT записывать ни одно поле тела. Другой path или query того же origin SHALL сохранять token; сохранённый URL, который не разбирается, SHALL считаться другим origin. Форма реестра SHALL до запроса переключать действие с токеном на «Заменить» и показывать `extension.auth_required` (`docs/API.md` Extensions CRUD; `docs/SECURITY.md` SEC-S10-07; ревью 2026-10-24, находка 8).
+
+### Scenario: SEC-S10-07 — новый origin без auth не сохраняется
+- **GIVEN** extension с сохранённым token и extension без token
+- **WHEN** admin PATCHes `base_url` без `auth` на другой host, scheme, порт, host с точкой в конце и subdomain, в том числе вместе с name и enabled; на другой path, query, явный порт 443 и host в другом регистре; затем на другой origin с новым token и с `auth=null`; row без token — на другой origin; row, чей сохранённый URL не разбирается, — на прежний URL
+- **THEN** первые — HTTP 400 `invalid_request` с `extension.auth_required`, row не изменена, token не в ответе; тот же origin — HTTP 200 с прежним token; с `auth`, с `null` и без сохранённого token — HTTP 200; неразборчивый URL — HTTP 400; форма не отправляет PATCH, пока не выбраны новый token или удаление
+- **Verification**: `api/tests/test_extension_origin_s12.py`, `web/tests/admin-extensions.spec.ts`.
+
 ## Requirement: UI реестра сохраняет границы admin и write-only auth
 Реестр SHALL быть доступен только admin. Токен SHALL оставаться write-only;
 очистка токена и удаление записи SHALL требовать отдельного подтверждения.

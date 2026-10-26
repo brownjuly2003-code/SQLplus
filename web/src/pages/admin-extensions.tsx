@@ -26,6 +26,15 @@ import {
   AlertDialogDescription,
   AlertDialogFooter,
 } from '@/components/ui/alert-dialog'
+import { FormError } from '@/lib/messages'
+
+function sameOrigin(left: string, right: string) {
+  try {
+    return new URL(left).origin === new URL(right).origin
+  } catch {
+    return false
+  }
+}
 
 export function AdminExtensionsPage({
   userId,
@@ -346,6 +355,18 @@ function ExtensionForm({
     if (!existing || name !== existing.name) body.name = name
     if (!existing || base_url !== existing.base_url) body.base_url = base_url
     if (!existing || enabled !== existing.enabled) body.enabled = enabled
+    if (
+      existing?.auth_configured &&
+      auth === 'keep' &&
+      body.base_url !== undefined &&
+      !sameOrigin(body.base_url, existing.base_url)
+    ) {
+      // The stored token never follows the row to a new origin. The API
+      // refuses such a PATCH too; this only spares the round trip.
+      setAuth('replace')
+      setError(new FormError('extension.auth_required'))
+      return
+    }
     if (auth === 'replace')
       body.auth = { type: 'bearer', token: token.current?.value ?? '' }
     if (auth === 'clear') {

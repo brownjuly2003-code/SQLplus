@@ -119,6 +119,29 @@ def _conflict() -> ApiError:
     return ApiError(409, "conflict", "Конфликт", "resource.conflict")
 
 
+# Review 2026-10-24, finding 8: the stored token never follows a row to a new
+# origin; the PATCH that moves it names a new token or clears it.
+_AUTH_REQUIRED = (
+    400,
+    "invalid_request",
+    "Некорректный запрос",
+    "extension.auth_required",
+)
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin(url: str) -> tuple[str, str | None, int | None] | None:
+    """Scheme, host and effective port; None when a stored URL does not parse."""
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        return None
+    if port is None:
+        port = _DEFAULT_PORTS.get(parsed.scheme)
+    return parsed.scheme, parsed.hostname, port
+
+
 async def list_extensions(request: Request, principal: Admin) -> Response:
     del principal
     query = request.query_params
@@ -246,10 +269,20 @@ async def patch_extension(request: Request, principal: Admin) -> Response:
                 keyring = Keyring.from_settings(request.app.state.settings)
                 await lock_for_write(conn, keyring)
             result = await conn.execute(
-                "SELECT id FROM extension WHERE id=%s FOR UPDATE", (identifier,)
+                "SELECT base_url, auth_ref IS NOT NULL FROM extension"
+                " WHERE id=%s FOR UPDATE",
+                (identifier,),
             )
-            if await result.fetchone() is None:
+            stored = await result.fetchone()
+            if stored is None:
                 raise api_error(404)
+            # Another path or query on the same origin keeps the token; a
+            # stored URL that does not parse is another origin.
+            moved = "base_url" in changes and _origin(stored[0]) != _origin(
+                changes["base_url"]
+            )
+            if moved and stored[1] and not has_auth:
+                raise ApiError(*_AUTH_REQUIRED)
             if has_auth:
                 changes["auth_ref"] = (
                     None

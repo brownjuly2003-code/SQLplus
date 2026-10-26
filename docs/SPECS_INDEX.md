@@ -89,6 +89,7 @@
 | SEC-S10-04 | docs/specs/admin.md | SEC-S10-04 — admin responses без secret sentinels |
 | SEC-S10-05 | docs/specs/extensions.md | SEC-S10-05 / SI-20 — ext 503, catalog и ready 200 |
 | SEC-S10-06 | docs/specs/admin.md | SEC-S10-06 / SI-19 — violating fixture nonzero, clean SBOM |
+| SEC-S10-07 | docs/specs/admin.md | SEC-S10-07 — новый origin без auth не сохраняется |
 | SEC-S2B-01 | docs/specs/auth.md | SEC-S2B-01 / SI-10 — login не принимает attacker-fixed cookie |
 | SEC-S2B-02 | docs/specs/auth.md | SEC-S2B-02 / SI-09 — lockout после пяти неверных паролей |
 | SEC-S2B-03 | docs/specs/auth.md | SEC-S2B-03 / SI-11 — idle и absolute expiry не реактивируются |

@@ -449,8 +449,11 @@ Admin create/patch принимает write-only:
 ```
 
 SQLplus шифрует весь object в row-bound AES-256-GCM `auth_ref`. `auth=null`
-при PATCH очищает credential; отсутствие `auth` не меняет его. Proxy
-расшифровывает token после guards/registry/connect, но до audit (§7, stage 1).
+при PATCH очищает credential; отсутствие `auth` не меняет его. Перенос
+`base_url` на другой origin (scheme, host, порт) у row с сохранённым
+`auth_ref` требует `auth` — новый token или `null`; без него PATCH —
+`400 invalid_request` с `extension.auth_required`, row не изменена (ревью
+2026-10-24, находка 8). Proxy расшифровывает token после guards/registry/connect, но до audit (§7, stage 1).
 Plaintext живёт только в request-local buffer до построения bearer header и
 provider send; любой выход, включая audit/context failure, очищает buffer.
 Decrypt/key failure — `503 service_unavailable`, без run и provider send.

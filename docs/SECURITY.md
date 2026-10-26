@@ -880,6 +880,7 @@ crash-теста красные (строки connection уже версии 2);
 | SEC-S10-04 | Secret/auth sentinels уже сохранены | Просмотреть все admin list/detail/journal responses и logs | 200/—; только configured booleans и safe grant metadata, ни одного secret/envelope/env sentinel | SI-14, SI-17 |
 | SEC-S10-05 | Extension disabled либо upstream отсутствует | Вызвать ext route, затем catalog/health/core run | Ext 503/`extension_unavailable`; core controls 200/—; readiness не зависит от extension | SI-20 |
 | SEC-S10-06 | Dependency с test advisory/license policy violation и clean control | Запустить CI dependency/license/SBOM gate | HTTP n/a; violating fixture exit nonzero, clean graph exit 0 и содержит SBOM; secrets отсутствуют в artifact | SI-19 |
+| SEC-S10-07 | Extension с сохранённым token; control без token | PATCH `base_url` без `auth` на другой scheme, host или порт; на другой path того же origin; на другой origin с `auth` | Другой origin без `auth` — 400/`invalid_request` с `extension.auth_required`, row не изменена; тот же origin, `auth` и row без token — 200/— (ревью 2026-10-24, находка 8) | SI-14 |
 
 ### 7.12 X1 — external NL integration
 

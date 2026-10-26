@@ -1198,7 +1198,14 @@ invalid_request` до записи row. Runtime делает URL-aware join: у�
 `{"type":"bearer","token":"<non-empty string>"}`; единственный `type` v1 —
 `bearer`, а весь object шифруется в `extension.auth_ref`.
 `PatchExtensionRequest` допускает `name`, `base_url`, `enabled`, `auth`; хотя бы
-одно поле обязательно, `auth=null` очищает secret. `kind` неизменяем. Удалять
+одно поле обязательно, `auth=null` очищает secret. `kind` неизменяем.
+PATCH, который переносит `base_url` row с сохранённым `auth_ref` на другой
+origin — scheme, host или порт (по умолчанию 80 у `http` и 443 у `https`), —
+без поля `auth` даёт `400 invalid_request` с
+`details.message_key=extension.auth_required`, и ни одно поле тела не
+записано: сохранённый token не уходит на новый origin. Другой path или query
+того же origin token сохраняет; сохранённый URL, который не разбирается,
+считается другим origin (ревью 2026-10-24, находка 8). Удалять
 enabled extension нельзя: сначала PATCH `enabled=false`, иначе `409 conflict`.
 
 | Endpoint | Request | Success response | Ошибки |

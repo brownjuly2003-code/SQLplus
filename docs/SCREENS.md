@@ -155,6 +155,7 @@ driver или provider message. `details.message_key` из API выбирает 
 | `request.invalid` | «Запрос содержит неверные данные.» |
 | `connection.tls_required` | «Для удалённого сервера выберите режим SSL verify-full: только он проверяет сертификат и имя сервера.» |
 | `connection.secret_required` | «При смене хоста или порта введите секрет заново: сохранённый не отправляется на новый адрес.» |
+| `extension.auth_required` | «При смене адреса сервиса замените или удалите токен: сохранённый не отправляется на новый адрес.» |
 | `acl.load_failed` | «Не удалось загрузить ACL отчёта.» |
 | `acl.directory_failed` | «Не удалось загрузить справочник пользователей.» |
 | `acl.search_hint` | «Введите имя или login пользователя.» |
@@ -857,7 +858,9 @@ ACL ролей и отдельных пользователей сохраняе
 Реализован `/admin/extensions`: таблица с фильтром enabled, страницы по 20,
 карточка в диалоге с отдельным GET, создание и PATCH изменённых полей.
 Токен заменяется через пустое password-поле; очистка токена и удаление
-disabled расширения требуют отдельных подтверждений. После записи
+disabled расширения требуют отдельных подтверждений. Новый origin адреса при
+сохранённом токене форма до запроса не отправляет: переключает действие на
+«Заменить» и показывает `extension.auth_required`. После записи
 обновляются список и shell discovery. Проверки и снимки:
 [s10-extensions-ui.md](../s10-extensions-ui.md).
 
@@ -866,7 +869,7 @@ disabled расширения требуют отдельных подтверж
 | `GET /api/v1/admin/extensions` | Route loader, enabled filter и cursor; не используется shell discovery |
 | `GET /api/v1/admin/extensions/{extension_id}` | Открытие карточки в диалоге |
 | `POST /api/v1/admin/extensions` | Подтверждённое create; bearer token write-only |
-| `PATCH /api/v1/admin/extensions/{extension_id}` | Save name/base URL/enabled/auth; `auth=null` только после clear confirmation |
+| `PATCH /api/v1/admin/extensions/{extension_id}` | Save name/base URL/enabled/auth; `auth=null` только после clear confirmation; другой origin при сохранённом токене — только с новым токеном или очисткой |
 | `DELETE /api/v1/admin/extensions/{extension_id}` | Явное delete только disabled row; 409 оставляет row без изменений |
 
 Каждая empty table использует `admin.empty`. Author/viewer direct route получает

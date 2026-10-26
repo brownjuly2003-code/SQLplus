@@ -220,6 +220,77 @@ test('filters, cursor reload and Back use real registry pages', async ({
   }
 })
 
+test('a new origin asks for the token before PATCH, the same origin keeps it', async ({
+  page,
+}) => {
+  // Review 2026-10-24, finding 8.
+  await open(page)
+  const csrf = await (await page.request.get('/api/v1/auth/csrf')).json()
+  const created = await page.request.post('/api/v1/admin/extensions', {
+    headers: { 'X-CSRF-Token': csrf.csrf_token },
+    data: {
+      kind: 'nl',
+      name: 'origin-ui',
+      base_url: 'https://example.invalid/api',
+      auth: { type: 'bearer', token: 'origin-ui-secret' },
+    },
+  })
+  expect(created.status()).toBe(201)
+  const id: string = (await created.json()).extension_id
+  lifecycleIds.push(id)
+  const path = `/api/v1/admin/extensions/${id}`
+  const writes: unknown[] = []
+  page.on('request', (request) => {
+    if (request.method() === 'PATCH' && request.url().endsWith(path))
+      writes.push(request.postDataJSON())
+  })
+  await page.reload()
+  const row = page
+    .getByRole('row')
+    .filter({ has: page.getByText('origin-ui', { exact: true }) })
+  const dialog = page.getByRole('dialog')
+  const url = dialog.getByLabel('Адрес сервиса')
+
+  await row.getByRole('button', { name: 'Открыть' }).click()
+  await url.fill('https://example.invalid/other')
+  await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(writes).toEqual([{ base_url: 'https://example.invalid/other' }])
+  await expect(row).toContainText('Настроен')
+
+  await row.getByRole('button', { name: 'Открыть' }).click()
+  await url.fill('https://other.invalid/other')
+  await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await expect(
+    dialog.locator('[data-message-key="extension.auth_required"]'),
+  ).toContainText('замените или удалите токен')
+  await expect(dialog.getByLabel('Действие с токеном')).toHaveValue('replace')
+  await expect(url).toHaveValue('https://other.invalid/other')
+  expect(writes).toHaveLength(1)
+  await dialog.getByLabel('Bearer-токен').fill('new-origin-secret')
+  await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(writes[1]).toEqual({
+    base_url: 'https://other.invalid/other',
+    auth: { type: 'bearer', token: 'new-origin-secret' },
+  })
+  await expect(row).toContainText('Настроен')
+  expect((await (await page.request.get(path)).json()).base_url).toBe(
+    'https://other.invalid/other',
+  )
+
+  // The API refuses the same move without auth.
+  const fresh = await (await page.request.get('/api/v1/auth/csrf')).json()
+  const refused = await page.request.patch(path, {
+    headers: { 'X-CSRF-Token': fresh.csrf_token },
+    data: { base_url: 'https://example.invalid/api' },
+  })
+  expect(refused.status()).toBe(400)
+  expect((await refused.json()).details).toEqual({
+    message_key: 'extension.auth_required',
+  })
+})
+
 test('conflict preserves form, replacing a token stays write-only, stale delete is refused', async ({
   page,
 }) => {
