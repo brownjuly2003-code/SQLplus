@@ -100,6 +100,8 @@ test.afterEach(async ({ page }) => {
 
 test('a new port asks for the secret before any PATCH; with it one PATCH moves the endpoint', async ({
   page,
+  playwright,
+  baseURL,
 }) => {
   await open(page)
   const name = unique('s12_endpoint_ui')
@@ -144,6 +146,18 @@ test('a new port asks for the secret before any PATCH; with it one PATCH moves t
     // The browser keeps a refused name from being submitted.
     await create.getByRole('button', { name: 'Создать', exact: true }).click()
     await env.fill(SECRET)
+    // The detail that opens asks for the row again; the answer lands after
+    // the edit below, as on a slow server, and must keep it. Meanwhile
+    // another admin changes the row: the save sends only what was typed here.
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route(
+      /\/api\/v1\/admin\/connections\/[0-9a-f-]+$/,
+      async (route) => {
+        if (route.request().method() === 'GET') await held
+        await route.continue()
+      },
+    )
     const posted = page.waitForResponse(
       (r) =>
         r.url().endsWith('/admin/connections') &&
@@ -160,6 +174,29 @@ test('a new port asks for the secret before any PATCH; with it one PATCH moves t
     const dialog = page.getByRole('dialog', { name, exact: true })
     const port = otherPort(item.port)
     await dialog.getByLabel('Порт', { exact: true }).fill(String(port))
+    const concurrency = item.max_concurrency + 1
+    const other = await playwright.request.newContext({ baseURL })
+    try {
+      const signed = await other.post('/api/v1/auth/login', {
+        data: { login: 'acc_admin', password: 'SQLplus-browser-fixture-2026' },
+      })
+      expect(signed.status(), 'second admin session').toBe(200)
+      const changed = await other.patch(path, {
+        headers: { 'X-CSRF-Token': (await signed.json()).csrf_token },
+        data: { max_concurrency: concurrency },
+      })
+      expect(changed.status(), await changed.text()).toBe(200)
+    } finally {
+      await other.dispose()
+    }
+    const reloaded = page.waitForResponse(
+      (r) => r.url().endsWith(path) && r.request().method() === 'GET',
+    )
+    release()
+    expect((await reloaded).status()).toBe(200)
+    await expect(dialog.getByLabel('Порт', { exact: true })).toHaveValue(
+      String(port),
+    )
     await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click()
     await expect(
       dialog.locator('[data-message-key="connection.secret_required"]'),
@@ -197,6 +234,13 @@ test('a new port asks for the secret before any PATCH; with it one PATCH moves t
       dialog.getByLabel('Переменная окружения', { exact: true }),
     ).toHaveCount(0)
     await expect(dialog.getByText('Аудит ещё не выполнен')).toBeVisible()
+    // Filled again from the saved row, the change of the other admin kept.
+    await expect(dialog.getByLabel('Порт', { exact: true })).toHaveValue(
+      String(port),
+    )
+    await expect(dialog.getByLabel('Одновременные запросы')).toHaveValue(
+      String(concurrency),
+    )
     expect(writes).toEqual(['POST /api/v1/admin/connections', `PATCH ${path}`])
 
     await dialog.getByRole('button', { name: 'Закрыть', exact: true }).click()

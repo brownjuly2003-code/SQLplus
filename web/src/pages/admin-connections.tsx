@@ -358,7 +358,7 @@ function Confirmation({
 }
 
 function ConnectionForm({
-  existing,
+  existing: loaded,
   busy,
   setBusy,
   saved,
@@ -370,6 +370,9 @@ function ConnectionForm({
   saved: (item: AdminConnection) => Promise<void>
   cancel?: () => void
 }) {
+  // The row the fields were filled from: a save sends what differs from it,
+  // so a row the server answered later moves neither.
+  const [existing] = useState(loaded)
   const [rotate, setRotate] = useState(false)
   const [provider, setProvider] =
     useState<ConnectionWrite['secret_provider']>('local_aead')
@@ -672,6 +675,9 @@ function ConnectionDetail({
   const [notice, setNotice] = useState('')
   const [error, setError] = useState<unknown>(null)
   const [aclOpen, setAclOpen] = useState(false)
+  // The form is filled again after its own save only: a refetch of the row
+  // while it is open would throw away what is being typed.
+  const [saves, setSaves] = useState(0)
   const key = [...prefix, 'detail', id]
   const result = useQuery({
     queryKey: key,
@@ -679,6 +685,7 @@ function ConnectionDetail({
   })
   async function saved(item: AdminConnection) {
     cache.setQueryData(key, item)
+    setSaves((count) => count + 1)
     setNotice('Изменения сохранены.')
     setError(null)
     await refresh()
@@ -743,7 +750,7 @@ function ConnectionDetail({
           {result.data && !result.error && (
             <>
               <ConnectionForm
-                key={result.dataUpdatedAt}
+                key={saves}
                 existing={result.data}
                 busy={busy}
                 setBusy={setBusy}
