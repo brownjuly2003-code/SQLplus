@@ -37,8 +37,9 @@ Connection create and patch use strict JSON bodies and validate every string
 against the connection DDL limits (including non-blank `btrim` values), port
 1..65535, the six DDL `sslmode` values, max concurrency 1..32 and the exact
 provider-secret pairing. `local_aead.secret` is exactly a non-empty
-`{"password": string}`; `env.secret` is exactly `{"env_var": string}` with
-`^[A-Z_][A-Z0-9_]{0,127}$`. `default_budget` only contains positive JSON
+`{"password": string}`; `env.secret` is exactly `{"env_var": string}` whose
+name `fullmatch`es `SQLPLUS_TARGET_PASSWORD_[A-Z0-9_]+` within 128 characters
+(requirement S12-TARGET-06). `default_budget` only contains positive JSON
 integers (never bool) and no value exceeds the largest profile default from
 the one implementation table: `row_cap=200000`, `byte_cap=67108864`,
 `cell_cap=65536`, `timeout_ms=60000`, `overall_timeout_ms=120000`,
@@ -324,9 +325,10 @@ Per-user RLS и tenant isolation SHALL NOT существовать в v1 и SHA
 Runtime target connection SHALL получать пароль только из connection row: `local_aead`
 открывается через `sqlplus.secrets.open(keyring, "connection", row_id,
 "secret_payload", envelope)` и берёт непустой `password`; `env` берёт
-непустое значение process variable с именем из `env_var`. Отсутствующий/пустой
-пароль и любой отказ envelope SHALL давать только `SecretsUnavailable` до
-attempt target connect. Connect SHALL передавать keyword parameters `host`,
+непустое значение process variable с именем из `env_var`, только если имя
+проходит правило S12-TARGET-06; другое имя SHALL давать `SecretsUnavailable`
+до чтения окружения. Отсутствующий/пустой пароль и любой отказ envelope SHALL
+давать только `SecretsUnavailable` до attempt target connect. Connect SHALL передавать keyword parameters `host`,
 `hostaddr=""`, `port`, `dbname`, `user`, `password`, `sslmode`,
 `sslcertmode=disable`, `gssencmode=disable`, `require_auth=scram-sha-256`,
 `ssl_min_protocol_version=TLSv1.2`, `channel_binding=prefer`,
@@ -370,7 +372,7 @@ socket (начинается с `/` или `@`). Любой другой host у
 target contact. PATCH, который пишет `host` или `sslmode`, SHALL проверять
 пару, получающуюся после записи, под блокировкой строки и тем же ответом без
 изменений; PATCH других полей строки, сохранённой до среза (rename,
-deactivate, port), SHALL проходить. Connect такой строки SHALL отказывать до
+deactivate, port вместе с secret по S12-TARGET-06), SHALL проходить. Connect такой строки SHALL отказывать до
 открытия secret и до DNS/connect: test и grant audit — HTTP 503
 `error_class=connection` с `connection.tls_required`, pool lease — обычный
 `TargetConnectionFailed` (run — `connection`), target connect count 0.
@@ -401,11 +403,12 @@ libpq проверял бы CA и для `require`, а `system` ниже `verify
 ### Scenario: S12-TARGET-01 — строка, сохранённая до среза, не достигает target
 - **GIVEN** connection с удалённым host и `sslmode=prefer`, записанная напрямую
 - **WHEN** admin вызывает test и grant audit, pool выдаёт lease, а PATCH меняет
-  name, is_active, port, затем sslmode
+  name, is_active, port без secret и с secret, затем sslmode
 - **THEN** test и audit — HTTP 503 `error_class=connection` с
   `connection.tls_required`, lease — `TargetConnectionFailed`, connect count не
-  растёт, secret не открыт; rename, deactivate и port — HTTP 200,
-  `sslmode=require` — HTTP 400, `verify-full` — HTTP 200
+  растёт, secret не открыт; rename, deactivate и port с secret — HTTP 200, port
+  без secret — HTTP 400 с `connection.secret_required`, `sslmode=require` —
+  HTTP 400, `verify-full` — HTTP 200
 
 ### Scenario: S12-TARGET-01 — сервер проверяется якорем SQLplus, не окружением
 - **GIVEN** TLS double на 127.0.0.1, который записывает полученный пароль, и
@@ -601,8 +604,9 @@ bound — на другой или новой session либо с отказом
 
 ### Scenario: S12-TARGET-03 — PATCH очищает снимок только при смене connect
 - **GIVEN** connections с сохранённым audit и заглушками target test/audit
-- **WHEN** admin PATCHes host, port, dbname, username, sslmode новым значением,
-  secret новым и тем же паролем и provider `env`; отдельно — name,
+- **WHEN** admin PATCHes host, port (вместе с тем же secret, S12-TARGET-06),
+  dbname, username, sslmode новым значением, secret новым и тем же паролем и
+  provider `env`; отдельно — name,
   max_concurrency, is_active, default_budget и пять connect-полей прежним
   значением
 - **THEN** первые восемь ответов и GET содержат `grant_audit={}`, остальные
@@ -675,3 +679,67 @@ Target role SHALL хранить пароль как SCRAM, а pg_hba SHALL да
   role с SCRAM-паролем
 - **WHEN** service test подключается к нему
 - **THEN** HTTP n/a; test возвращает `ok=true`
+
+## Requirement: S12-TARGET-06 — `env` называет только пароль target, новый endpoint требует secret
+`env_var` SHALL `fullmatch` `SQLPLUS_TARGET_PASSWORD_[A-Z0-9_]+` и быть не
+длиннее 128 символов; хвостовой перевод строки, строчные буквы, не-ASCII,
+пробелы и один префикс SHALL отвергаться. Create и PATCH с другим именем —
+HTTP 400 `invalid_request` с `request.invalid`, имя в ответе не повторяется,
+ничего не записано. Строка, сохранённая с другим именем до среза, SHALL давать
+`SecretsUnavailable` до чтения окружения: test и grant audit — HTTP 503
+`service_unavailable` с `secrets.unavailable`, lease — `SecretsUnavailable`
+(run — `connection`), target connect count 0; rename и deactivate такой
+строки SHALL проходить. Триггер `connection_env_var_trg` (ревизия `0003`,
+`DATA_MODEL.md`) SHALL отвергать с SQLSTATE `23514` запись `secret_provider`
+или `secret_payload`, после которой provider `env` называет другую
+переменную, и SHALL NOT проверять UPDATE других столбцов.
+
+PATCH, где `host` или `port` отличается от сохранённого значения, без пары
+`secret_provider` + `secret` SHALL давать HTTP 400 `invalid_request` с
+`connection.secret_required` под блокировкой строки после проверки TLS
+(S12-TARGET-01) и до проверки имени; ни одно поле тела не записывается.
+Прежнее значение — не смена: HTTP 200, снимок audit сохраняется. Другие
+connect-поля без secret — HTTP 200 с `grant_audit={}` (S12-TARGET-03). PATCH
+SHALL NOT обращаться к target и проверять, что переменная задана
+(`docs/SECURITY.md` S12-TARGET-06).
+
+### Scenario: S12-TARGET-06 — create и PATCH принимают только имя пароля target
+- **GIVEN** admin, заглушки target test/audit и 13 других имён:
+  `SQLPLUS_SECRET_KEY`, `SQLPLUS_DATABASE_URL`, `PGPASSWORD`, имя до среза,
+  один префикс, строчные буквы, лишний символ спереди, `-`, `Ä`, пробел,
+  хвостовой `\n` и 129 символов
+- **WHEN** admin создаёт connection с каждым именем и PATCHes им существующую
+  `env` connection, затем создаёт connection с именем ровно в 128 символов
+- **THEN** каждый отказ — HTTP 400 `invalid_request` с `request.invalid` без
+  имени в ответе, число строк и строка не меняются; 128 символов — HTTP 201
+
+### Scenario: S12-TARGET-06 — сохранённое другое имя не открывает переменную
+- **GIVEN** connections с `env_var=SQLPLUS_SECRET_KEY` и именем до среза,
+  записанные с выключенным триггером, и запись чтений окружения
+- **WHEN** resolve_password, test, grant audit и pool lease получают пароль, а
+  admin переименовывает и деактивирует строку, затем PATCHes её `env_var` на
+  имя с префиксом
+- **THEN** HTTP 503 `service_unavailable` с `secrets.unavailable` у test и
+  audit, lease — `SecretsUnavailable`, окружение не прочитано, target connect
+  count 0; rename, deactivate и новое имя — HTTP 200; имя с префиксом —
+  FALSE-REJECT CONTROL: переменная прочитана
+
+### Scenario: S12-TARGET-06 — новый host или port без secret не сохраняется
+- **GIVEN** connection на `localhost` с audit, заглушки target и счётчик connect
+- **WHEN** admin PATCHes новый port, новый host, оба и их вместе с name,
+  is_active, dbname или max_concurrency без secret; удалённый host без
+  verify-full; прежние host и port; dbname, username и sslmode без secret;
+  новый port и host с secret `local_aead` и с `env` на незаданную переменную
+- **THEN** первые пять — HTTP 400 с `connection.secret_required` и строка не
+  изменена, удалённый host — HTTP 400 с `connection.tls_required`; прежние
+  значения — HTTP 200 и прежний audit; остальные — HTTP 200 с
+  `grant_audit={}`; заглушки не вызваны, счётчик connect не вырос
+
+### Scenario: S12-TARGET-06 — ревизия 0003 сохраняет старые строки и закрывает новые
+- **GIVEN** пустая база на ревизии `0002` и строка `env` с
+  `env_var=SQLPLUS_SECRET_KEY`
+- **WHEN** выполняется `alembic upgrade head`, строку переименовывают, затем
+  вставляют такую же и переписывают её `secret_payload` тем же значением
+- **THEN** HTTP n/a; upgrade и rename проходят, INSERT и UPDATE `secret_payload`
+  — `CheckViolation` с `constraint_name=connection_env_var_trg`; строка с
+  префиксом вставляется

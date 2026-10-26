@@ -25,7 +25,7 @@ from sqlplus.report_preview import PreviewCapture
 def db_url(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     with throwaway_database(require_postgres()) as url:
         monkeypatch.setenv("SQLPLUS_DATABASE_URL", url)
-        monkeypatch.setenv("S4A_PREVIEW_PASSWORD", _northwind_password())
+        monkeypatch.setenv("SQLPLUS_TARGET_PASSWORD_S4A_PREVIEW", _northwind_password())
         upgrade_head()
         yield url
 
@@ -48,7 +48,7 @@ def _draft(db_url: str, client: TestClient, sql_text: str) -> tuple[dict, dict]:
             "INSERT INTO connection (name, host, port, dbname, username, "
             "secret_provider, secret_payload) VALUES ('preview', %s, %s, "
             "'northwind', 'northwind_ro', 'env', %s) RETURNING id",
-            (host, port, Jsonb({"env_var": "S4A_PREVIEW_PASSWORD"})),
+            (host, port, Jsonb({"env_var": "SQLPLUS_TARGET_PASSWORD_S4A_PREVIEW"})),
         ).fetchone()
         assert row is not None
         connection_id = int(row[0])

@@ -192,9 +192,14 @@ def _terminate(admin_url: str, pid: int) -> None:
 # The stored audit is a snapshot of one connect configuration.
 
 
+# S12-TARGET-06: a new host or port takes the secret in the same PATCH.
+_SAME_SECRET: dict[str, object] = {
+    "secret_provider": "local_aead",
+    "secret": {"password": "s12-t03-first"},
+}
 _CLEARING_PATCHES: dict[str, dict[str, object]] = {
-    "host": {"host": "localhost"},
-    "port": {"port": 5433},
+    "host": {"host": "localhost", **_SAME_SECRET},
+    "port": {"port": 5433, **_SAME_SECRET},
     "dbname": {"dbname": "warehouse_2"},
     "username": {"username": "reader_2"},
     "sslmode": {"sslmode": "disable"},
@@ -202,11 +207,11 @@ _CLEARING_PATCHES: dict[str, dict[str, object]] = {
         "secret_provider": "local_aead",
         "secret": {"password": "s12-t03-second"},
     },
-    "same local secret": {
-        "secret_provider": "local_aead",
-        "secret": {"password": "s12-t03-first"},
+    "same local secret": _SAME_SECRET,
+    "env secret": {
+        "secret_provider": "env",
+        "secret": {"env_var": "SQLPLUS_TARGET_PASSWORD_S12_T03"},
     },
-    "env secret": {"secret_provider": "env", "secret": {"env_var": "S12_T03_SECRET"}},
 }
 _KEEPING_PATCHES: dict[str, dict[str, object]] = {
     "name": {"name": "s12-t03-renamed"},
@@ -349,7 +354,11 @@ def _patch_bodies(target: dict[str, Any]) -> dict[str, dict[str, object]]:
     return {
         "username": {"username": target["roles"][1]},
         "dbname": {"dbname": target["dbnames"][1]},
-        "host": {"host": other_host},
+        "host": {
+            "host": other_host,
+            "secret_provider": "local_aead",
+            "secret": {"password": target["password"]},
+        },
         "sslmode": {"sslmode": "disable"},
         "secret": {
             "secret_provider": "local_aead",

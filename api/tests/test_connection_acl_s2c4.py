@@ -172,7 +172,7 @@ def _add_connection(url: str, name: str, *, active: bool = True) -> int:
                 "target",
                 "target_user",
                 "env",
-                Jsonb({"env_var": "S2C4_TARGET"}),
+                Jsonb({"env_var": "SQLPLUS_TARGET_PASSWORD_S2C4"}),
                 active,
             ),
         ).fetchone()

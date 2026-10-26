@@ -78,7 +78,7 @@ def parameter(name, pg_type, ui_type, default, position, required=True):
 
 def seed_reports(url: str, target_url: str) -> None:
     admin = conninfo_to_dict(require_postgres())
-    os.environ["SQLPLUS_E2E_TARGET_PASSWORD"] = _northwind_password()
+    os.environ["SQLPLUS_TARGET_PASSWORD_E2E"] = _northwind_password()
     target_name = conninfo_to_dict(target_url)["dbname"]
     if not NAME_RE.fullmatch(target_name):
         raise RuntimeError("refusing target setup outside sqlplus_test_* guard")
@@ -126,7 +126,7 @@ def seed_reports(url: str, target_url: str) -> None:
                     admin.get("host", "localhost"),
                     int(admin.get("port", "5432")),
                     database,
-                    Jsonb({"env_var": "SQLPLUS_E2E_TARGET_PASSWORD"}),
+                    Jsonb({"env_var": "SQLPLUS_TARGET_PASSWORD_E2E"}),
                 ),
             ).fetchone()
             connections[database] = str(row[0])
@@ -144,7 +144,7 @@ def seed_reports(url: str, target_url: str) -> None:
                 admin.get("host", "localhost"),
                 int(admin.get("port", "5432")),
                 target_name,
-                Jsonb({"env_var": "SQLPLUS_E2E_TARGET_PASSWORD"}),
+                Jsonb({"env_var": "SQLPLUS_TARGET_PASSWORD_E2E"}),
             ),
         ).fetchone()
         connections["s6b_states"] = str(row[0])
@@ -348,7 +348,7 @@ def seed_reports(url: str, target_url: str) -> None:
                     port=admin.get("port", "5432"),
                     user="northwind_ro",
                     dbname=database,
-                    password=os.environ["SQLPLUS_E2E_TARGET_PASSWORD"],
+                    password=os.environ["SQLPLUS_TARGET_PASSWORD_E2E"],
                 ) as target:
                     target.execute("SET TRANSACTION READ ONLY")
                     maximum = target.execute(

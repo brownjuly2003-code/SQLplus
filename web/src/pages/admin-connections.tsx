@@ -11,6 +11,7 @@ import {
 } from '@/api/client'
 import { connectionBudgets } from '@/lib/admin-connections'
 import { userRoles } from '@/lib/admin-users'
+import { FormError } from '@/lib/messages'
 import { AdminNavigation } from '@/components/admin-navigation'
 import { StatusMessage } from '@/components/status-message'
 import { Button } from '@/components/ui/button'
@@ -436,6 +437,12 @@ function ConnectionForm({
         provider === 'env'
           ? { env_var: secret.current!.value }
           : { password: secret.current!.value }
+    } else if (body.host !== undefined || body.port !== undefined) {
+      // The stored secret never follows the row to a new endpoint. The API
+      // refuses such a PATCH too; this only spares the round trip.
+      setRotate(true)
+      setError(new FormError('connection.secret_required'))
+      return
     }
     if (!Object.keys(body).length) return
     if (existing && (body.secret || body.is_active !== undefined)) {
@@ -567,11 +574,26 @@ function ConnectionForm({
                   type={provider === 'env' ? 'text' : 'password'}
                   required
                   pattern={
-                    provider === 'env' ? '[A-Za-z_][A-Za-z0-9_]*' : undefined
+                    provider === 'env'
+                      ? 'SQLPLUS_TARGET_PASSWORD_[A-Z0-9_]+'
+                      : undefined
+                  }
+                  maxLength={provider === 'env' ? 128 : undefined}
+                  aria-describedby={
+                    provider === 'env' ? 'connection-secret-hint' : undefined
                   }
                   autoComplete="new-password"
                 />
               </div>
+              {provider === 'env' && (
+                <p
+                  className="field-hint connection-full"
+                  id="connection-secret-hint"
+                >
+                  Имя переменной начинается с SQLPLUS_TARGET_PASSWORD_, дальше —
+                  заглавные латинские буквы, цифры и _.
+                </p>
+              )}
             </>
           )}
           <details className="connection-full">

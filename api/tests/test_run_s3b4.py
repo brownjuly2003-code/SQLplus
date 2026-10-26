@@ -32,7 +32,7 @@ BASE_URL = "https://testserver"
 def db_url(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     with throwaway_database(require_postgres()) as url:
         monkeypatch.setenv("SQLPLUS_DATABASE_URL", url)
-        monkeypatch.setenv("S3B4_TARGET_PASSWORD", _northwind_password())
+        monkeypatch.setenv("SQLPLUS_TARGET_PASSWORD_S3B4", _northwind_password())
         upgrade_head()
         yield url
 
@@ -98,7 +98,7 @@ def _seed_report(
             "secret_provider, secret_payload, max_concurrency) "
             "VALUES (%s, %s, %s, 'northwind', 'northwind_ro', 'env', "
             "%s, 1) RETURNING id",
-            (slug, host, port, Jsonb({"env_var": "S3B4_TARGET_PASSWORD"})),
+            (slug, host, port, Jsonb({"env_var": "SQLPLUS_TARGET_PASSWORD_S3B4"})),
         ).fetchone()
         assert connection_row is not None
         connection_id = int(connection_row[0])

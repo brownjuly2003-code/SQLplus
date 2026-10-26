@@ -81,7 +81,7 @@ def seed(url: str, master: bytes) -> None:
             "INSERT INTO connection (name, host, dbname, username, secret_provider, "
             "secret_payload) VALUES ('fixture', 'unreachable.invalid', 'fixture', "
             "'fixture', 'env', %s) RETURNING id",
-            (Jsonb({"env_var": "SQLPLUS_E2E_UNUSED_TARGET"}),),
+            (Jsonb({"env_var": "SQLPLUS_TARGET_PASSWORD_E2E_UNUSED"}),),
         ).fetchone()
         assert row is not None
         reports = [

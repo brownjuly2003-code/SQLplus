@@ -131,8 +131,29 @@ connect — `503 connection`. Находки и решение —
 
 Остаточный риск: сервер, которому отдан обмен SCRAM, может подбирать слабый
 пароль offline, поэтому смена host или port без secret и имя переменной `env`
-без префикса закрываются отдельно (S12-TARGET-06); процесс, занявший локальный
-socket или порт со слабым `sslmode`, видит данные session, но не пароль.
+без префикса закрыты отдельно (S12-TARGET-06, ниже); процесс, занявший
+локальный socket или порт со слабым `sslmode`, видит данные session, но не
+пароль.
+
+Срез S12-TARGET-06 — `api/tests/test_target_env_s12.py`: `env` secret называет
+только `SQLPLUS_TARGET_PASSWORD_[A-Z0-9_]+` не длиннее 128 символов. Create и
+PATCH с другим именем — `400 request.invalid` без записи и без имени в ответе;
+строка, сохранённая раньше с другим именем, отказывает `SecretsUnavailable` до
+чтения окружения, а триггер `connection_env_var_trg` (ревизия `0003`) не даёт
+записать такое имя в обход API. PATCH, который меняет host или port без
+secret, — `400 connection.secret_required`: сохранённый пароль не уходит на
+новый endpoint. Находки и решение — [s12-target-env.md](../s12-target-env.md).
+
+| Угроза | Контроль | Проверка |
+|---|---|---|
+| Admin называет переменную процесса API (`SQLPLUS_SECRET_KEY`, `SQLPLUS_DATABASE_URL`, `PGPASSWORD`) и получает её значение паролем target | Имя только с префиксом `SQLPLUS_TARGET_PASSWORD_`, `fullmatch`, ≤128 | 13 чужих имён в create и PATCH — `400`, строка не изменена; самое длинное допустимое имя принято |
+| Строка со старым именем открывает переменную | Проверка имени в `resolve_password` до `os.environ`; триггер в БД | Окружение не прочитано, target не получил connect; test и audit — `503 secrets.unavailable`; INSERT и перезапись `secret_payload` в обход API — `23514` |
+| PATCH host или port уводит сохранённый пароль на сервер admin | Новый endpoint только вместе с secret | 5 тел PATCH — `400` без записи и connect; те же значения — `200`, снимок audit сохранён |
+
+Остаточный риск: admin может назвать любую переменную с префиксом в новой
+connection на свой host. Такой сервер получает только обмен SCRAM
+(S12-TARGET-05) и может подбирать слабый пароль offline, поэтому пароли target
+в переменных — длинные случайные. Имя переменной — не secret.
 
 Источники истины: `ARCHITECTURE.md` §§3.1, 4, 5, 7, 9–11;
 `DATA_MODEL.md`; `EXEC_PIPELINE.md`; `API.md`; принятые решения проходов 1–3
@@ -317,7 +338,7 @@ SQLplus. Любой новый обход этих четырёх потоков
 | SI-11 | Active session требует `revoked_at IS NULL`, active user и текущее время строго раньше обоих expiry. Logout, logout-all, password change/reset, role change и deactivation отзывают предусмотренные sessions; reactivation их не восстанавливает | Общая session guard и атомарные identity transactions | SEC-S2B-03, SEC-S2B-04, SEC-S2B-05 |
 | SI-12 | CSRF token привязан к одной session, хранится только как hash и нужен на всех authenticated POST/PUT/PATCH/DELETE, кроме public login/reset. CSRF проверяется до role/resource ACL; `GET /auth/csrf` меняет только CSRF secret | Guard middleware | SEC-S2B-06 |
 | SI-13 | Cookie `__Host-sqlplus_session` имеет exact attributes `HttpOnly; Secure; SameSite=Lax; Path=/`; server читает её по точному имени и не принимает двух значений; auth responses и logs не содержат raw cookie вне `Set-Cookie` | HTTP middleware, разбор `Cookie` в session stage и log redaction | SEC-S2B-07, S12-WEB-01 |
-| SI-14 | Connection secret и non-null `extension.auth_ref` хранятся только как exact versioned AES-256-GCM envelope; `env` хранит только exact `env_var` reference. Plaintext живёт только во время request/CLI processing; все формы write-only | DTO allowlists, model CHECK, AEAD с row-bound AAD | SEC-S2C-05, SEC-S10-04 |
+| SI-14 | Connection secret и non-null `extension.auth_ref` хранятся только как exact versioned AES-256-GCM envelope; `env` хранит только exact `env_var` reference на переменную `SQLPLUS_TARGET_PASSWORD_[A-Z0-9_]+` (S12-TARGET-06). Plaintext живёт только во время request/CLI processing; все формы write-only | DTO allowlists, model CHECK, триггер `connection_env_var_trg`, AEAD с row-bound AAD | SEC-S2C-05, SEC-S10-04, S12-TARGET-06 |
 | SI-15 | `secrets rotate` работает offline под exclusive maintenance lock и атомарно перешифровывает все local envelopes с новыми nonces. Ошибка откатывает всё; key value не попадает в argv/output. Backup `assist` без соответствующего versioned keyring непригоден | CLI contract и restore rehearsal | SEC-S2C-06, SEC-S2C-08 |
 | SI-16 | Первый admin создаётся только `sqlplus admin create`; password reset token одноразовый; `sqlplus sessions revoke-all` доступен operator для incident response и гасит все выданные reset links. Публичного HTTP bootstrap нет | CLI и отсутствие route | SEC-S2B-08 |
 | SI-17 | Structured logs используют allowlist и никогда не содержат passwords/hashes, session/CSRF/reset tokens, Cookie/authorization headers, secret/auth envelopes, key/env values, raw SQL, parameter values, result cells, NL question/answer или raw target errors. `run` хранит только `params_hash` | Shared logging/filter middleware и grep с уникальными sentinels | SEC-S2C-05, SEC-S3B-07, SEC-X1-03 |
@@ -860,7 +881,7 @@ security mechanism скрытым operational assumption или UI-only запр
 |---|---|---|
 | S12-AUTH-01 | Timing/user enumeration для unknown login, bad password и lock transition; distributed guessing и lockout DoS | Закрыт 2026-10-24: единый `401` без `423`, Argon2id без блокировки строки, ingress rate-limit обязателен; измеренный residual risk принят — §5.1 |
 | S12-AUTH-02 | Session/CSRF races: concurrent login, refresh, password/role change, logout-all; replay старых cookies/reset links | Закрыт 2026-10-24: ни одна отозванная identity и ни один ротированный CSRF token не проходят guard после commit — refresh и auth handlers повторяют решение под блокировкой строки session; deactivation и `revoke-all` гасят reset links (`reset_epoch`); residual окно принятого запроса — §5.2 |
-| S12-TARGET-01 | Production TLS identity: `sslmode`, CA/hostname, DNS и credential rotation | Закрыт 2026-10-24: удалённый target только `verify-full` по `SQLPLUS_TARGET_SSLROOTCERT`, строки до среза не подключаются, TLS profile не зависит от PG* окружения; ротация CA и пароля — §1.3; residual — `system` store и отсутствие CRL. Credential: вход только SCRAM-SHA-256, пароль не уходит открытым текстом или md5, сервер без обмена session не получает (S12-TARGET-05); имя `env` и secret при смене endpoint — S12-TARGET-06 |
+| S12-TARGET-01 | Production TLS identity: `sslmode`, CA/hostname, DNS и credential rotation | Закрыт 2026-10-24: удалённый target только `verify-full` по `SQLPLUS_TARGET_SSLROOTCERT`, строки до среза не подключаются, TLS profile не зависит от PG* окружения; ротация CA и пароля — §1.3; residual — `system` store и отсутствие CRL. Credential: вход только SCRAM-SHA-256, пароль не уходит открытым текстом или md5, сервер без обмена session не получает (S12-TARGET-05); `env` называет только `SQLPLUS_TARGET_PASSWORD_*`, смена host или port требует secret (S12-TARGET-06) |
 | S12-TARGET-02 | Реальные side effects доступных functions: `dblink`, large objects, `pg_notify`, FDW, untrusted extensions, SECURITY DEFINER/search_path | Закрытый deny/grant corpus по поддерживаемому PostgreSQL 16 и документированный residual author risk |
 | S12-TARGET-03 | Grant audit TOCTOU после изменения grants и pool reuse | Закрыт 2026-10-24: audit — снимок на `checked_at`, его обновляют только create и явный audit, PATCH connect-полей и secret очищает; run по нему не блокируется; PATCH и deactivate доходят до каждого процесса API через committed row; lease не выдаётся на pooled session старше часа; residual — блок среза выше и §1.3 |
 | S12-DISC-01 | PII/secret sentinels во всех pre/post-header errors, CSV partial files, caches, telemetry, crash dumps и accessibility tree | Zero raw sentinel вне явно разрешённого PII response. API-часть закрыта 2026-10-24: ошибки до и после header, partial CSV, исключение после первого byte, NOTICE target, stdout/stderr и старт с malformed `SQLPLUS_DATABASE_URL` — §6.3; открыто — accessibility tree, DOM и storage браузера; cache headers — S12-WEB-01 |

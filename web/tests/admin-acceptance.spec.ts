@@ -138,7 +138,7 @@ test('S10: new viewer runs on a new connection after extension refusal; admin se
     await dialog.getByLabel('Хранение секрета').selectOption('env')
     await dialog
       .getByLabel('Переменная окружения', { exact: true })
-      .fill('SQLPLUS_E2E_TARGET_PASSWORD')
+      .fill('SQLPLUS_TARGET_PASSWORD_E2E')
     const connectionCreated = page.waitForResponse(
       (r) =>
         r.url().endsWith('/admin/connections') &&

@@ -36,7 +36,7 @@ async function create(page: Page, name: string) {
   await dialog.getByLabel('Хранение секрета').selectOption('env')
   await dialog
     .getByLabel('Переменная окружения', { exact: true })
-    .fill('SQLPLUS_E2E_TARGET_PASSWORD')
+    .fill('SQLPLUS_TARGET_PASSWORD_E2E')
   const pending = page.waitForResponse(
     (r) =>
       r.url().endsWith('/admin/connections') && r.request().method() === 'POST',
@@ -45,7 +45,7 @@ async function create(page: Page, name: string) {
   const response = await pending
   expect(response.status()).toBe(201)
   const item = await response.json()
-  expect(JSON.stringify(item)).not.toContain('SQLPLUS_E2E_TARGET_PASSWORD')
+  expect(JSON.stringify(item)).not.toContain('SQLPLUS_TARGET_PASSWORD_E2E')
   await expect(
     page.getByRole('dialog', { name: name, exact: true }),
   ).toBeVisible()
@@ -90,7 +90,7 @@ test('create, test, audit, credential rotation and disable with confirmation', a
   await dialog.getByLabel('Хранение секрета').selectOption('env')
   await dialog
     .getByLabel('Переменная окружения', { exact: true })
-    .fill('SQLPLUS_E2E_TARGET_PASSWORD')
+    .fill('SQLPLUS_TARGET_PASSWORD_E2E')
   await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click()
   await page
     .getByRole('alertdialog')
@@ -279,7 +279,7 @@ test('connection pagination persists and a filter change clears its cursor', asy
         dbname: target.dbname,
         username: target.username,
         secret_provider: 'env',
-        secret: { env_var: 'SQLPLUS_E2E_TARGET_PASSWORD' },
+        secret: { env_var: 'SQLPLUS_TARGET_PASSWORD_E2E' },
       },
     })
     expect(response.status()).toBe(201)

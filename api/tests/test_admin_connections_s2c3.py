@@ -365,9 +365,14 @@ def test_admin_connections_create_list_patch_and_diagnostics(
     )
 
     connection_id = body["connection_id"]
+    # S12-TARGET-06: a new host takes the secret in the same PATCH.
     patched = client.patch(
         f"/api/v1/admin/connections/{connection_id}",
-        json={"host": "127.0.0.1"},
+        json={
+            "host": "127.0.0.1",
+            "secret_provider": "local_aead",
+            "secret": {"password": password},
+        },
         headers=headers,
     )
     assert patched.status_code == 200, patched.text
@@ -496,7 +501,7 @@ def test_connection_secret_values_never_escape_dtos_logs_or_local_envelope(
 ) -> None:
     """SEC-S2C-05: local plaintext and env configuration remain write-only."""
     _add_admin(db_url)
-    env_var = "S2C3_ENV_" + secrets.token_hex(8).upper()
+    env_var = "SQLPLUS_TARGET_PASSWORD_S2C3_" + secrets.token_hex(8).upper()
     caplog.set_level(logging.DEBUG)
     csrf = _login(client)
     headers = {"X-CSRF-Token": csrf}
@@ -602,7 +607,7 @@ def test_create_failures_rollback_before_insert_and_duplicate_skips_target(
     assert timed_out.json()["error_class"] == "timeout"
     assert _connection_count(db_url) == baseline
 
-    missing_env = "S2C3_MISSING_" + secrets.token_hex(8).upper()
+    missing_env = "SQLPLUS_TARGET_PASSWORD_S2C3_MISSING_" + secrets.token_hex(8).upper()
     missing = client.post(
         "/api/v1/admin/connections",
         json={
@@ -727,6 +732,8 @@ def test_connection_ddl_text_boundaries_are_accepted(
         "host": " " + "q" * 255 + " ",
         "dbname": " ",
         "username": " ",
+        "secret_provider": "local_aead",
+        "secret": {"password": "boundary-password"},
     }
     assert ConnectionWrite.model_validate(write).name == write["name"]
     assert PatchConnectionRequest.model_validate(patch).name == patch["name"]
@@ -782,7 +789,11 @@ def test_patch_conflict_reset_invalidation_and_inactive_admission(
     old_pool = registry._entries[connection_id].pool
     changed = client.patch(
         f"/api/v1/admin/connections/{connection_id}",
-        json={"host": "127.0.0.1"},
+        json={
+            "host": "127.0.0.1",
+            "secret_provider": "local_aead",
+            "secret": {"password": password},
+        },
         headers=headers,
     )
     assert changed.status_code == 200, changed.text
@@ -925,7 +936,7 @@ def test_stale_keyring_write_helpers_are_service_unavailable(
                 json={
                     **_connection("new-env", "unused"),
                     "secret_provider": "env",
-                    "secret": {"env_var": "S2C3_STALE_ENV"},
+                    "secret": {"env_var": "SQLPLUS_TARGET_PASSWORD_S2C3_STALE"},
                 },
                 headers=headers,
             ),
@@ -1245,7 +1256,11 @@ def test_grant_audit_lock_prevents_stale_audit_after_concurrent_patch(
     def patch_in_thread() -> None:
         result["patch"] = client.patch(
             f"/api/v1/admin/connections/{connection_id}",
-            json={"host": "127.0.0.1"},
+            json={
+                "host": "127.0.0.1",
+                "secret_provider": "local_aead",
+                "secret": {"password": "audit-lock-password"},
+            },
             headers=headers,
         )
 

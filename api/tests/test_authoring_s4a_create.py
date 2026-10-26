@@ -53,7 +53,7 @@ def _connection(url: str) -> int:
                 "target",
                 "target_user",
                 "env",
-                Jsonb({"env_var": "S4A_TARGET"}),
+                Jsonb({"env_var": "SQLPLUS_TARGET_PASSWORD_S4A"}),
             ),
         ).fetchone()
     assert row is not None

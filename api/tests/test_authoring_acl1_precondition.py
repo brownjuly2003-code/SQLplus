@@ -44,7 +44,7 @@ def managers(db_url: str) -> Iterator[tuple[TestClient, dict, TestClient, dict]]
             "INSERT INTO connection (name, host, port, dbname, username, "
             "secret_provider, secret_payload) VALUES ('acl1', %s, %s, "
             "'northwind', 'northwind_ro', 'env', %s) RETURNING id",
-            (host, port, Jsonb({"env_var": "S4A_PREVIEW_PASSWORD"})),
+            (host, port, Jsonb({"env_var": "SQLPLUS_TARGET_PASSWORD_S4A_PREVIEW"})),
         ).fetchone()
         assert connection is not None, "fixture connection was created"
         conn.execute(

@@ -27,7 +27,7 @@ def _connection(conn: psycopg.Connection, name: str) -> int:
     row = conn.execute(
         "INSERT INTO connection (name, host, port, dbname, username, "
         "secret_provider, secret_payload) VALUES (%s, 'localhost', 5432, "
-        "'unused', 'unused', 'env', '{\"env_var\":\"LOC1_UNUSED\"}') RETURNING id",
+        "'unused', 'unused', 'env', '{\"env_var\":\"SQLPLUS_TARGET_PASSWORD_LOC1_UNUSED\"}') RETURNING id",
         (name,),
     ).fetchone()
     assert row is not None

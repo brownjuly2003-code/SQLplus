@@ -505,7 +505,7 @@ def _seed_run_fk_rows(
         "INSERT INTO connection (name, host, dbname, username, secret_provider, "
         "secret_payload) VALUES ('s3b1-connection', 'db.example.test', 'target', "
         "'target_user', 'env', %s) RETURNING id",
-        (Jsonb({"env_var": "S3B1_TARGET"}),),
+        (Jsonb({"env_var": "SQLPLUS_TARGET_PASSWORD_S3B1"}),),
     ).fetchone()
     assert user_row is not None and connection_row is not None
     user_id, connection_id = int(user_row[0]), int(connection_row[0])

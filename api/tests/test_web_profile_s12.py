@@ -34,7 +34,7 @@ ADMIN_LISTS = (
 def db_url(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     with throwaway_database(require_postgres()) as url:
         monkeypatch.setenv("SQLPLUS_DATABASE_URL", url)
-        monkeypatch.setenv("S9A_TARGET_PASSWORD", _northwind_password())
+        monkeypatch.setenv("SQLPLUS_TARGET_PASSWORD_S9A", _northwind_password())
         upgrade_head()
         yield url
 

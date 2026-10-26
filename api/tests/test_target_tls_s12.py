@@ -496,6 +496,9 @@ def test_patch_checks_the_host_and_sslmode_it_would_store(
         )
         assert created.status_code == 201, created.text
         url = f"/api/v1/admin/connections/{created.json()['connection_id']}"
+        # S12-TARGET-06: a new host takes the secret in the same PATCH; the
+        # TLS refusal comes first.
+        secret = {"secret_provider": "local_aead", "secret": {"password": PASSWORD}}
         for body, status, stored in (
             ({"host": REMOTE_HOST}, 400, ("localhost", "prefer")),
             (
@@ -504,10 +507,10 @@ def test_patch_checks_the_host_and_sslmode_it_would_store(
                 ("localhost", "prefer"),
             ),
             ({"sslmode": "verify-full"}, 200, ("localhost", "verify-full")),
-            ({"host": REMOTE_HOST}, 200, (REMOTE_HOST, "verify-full")),
+            ({"host": REMOTE_HOST, **secret}, 200, (REMOTE_HOST, "verify-full")),
             ({"sslmode": "require"}, 400, (REMOTE_HOST, "verify-full")),
             (
-                {"host": "127.0.0.1", "sslmode": "disable"},
+                {"host": "127.0.0.1", "sslmode": "disable", **secret},
                 200,
                 ("127.0.0.1", "disable"),
             ),
@@ -552,11 +555,19 @@ def test_stored_remote_row_below_verify_full_is_kept_but_never_reached(
         with pytest.raises(targets.TargetConnectionFailed):
             client.portal.call(admin._lease_once, client.app, connection_id)
         assert registry.connect_counter.attempts == attempts
+        # S12-TARGET-06: a new port without the secret is refused.
+        moved = client.patch(url, json={"port": 6543}, headers=headers)
+        assert moved.status_code == 400, moved.text
+        assert moved.json()["details"] == {"message_key": "connection.secret_required"}
         for body in (
             {"name": "legacy-renamed"},
             {"is_active": False},
             {"is_active": True},
-            {"port": 6543},
+            {
+                "port": 6543,
+                "secret_provider": "local_aead",
+                "secret": {"password": _northwind_password()},
+            },
         ):
             response = client.patch(url, json=body, headers=headers)
             assert response.status_code == 200, (body, response.text)

@@ -220,7 +220,7 @@ def test_journal_safe_dto_matches_status_and_preserves_nullable_ext(
     for secret in (
         "journal-budget-secret",
         "a" * 64,
-        "S3B4_TARGET_PASSWORD",
+        "SQLPLUS_TARGET_PASSWORD_S3B4",
         base.PASSWORD,
     ):
         assert secret not in rendered
@@ -418,7 +418,7 @@ def test_foreign_and_invalid_signed_cursor_are_400(client, admin):
 def test_real_execution_is_visible_to_admin(
     db_url, client, admin, monkeypatch, timeout
 ):
-    monkeypatch.setenv("S3B4_TARGET_PASSWORD", _northwind_password())
+    monkeypatch.setenv("SQLPLUS_TARGET_PASSWORD_S3B4", _northwind_password())
     user = base.add_user(db_url, "journal.runner", role="viewer")
     sql_text = "SELECT 1::integer AS id"
     if timeout:

@@ -154,6 +154,7 @@ driver или provider message. `details.message_key` из API выбирает 
 | `service.unavailable` | «SQLplus временно недоступен. Повторите позже.» |
 | `request.invalid` | «Запрос содержит неверные данные.» |
 | `connection.tls_required` | «Для удалённого сервера выберите режим SSL verify-full: только он проверяет сертификат и имя сервера.» |
+| `connection.secret_required` | «При смене хоста или порта введите секрет заново: сохранённый не отправляется на новый адрес.» |
 | `acl.load_failed` | «Не удалось загрузить ACL отчёта.» |
 | `acl.directory_failed` | «Не удалось загрузить справочник пользователей.» |
 | `acl.search_hint` | «Введите имя или login пользователя.» |
@@ -784,7 +785,11 @@ CRUD dialog получает initial focus на первом field; generated re
 сохраняются в URL. Карточка открывается в Sheet и восстанавливается после
 reload. Форма создаёт подключение, меняет metadata, SSL, concurrency и восемь
 лимитов. Секрет вводится только для создания/замены и очищается после ответа.
-Смена активности или секрета требует подтверждения. Проверка соединения
+Смена активности или секрета требует подтверждения. Новый хост или порт
+сохраняется только вместе с секретом (S12-TARGET-06): без «Заменить секрет»
+форма открывает поле секрета и показывает `connection.secret_required` до
+запроса. Поле `env` принимает только `SQLPLUS_TARGET_PASSWORD_[A-Z0-9_]+` до
+128 символов, подсказка под полем называет правило. Проверка соединения
 и аудит прав выполняются явно, ошибки и предупреждения о записи видны.
 ACL ролей и отдельных пользователей сохраняется полной заменой с подтверждением.
 Сохраняется серверная семантика S2c: у ACL нет optimistic locking.
@@ -793,8 +798,9 @@ ACL ролей и отдельных пользователей сохраняе
 Проверенные снимки: список [1440 px](img/s10-connections-list-1440.png)
 и [390 px](img/s10-connections-list-390.png), карточка
 [1440 px](img/s10-connections-1440.png) и [390 px](img/s10-connections-390.png).
-Сценарии — `web/tests/admin-connections.spec.ts`; результаты и границы —
-[s10-connections.md](../s10-connections.md).
+Сценарии — `web/tests/admin-connections.spec.ts` и
+`web/tests/admin-connections-endpoint.spec.ts` (S12-TARGET-06); результаты и
+границы — [s10-connections.md](../s10-connections.md).
 
 | METHOD PATH | Момент вызова |
 |---|---|

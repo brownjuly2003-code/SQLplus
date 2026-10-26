@@ -60,7 +60,6 @@ CONNECTION = f"{ADMIN}/connections/{{connection_id}}"
 EXTENSION = f"{ADMIN}/extensions/{{extension_id}}"
 
 _CONNECTION_ENDPOINT = "admin.connections"
-_ENV_VAR_RE = re.compile(r"[A-Z_][A-Z0-9_]{0,127}")
 _SSLMODES = Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"]
 _BUDGET = dict[str, StrictInt]
 
@@ -116,6 +115,14 @@ _TARGET_TLS_REQUIRED = (
     "Подключение недоступно",
     "connection.tls_required",
 )
+# S12-TARGET-06: the stored secret never follows a row to a new host or port.
+_SECRET_REQUIRED_WRITE = (
+    400,
+    "invalid_request",
+    "Некорректный запрос",
+    "connection.secret_required",
+)
+_ENDPOINT_FIELDS = ("host", "port")
 
 
 class _ConnectionFields(BaseModel):
@@ -166,7 +173,7 @@ def _valid_secret(provider: str, secret: dict[str, str]) -> None:
         return
     if provider == "env":
         env_var = secret.get("env_var")
-        if set(secret) != {"env_var"} or _ENV_VAR_RE.fullmatch(env_var or "") is None:
+        if set(secret) != {"env_var"} or not targets.env_var_allowed(env_var or ""):
             raise ValueError("invalid env secret")
         return
     raise ValueError("invalid secret provider")
@@ -666,6 +673,12 @@ async def patch_connection(
                 )
             ):
                 raise ApiError(*_TLS_REQUIRED_WRITE)
+            # The stored endpoint sent again is no new endpoint.
+            if not has_secret and any(
+                field in incoming and incoming[field] != row[field]
+                for field in _ENDPOINT_FIELDS
+            ):
+                raise ApiError(*_SECRET_REQUIRED_WRITE)
             if "name" in incoming:
                 duplicate = await conn.execute(
                     "SELECT 1 FROM connection WHERE lower(name) = lower(%(name)s)"

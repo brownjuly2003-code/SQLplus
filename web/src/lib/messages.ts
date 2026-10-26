@@ -5,6 +5,7 @@ export class FormError extends Error {
     public key:
       | 'auth.password_policy'
       | 'auth.password_mismatch'
+      | 'connection.secret_required'
       | 'run.invalid_parameter'
       | 'report.drill_depth_limit'
       | 'report.drill_state_limit'
@@ -26,6 +27,8 @@ const messages: Record<string, string> = {
   'request.invalid': 'Запрос содержит неверные данные.',
   'connection.tls_required':
     'Для удалённого сервера выберите режим SSL verify-full: только он проверяет сертификат и имя сервера.',
+  'connection.secret_required':
+    'При смене хоста или порта введите секрет заново: сохранённый не отправляется на новый адрес.',
   'draft.conflict':
     'Черновик изменён в другой сессии. Перезагрузите его перед сохранением.',
   'seal.sort_contract_required':

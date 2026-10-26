@@ -1039,7 +1039,7 @@ failed`, `sqlplus: secrets rotate failed`), тоже без текста driver.
 | `port` | integer | нет | Default 5432, range 1..65535 |
 | `sslmode` | enum | нет | Default `prefer`; PostgreSQL values из модели; удалённому host — только `verify-full` (S12-TARGET-01) |
 | `secret_provider` | `local_aead|env` | да | Выбирает exact shape `secret` |
-| `secret` | object | да | `local_aead`: `{password: string}`; `env`: `{env_var: string}`; write-only |
+| `secret` | object | да | `local_aead`: `{password: string}`; `env`: `{env_var: string}`, имя только `SQLPLUS_TARGET_PASSWORD_[A-Z0-9_]+` до 128 символов (S12-TARGET-06); write-only |
 | `default_budget` | object | нет | Default `{}`, только более строгие values |
 | `max_concurrency` | integer | нет | Default 4, range 1..32 |
 | `is_active` | boolean | нет | Default true |
@@ -1050,6 +1050,19 @@ failed`, `sqlplus: secrets rotate failed`), тоже без текста driver.
 без другого — `invalid_request`. Должен присутствовать хотя бы один field.
 Connectivity/secret change инвалидирует старый target pool после возврата
 его leases и очищает stale `grant_audit`; audit запускается отдельным endpoint.
+
+**S12-TARGET-06 — имя env и новый endpoint.** `env_var` — только
+`SQLPLUS_TARGET_PASSWORD_` и дальше заглавные латинские буквы, цифры и `_`,
+не длиннее 128 символов; хвостовой перевод строки не принимается. Create и
+PATCH с другим именем — `400 invalid_request` с `request.invalid`, имя в
+ответе не повторяется, ничего не записано. Строку, сохранённую раньше с
+другим именем, API не открывает: test и grant audit — `503
+service_unavailable` с `secrets.unavailable` до чтения переменной, run —
+обычный `connection`; rename и deactivate такой строки проходят. PATCH, где `host` или `port` отличается от сохранённого, без
+пары `secret_provider` + `secret` — `400 invalid_request` с
+`details.message_key=connection.secret_required`, и ни одно поле тела не
+записано; прежние значения — не смена. Проверка TLS (S12-TARGET-01) идёт
+раньше. PATCH не обращается к target и не проверяет, что переменная задана.
 
 **S12-TARGET-03 — снимок grant audit.** `GrantAudit` — снимок прав одной
 конфигурации connect на `checked_at`, предупреждение, а не enforcement. Его
@@ -1072,7 +1085,8 @@ runs не позже чем через час.
 PATCH, который пишет `host` или `sslmode`, проверяет пару, которая получится в
 строке, и при отказе (`400` с тем же key) строку не меняет; PATCH без этих
 полей пару не проверяет, поэтому строку, сохранённую до среза, можно
-переименовать или деактивировать. Test и grant audit такой строки — `503 connection` с
+переименовать или деактивировать (новый `port` — только вместе с secret,
+S12-TARGET-06). Test и grant audit такой строки — `503 connection` с
 `connection.tls_required` без открытия secret и без connect, run на ней —
 обычный `connection`. Сертификат проверяется по `SQLPLUS_TARGET_SSLROOTCERT`
 (`system` или PEM-файл CA, `api/README.md`), не по `PGSSLROOTCERT` или

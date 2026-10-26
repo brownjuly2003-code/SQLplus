@@ -2,9 +2,10 @@
 
 Статус: контракт S1a1 для PostgreSQL 16. Это источник истины схемы на Alembic
 head; сам файл миграцией не является. Ревизия `0001` — неизменяемый снимок
-S2a, `0002` добавляет `app_user.reset_epoch` (S12-AUTH-02); совпадение head с
-этим DDL проверяет `api/tests/test_migrations.py`. Исполняемые блоки идут в
-порядке зависимостей и проверяются командой:
+S2a, `0002` добавляет `app_user.reset_epoch` (S12-AUTH-02), `0003` — триггер
+`connection_env_var_trg` (S12-TARGET-06); совпадение head с этим DDL
+проверяет `api/tests/test_migrations.py`. Исполняемые блоки идут в порядке
+зависимостей и проверяются командой:
 
     python tools/ddl_check.py docs/DATA_MODEL.md
 
@@ -233,6 +234,27 @@ CREATE TABLE connection (
 
 CREATE UNIQUE INDEX connection_name_ci_uq
     ON connection (lower(name));
+
+CREATE FUNCTION enforce_connection_env_var()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $env_var$
+BEGIN
+    IF NEW.secret_provider = 'env'
+        AND (NEW.secret_payload ->> 'env_var')
+            !~ '^SQLPLUS_TARGET_PASSWORD_[A-Z0-9_]{1,104}$' THEN
+        RAISE EXCEPTION
+            'connection env secret must name a SQLPLUS_TARGET_PASSWORD_ variable'
+            USING ERRCODE = '23514',
+                CONSTRAINT = 'connection_env_var_trg';
+    END IF;
+    RETURN NEW;
+END;
+$env_var$;
+
+CREATE TRIGGER connection_env_var_trg
+BEFORE INSERT OR UPDATE OF secret_provider, secret_payload ON connection
+FOR EACH ROW EXECUTE FUNCTION enforce_connection_env_var();
 
 CREATE TABLE connection_acl (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -1645,7 +1667,12 @@ AAD — UTF-8 строка sqlplus:v1:<table>:<row_id>:<column>. Для ново
 значение, формирует AAD, шифрует и вставляет строку с OVERRIDING SYSTEM VALUE.
 Пропуски sequence допустимы. Plaintext connection — JSON с password и только
 провайдер-специфичными полями; extension — JSON auth-конфигурации. Provider
-env вместо ciphertext хранит ровно имя переменной в объекте env_var.
+env вместо ciphertext хранит ровно имя переменной в объекте env_var. С
+S12-TARGET-06 это только `SQLPLUS_TARGET_PASSWORD_[A-Z0-9_]+`, не длиннее 128
+символов: другое имя отвергают API и триггер connection_env_var_trg при
+записи secret_provider или secret_payload. Строку, сохранённую раньше с другим
+именем, триггер не трогает, пока её secret не переписывают; API её переменную
+не читает (`SecretsUnavailable`).
 
 AES-256-GCM key не равен master key: K_env = HKDF-SHA256(master, info
 "sqlplus:v1:secret-envelope"), 32 bytes (решение D10). Master —
@@ -1789,7 +1816,7 @@ VALUES (
     'northwind',
     'northwind_ro',
     'env',
-    '{"env_var":"DDL_CHECK_TARGET"}'::jsonb
+    '{"env_var":"SQLPLUS_TARGET_PASSWORD_DDL_CHECK"}'::jsonb
 );
 
 INSERT INTO report (connection_id, slug, title, owner_id)
@@ -1863,7 +1890,7 @@ VALUES (
     'northwind',
     'northwind_ro',
     'env',
-    '{"env_var":"DDL_CHECK_TARGET"}'::jsonb
+    '{"env_var":"SQLPLUS_TARGET_PASSWORD_DDL_CHECK"}'::jsonb
 );
 
 INSERT INTO report (connection_id, slug, title, owner_id)
@@ -1949,7 +1976,7 @@ VALUES (
     'northwind',
     'northwind_ro',
     'env',
-    '{"env_var":"DDL_CHECK_TARGET"}'::jsonb
+    '{"env_var":"SQLPLUS_TARGET_PASSWORD_DDL_CHECK"}'::jsonb
 );
 
 INSERT INTO report (connection_id, slug, title, owner_id)
@@ -2034,7 +2061,7 @@ VALUES (
     'northwind',
     'northwind_ro',
     'env',
-    '{"env_var":"DDL_CHECK_TARGET"}'::jsonb
+    '{"env_var":"SQLPLUS_TARGET_PASSWORD_DDL_CHECK"}'::jsonb
 );
 
 INSERT INTO report (connection_id, slug, title, owner_id)
@@ -2074,7 +2101,7 @@ VALUES (
     'northwind',
     'northwind_ro',
     'env',
-    '{"env_var":"DDL_CHECK_TARGET"}'::jsonb
+    '{"env_var":"SQLPLUS_TARGET_PASSWORD_DDL_CHECK"}'::jsonb
 );
 
 -- reject:
@@ -2107,7 +2134,7 @@ VALUES (
     'northwind',
     'northwind_ro',
     'env',
-    '{"env_var":"DDL_CHECK_TARGET"}'::jsonb
+    '{"env_var":"SQLPLUS_TARGET_PASSWORD_DDL_CHECK"}'::jsonb
 );
 
 INSERT INTO report (connection_id, slug, title, owner_id)
@@ -2158,7 +2185,7 @@ VALUES (
     'northwind',
     'northwind_ro',
     'env',
-    '{"env_var":"DDL_CHECK_TARGET"}'::jsonb
+    '{"env_var":"SQLPLUS_TARGET_PASSWORD_DDL_CHECK"}'::jsonb
 );
 
 INSERT INTO report (connection_id, slug, title, owner_id)
@@ -2320,6 +2347,13 @@ WHERE trace_id = '00000000-0000-0000-0000-000000000002';
    ссылка, выданная до деактивации, снова работала бы после реактивации, а
    `sessions revoke-all` не гасил бы ссылки, выпущенные через
    скомпрометированную admin session.
+9. На connection добавлен триггер connection_env_var_trg (ревизия 0003,
+   S12-TARGET-06): запись secret_provider или secret_payload с provider env
+   принимает только имя `SQLPLUS_TARGET_PASSWORD_[A-Z0-9_]+` не длиннее 128
+   символов. Триггер, а не
+   CHECK: CHECK, даже NOT VALID, проверяет каждую новую версию строки, и
+   строку со старым именем нельзя было бы переименовать или деактивировать
+   без нового secret.
 
 Новых таблиц относительно списка §3 нет. Остальные дополнительные id,
 ограничения и индексы — физическая реализация перечисленных сущностей, а не
@@ -2350,7 +2384,7 @@ WHERE trace_id = '00000000-0000-0000-0000-000000000002';
 ```sql-test
 -- expect: connection_secret_payload_ck
 INSERT INTO connection (name, host, dbname, username, secret_provider, secret_payload)
-VALUES ('secret_control', 'localhost', 'northwind', 'northwind_ro', 'env', '{"env_var":"DDL_CHECK_TARGET"}');
+VALUES ('secret_control', 'localhost', 'northwind', 'northwind_ro', 'env', '{"env_var":"SQLPLUS_TARGET_PASSWORD_DDL_CHECK"}');
 -- reject:
 UPDATE connection SET secret_provider = 'env', secret_payload = '{}'::jsonb WHERE name = 'secret_control';
 ```
@@ -2360,7 +2394,7 @@ UPDATE connection SET secret_provider = 'env', secret_payload = '{}'::jsonb WHER
 ```sql-test
 -- expect: connection_secret_payload_ck
 INSERT INTO connection (name, host, dbname, username, secret_provider, secret_payload)
-VALUES ('secret_control', 'localhost', 'northwind', 'northwind_ro', 'env', '{"env_var":"DDL_CHECK_TARGET"}');
+VALUES ('secret_control', 'localhost', 'northwind', 'northwind_ro', 'env', '{"env_var":"SQLPLUS_TARGET_PASSWORD_DDL_CHECK"}');
 -- reject:
 UPDATE connection SET secret_provider = 'env', secret_payload = '{"env_var":null}'::jsonb WHERE name = 'secret_control';
 ```
@@ -2370,7 +2404,7 @@ UPDATE connection SET secret_provider = 'env', secret_payload = '{"env_var":null
 ```sql-test
 -- expect: connection_secret_payload_ck
 INSERT INTO connection (name, host, dbname, username, secret_provider, secret_payload)
-VALUES ('secret_control', 'localhost', 'northwind', 'northwind_ro', 'env', '{"env_var":"DDL_CHECK_TARGET"}');
+VALUES ('secret_control', 'localhost', 'northwind', 'northwind_ro', 'env', '{"env_var":"SQLPLUS_TARGET_PASSWORD_DDL_CHECK"}');
 -- reject:
 UPDATE connection SET secret_provider = 'local_aead', secret_payload = '{"key_version":null,"nonce":"n","ciphertext":"c","tag":"t"}'::jsonb WHERE name = 'secret_control';
 ```
@@ -2380,7 +2414,7 @@ UPDATE connection SET secret_provider = 'local_aead', secret_payload = '{"key_ve
 ```sql-test
 -- expect: connection_secret_payload_ck
 INSERT INTO connection (name, host, dbname, username, secret_provider, secret_payload)
-VALUES ('secret_control', 'localhost', 'northwind', 'northwind_ro', 'env', '{"env_var":"DDL_CHECK_TARGET"}');
+VALUES ('secret_control', 'localhost', 'northwind', 'northwind_ro', 'env', '{"env_var":"SQLPLUS_TARGET_PASSWORD_DDL_CHECK"}');
 -- reject:
 UPDATE connection SET secret_provider = 'local_aead', secret_payload = '{"key_version":"1","nonce":"n","ciphertext":"c","tag":"t"}'::jsonb WHERE name = 'secret_control';
 ```
@@ -2413,4 +2447,48 @@ INSERT INTO app_user (login, display_name, role, password_hash)
 VALUES ('reset_epoch_floor', 'Fixture', 'viewer', '$argon2id$fixture');
 -- reject:
 UPDATE app_user SET reset_epoch = -1 WHERE login = 'reset_epoch_floor';
+```
+
+### S12-TARGET-06: env secret не называет чужую переменную
+
+```sql-test
+-- expect: connection_env_var_trg
+INSERT INTO connection (name, host, dbname, username, secret_provider, secret_payload)
+VALUES ('env_var_control', 'localhost', 'northwind', 'northwind_ro', 'env', '{"env_var":"SQLPLUS_TARGET_PASSWORD_DDL_CHECK"}');
+-- reject:
+INSERT INTO connection (name, host, dbname, username, secret_provider, secret_payload)
+VALUES ('env_var_other', 'localhost', 'northwind', 'northwind_ro', 'env', '{"env_var":"SQLPLUS_SECRET_KEY"}');
+```
+
+### S12-TARGET-06: имя из одного префикса не принимается
+
+```sql-test
+-- expect: connection_env_var_trg
+INSERT INTO connection (name, host, dbname, username, secret_provider, secret_payload)
+VALUES ('env_var_control', 'localhost', 'northwind', 'northwind_ro', 'env', '{"env_var":"SQLPLUS_TARGET_PASSWORD_DDL_CHECK"}');
+-- reject:
+UPDATE connection SET secret_payload = '{"env_var":"SQLPLUS_TARGET_PASSWORD_"}'::jsonb WHERE name = 'env_var_control';
+```
+
+### S12-TARGET-06: имя длиннее 128 символов не принимается
+
+```sql-test
+-- expect: connection_env_var_trg
+INSERT INTO connection (name, host, dbname, username, secret_provider, secret_payload)
+VALUES ('env_var_longest', 'localhost', 'northwind', 'northwind_ro', 'env', jsonb_build_object('env_var', 'SQLPLUS_TARGET_PASSWORD_' || repeat('A', 104)));
+-- reject:
+UPDATE connection SET secret_payload = jsonb_build_object('env_var', 'SQLPLUS_TARGET_PASSWORD_' || repeat('A', 105)) WHERE name = 'env_var_longest';
+```
+
+### S12-TARGET-06: строку со старым именем можно переименовать, но не переписать её secret
+
+```sql-test
+-- expect: connection_env_var_trg
+ALTER TABLE connection DISABLE TRIGGER connection_env_var_trg;
+INSERT INTO connection (name, host, dbname, username, secret_provider, secret_payload)
+VALUES ('env_var_legacy', 'localhost', 'northwind', 'northwind_ro', 'env', '{"env_var":"S2C1_TARGET_PASSWORD"}');
+ALTER TABLE connection ENABLE TRIGGER connection_env_var_trg;
+UPDATE connection SET name = 'env_var_legacy_renamed', is_active = false WHERE name = 'env_var_legacy';
+-- reject:
+UPDATE connection SET secret_payload = secret_payload WHERE name = 'env_var_legacy_renamed';
 ```

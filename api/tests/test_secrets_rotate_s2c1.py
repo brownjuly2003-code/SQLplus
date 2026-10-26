@@ -45,7 +45,7 @@ assert decode_master_key(THIRD_KEY) is not None
 NEW_ENV = "S2C1_NEW_KEY_ENV_SENTINEL"
 PASSWORD = "s2c1-password-sentinel"
 AUTH_TOKEN = "s2c1-auth-sentinel"
-ENV_VAR_REF = "S2C1_TARGET_PASSWORD"
+ENV_VAR_REF = "SQLPLUS_TARGET_PASSWORD_S2C1"
 CURRENT = secret_store.Keyring(CURRENT_MASTER, 1)
 LOCK_HELD = "sqlplus: secrets rotate: maintenance lock is held\n"
 

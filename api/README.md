@@ -82,6 +82,16 @@ or md5 password request, trust, peer and certificate-only logins fail with a
 `connection` error, so the password never leaves in a form a server could
 reuse, and no cluster lets SQLplus in under the identity of the API process.
 
+An `env` secret names only a variable `SQLPLUS_TARGET_PASSWORD_[A-Z0-9_]+` of
+at most 128 characters (S12-TARGET-06), so a connection can never read
+`SQLPLUS_SECRET_KEY`, `SQLPLUS_DATABASE_URL` or another variable of the API
+process; give each target password its own variable and a long random value.
+A connection stored earlier with another name stays listed and can be renamed
+or deactivated, but its test, audit and runs fail without the environment
+being read until it is patched to such a name. A PATCH that changes `host` or
+`port` must carry the secret too (`connection.secret_required`): the stored
+password never follows a connection to a new endpoint.
+
 The grant audit of a connection is a snapshot taken at `checked_at`
 (S12-TARGET-03): SQLplus never refreshes it by itself, so rerun it after
 changing the grants of the target role. PostgreSQL applies a REVOKE on tables,
@@ -113,7 +123,8 @@ The same check with `--locked` is what the repository gate runs.
 
 Alembic revision `0001` is a frozen copy of the executable SQL that
 `docs/DATA_MODEL.md` had in S2a; `0002` adds `app_user.reset_epoch`
-(S12-AUTH-02). The document shows the schema at head, the revisions ship
+(S12-AUTH-02) and `0003` the trigger `connection_env_var_trg`
+(S12-TARGET-06). The document shows the schema at head, the revisions ship
 inside the `sqlplus` wheel and none reads that document at runtime;
 `tests/test_migrations.py` compares the head catalog with its DDL. `env.py` takes the URL from `SQLPLUS_DATABASE_URL`
 (never from `alembic.ini`, never logged) and uses psycopg 3.
@@ -126,7 +137,7 @@ uv run --directory api --frozen alembic upgrade head
 uv run --directory api --frozen alembic downgrade base
 ```
 
-`downgrade base` drops every object created by `0002` and `0001` (tables,
+`downgrade base` drops every object created by `0003`, `0002` and `0001` (tables,
 functions, triggers, types, sequences) and leaves `alembic_version`.
 
 ## Test

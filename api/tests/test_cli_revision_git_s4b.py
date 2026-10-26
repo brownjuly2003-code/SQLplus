@@ -25,7 +25,7 @@ from sqlplus.jcs import canonicalize, sha256_hex
 def db_url(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     with throwaway_database(require_postgres()) as url:
         monkeypatch.setenv("SQLPLUS_DATABASE_URL", url)
-        monkeypatch.setenv("S4A_PREVIEW_PASSWORD", _northwind_password())
+        monkeypatch.setenv("SQLPLUS_TARGET_PASSWORD_S4A_PREVIEW", _northwind_password())
         upgrade_head()
         yield url
 
@@ -144,7 +144,7 @@ def test_revision_import_round_trip_and_atomic_rejection(
                 "secret_provider, secret_payload) "
                 "VALUES ('git-target', 'localhost', 'northwind', 'northwind_ro', "
                 "'env', %s) RETURNING id",
-                (Jsonb({"env_var": "S4A_PREVIEW_PASSWORD"}),),
+                (Jsonb({"env_var": "SQLPLUS_TARGET_PASSWORD_S4A_PREVIEW"}),),
             ).fetchone()
         assert owner is not None and connection is not None
         command = [

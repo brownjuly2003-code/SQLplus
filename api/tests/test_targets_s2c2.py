@@ -286,7 +286,7 @@ def test_secret_providers_fail_before_target_connect(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     counter = targets.TargetConnectCounter()
-    env_name = "S2C2_ENV_SECRET_SENTINEL"
+    env_name = "SQLPLUS_TARGET_PASSWORD_S2C2_SENTINEL"
     row = _row(keyring, "unused", host="s2c2-host-sentinel.invalid")
     # A remote host passes the S12-TARGET-01 check only with verify-full.
     row["sslmode"] = "verify-full"
@@ -524,7 +524,7 @@ def test_pool_is_lazy_bounded_retires_and_stops_failed_connects(
             assert time.monotonic() - refusal_started < 8.0
             assert int(refused["id"]) not in registry._entries
 
-            env_name = "S2C2_POOL_ENV_SECRET_SENTINEL"
+            env_name = "SQLPLUS_TARGET_PASSWORD_S2C2_POOL_SENTINEL"
             monkeypatch.delenv(env_name, raising=False)
             missing_env = {**row, "id": 706, "secret_provider": "env"}
             missing_env["secret_payload"] = {"env_var": env_name}

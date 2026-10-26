@@ -55,7 +55,7 @@ def _connection(url: str, name: str, *, active: bool = True) -> int:
                 "secret-database",
                 "secret-user",
                 "env",
-                Jsonb({"env_var": "SECRET_ENV_VAR"}),
+                Jsonb({"env_var": "SQLPLUS_TARGET_PASSWORD_S4A_CHOICES"}),
                 active,
             ),
         ).fetchone()

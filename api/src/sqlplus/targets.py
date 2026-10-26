@@ -8,6 +8,7 @@ import ipaddress
 import json
 import math
 import os
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -102,6 +103,21 @@ def is_local_host(host: str) -> bool:
 def tls_policy_allows(host: str, sslmode: str) -> bool:
     """S12-TARGET-01: a remote target is reached only with verify-full."""
     return sslmode == "verify-full" or is_local_host(host)
+
+
+ENV_VAR_PREFIX = "SQLPLUS_TARGET_PASSWORD_"
+ENV_VAR_MAX_LENGTH = 128
+_ENV_VAR_RE = re.compile(rf"{ENV_VAR_PREFIX}[A-Z0-9_]+")
+
+
+def env_var_allowed(name: str) -> bool:
+    """S12-TARGET-06: an `env` secret names only a target password variable.
+
+    Any other process variable (`SQLPLUS_SECRET_KEY`, `SQLPLUS_DATABASE_URL`,
+    `PGPASSWORD`) is never read as a target password. `fullmatch` refuses a
+    trailing newline, which `$` would let through.
+    """
+    return len(name) <= ENV_VAR_MAX_LENGTH and _ENV_VAR_RE.fullmatch(name) is not None
 
 
 def _require_tls_policy(target: TargetConnection) -> None:
@@ -201,7 +217,11 @@ def resolve_password(
     elif target.secret_provider == "env":
         payload = target.secret_payload
         env_var = payload.get("env_var") if isinstance(payload, dict) else None
-        password = os.environ.get(env_var) if type(env_var) is str else None
+        # A row stored before S12-TARGET-06 may name any variable: refuse it
+        # before the environment is read.
+        if type(env_var) is not str or not env_var_allowed(env_var):
+            raise SecretsUnavailable
+        password = os.environ.get(env_var)
     else:
         raise SecretsUnavailable
     if type(password) is not str or password == "":
