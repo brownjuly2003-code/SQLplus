@@ -121,10 +121,11 @@ export function messageFor(error: unknown, login = false) {
       text: messages['service.unavailable']!,
     }
   const detail = error.envelope.details.message_key
+  // Own keys only: `constructor` or `__proto__` from a response is no message.
   let key =
-    typeof detail === 'string' && messages[detail]
+    typeof detail === 'string' && Object.hasOwn(messages, detail)
       ? detail
-      : messages[`run.${error.envelope.error_class}`]
+      : Object.hasOwn(messages, `run.${error.envelope.error_class}`)
         ? `run.${error.envelope.error_class}`
         : 'common.error'
   if (login && error.status === 401) key = 'auth.invalid'

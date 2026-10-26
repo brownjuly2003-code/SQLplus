@@ -529,17 +529,25 @@ async function reviewFormAudit(
     'dialog is opaque for contrast review',
   ).toBe(true)
   const root = page.locator('#root')
-  await root.evaluate((element) => {
+  // The scroll lock of the dialog gives body `overflow: hidden`; with the root
+  // hidden body is 0 px high and axe takes the dialog for clipped. The
+  // measurement runs without the lock attribute and puts it back.
+  const lock = await root.evaluate((element) => {
     element.setAttribute('hidden', '')
+    const value = document.body.getAttribute('data-scroll-locked')
+    document.body.removeAttribute('data-scroll-locked')
+    return value
   })
   const scoped = await new AxeBuilder({ page })
     .include('[role="dialog"]')
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .analyze()
     .finally(() =>
-      root.evaluate((element) => {
+      root.evaluate((element, value) => {
         element.removeAttribute('hidden')
-      }),
+        if (value !== null)
+          document.body.setAttribute('data-scroll-locked', value)
+      }, lock),
     )
   expect(scoped.violations, 'measured form contrast').toEqual([])
   expect(scoped.incomplete, 'all form contrast doubts resolved').toEqual([])

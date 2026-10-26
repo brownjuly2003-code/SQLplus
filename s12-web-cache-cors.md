@@ -87,6 +87,11 @@ response API — одна строка в `TraceAccessMiddleware` рядом с 
 - Не запускались: браузерный набор и `tools/web_gate.py build` (web не
   менялся; SPA и так запрашивает API с `cache: 'no-store'`),
   `tools/ddl_check.py` (схема `assist` не менялась).
+- Позже, 2026-10-25 ([s12-web-xss.md](s12-web-xss.md)): весь браузерный
+  набор показал, что с `no-store` Chromium не отдаёт DevTools тело потока
+  NDJSON из нескольких chunk и отмечает дочитанный поток Preview как
+  `ERR_ABORTED` — двенадцать тестов падали или висели. Приложение не
+  затронуто; тесты читают запись потока в странице.
 
 ## Границы
 

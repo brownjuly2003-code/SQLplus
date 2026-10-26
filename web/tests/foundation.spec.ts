@@ -570,3 +570,41 @@ test('built pages enforce CSP without inline execution and send HSTS', async ({
   })
   expect(inlineStyleApplied).toBe(false)
 })
+
+// A modal Radix overlay locks the page scroll with a constructed stylesheet.
+// The <style> element of react-remove-scroll was blocked by style-src: each
+// open was a CSP violation and the page behind it kept scrolling (S12-WEB-01).
+test('modal overlays lock the page scroll without a CSP violation', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const violations: string[] = []
+    Object.assign(window, { overlayCsp: violations })
+    document.addEventListener('securitypolicyviolation', (event) =>
+      violations.push(event.violatedDirective),
+    )
+  })
+  await login(page)
+  const locked = () =>
+    page.evaluate(() => getComputedStyle(document.body).overflow === 'hidden')
+  const search = page.getByRole('combobox', { name: 'Поиск отчётов' })
+  expect(await locked()).toBe(false)
+  await page.keyboard.press('Control+k')
+  await expect(search).toBeFocused()
+  expect(await locked()).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(search).toHaveCount(0)
+  expect(await locked()).toBe(false)
+  await page.getByRole('button', { name: /Анна Смирнова/ }).click()
+  await page.getByRole('menuitem', { name: 'Выйти', exact: true }).click()
+  await expect(page.getByRole('alertdialog')).toBeVisible()
+  expect(await locked()).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('alertdialog')).toHaveCount(0)
+  expect(await locked()).toBe(false)
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { overlayCsp: string[] }).overlayCsp,
+    ),
+  ).toEqual([])
+})

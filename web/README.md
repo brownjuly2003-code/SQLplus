@@ -205,8 +205,9 @@ S8b добавляет drill на экране отчёта. Ячейка с `li
 же, что клик: кнопка не входит в Tab order, фокус остаётся у ячейки грида.
 Удержанный `Enter` не выбирает пункт открывшегося меню, `Escape` возвращает
 фокус ячейке. Меню не модальное (`modal={false}`): модальное меню Radix
-блокирует прокрутку страницы элементом `<style>`, который CSP приложения
-(`style-src 'self'`) отклоняет. Кнопка занимает высоту строки и не уже 24px.
+блокировало прокрутку страницы элементом `<style>`, который CSP приложения
+(`style-src 'self'`) отклонял; с S12-WEB-01 блокировка идёт без него (см.
+CSP ниже). Кнопка занимает высоту строки и не уже 24px.
 NULL-триггер остаётся текстом. `POST /drill` получает
 `source_revision_id`, `link_id`, значения видимых `sensitivity=none` колонок
 строки без обрезанных ячеек, `offset=0` и `page_size=100`; второй drill до
@@ -412,5 +413,12 @@ row cap и cell-only truncation завершают подгрузку. Пуст�
 
 CSRF и reset token хранятся только в памяти; в localStorage записывается тема.
 Vite preview отправляет CSP без `unsafe-inline`, HSTS и защитные заголовки.
+Блокировка прокрутки модальных overlay Radix пишет стили в constructed
+stylesheet: `src/lib/style-singleton.ts` подменяет `react-style-singleton`
+через alias в `vite.config.ts`, и CSP не отклоняет `<style>` при каждом
+открытии. Враждебные строки на всех поверхностях с текстом author, admin,
+target и API проверяет `tests/xss-corpus.spec.ts` (10 тестов), блокировку
+прокрутки — тест overlay в `tests/foundation.spec.ts`
+([s12-web-xss.md](../s12-web-xss.md)).
 Production-развёртывание ещё не настроено: при публикации нужны HTTPS,
 SPA fallback, прокси API и тот же профиль заголовков.

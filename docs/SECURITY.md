@@ -16,7 +16,11 @@ HTTP/отсутствующий origin не включает HSTS; proxy headers
 `api/tests/test_web_profile_s12.py`. Профиль HTML shell (CSP без inline и eval,
 HSTS) задан в `preview.headers` файла `web/vite.config.ts` и проверяется
 `web/tests/foundation.spec.ts`; его production-раздача — S14a, полная
-проверка SI-19 ещё открыта.
+проверка SI-19 ещё открыта. Экраны этот CSP не нарушают (S12-WEB-01):
+блокировка прокрутки модальных overlay Radix пишет стили в constructed
+stylesheet (`web/src/lib/style-singleton.ts` вместо `react-style-singleton`),
+а не в `<style>`; враждебные строки metadata, admin-списков и error strings
+остаются текстом — `web/tests/xss-corpus.spec.ts`.
 Срез dependency audit/SBOM: [s12-supply.md](../s12-supply.md) — npm и Python
 без известных advisories на дату снимка, inventory совпадает с lock-файлами.
 Утверждение license policy, GitHub-run и bundled dependencies остаются открыты;
@@ -889,7 +893,7 @@ security mechanism скрытым operational assumption или UI-only запр
 | S12-NL-01 | SSRF, DNS rebinding, redirect, HTTP cleartext, proxy env, response/body limits и upstream auth scoping | До closure X1 production enable запрещён либо risk явно принят |
 | S12-NL-02 | Prompt/data exfiltration, malicious suggestion, HTML/Markdown rendering и сохранение draft | Доказать неизменность fixed outbound body/header allowlist из `API.md`, закрыть renderer allowlist и требовать обычный save/preview/seal path |
 | S12-DOS-01 | Fairness/starvation, slow clients, queue churn, compressed/request bombs, huge cell и cancellation storms | Пороговые измерения S1b/S13 и отсутствие pool/session leak |
-| S12-WEB-01 | CSP (`script-src`, `object-src`, `base-uri`, `frame-ancestors`), HSTS, cookie scope, CORS, cache headers и XSS в metadata/NL/error strings | Browser tests на production header profile без unsafe inline/eval. Частично 2026-10-24: `Cache-Control: no-store` на каждом response API, CORS не включён (ни одного `Access-Control-*`, preflight — `404 not_found`) — `api/tests/test_web_profile_s12.py`; CSP и HSTS профиля HTML shell — `web/tests/foundation.spec.ts`; cookie scope: имя `__Host-sqlplus_session`, точный разбор `Cookie`, два значения — `401` (§5.3) — `api/tests/test_cookie_scope_s12.py`. Открыто: XSS-корпус metadata и error strings в браузере, production-раздача HTML — S14a |
+| S12-WEB-01 | CSP (`script-src`, `object-src`, `base-uri`, `frame-ancestors`), HSTS, cookie scope, CORS, cache headers и XSS в metadata/NL/error strings | Browser tests на production header profile без unsafe inline/eval. Частично 2026-10-24: `Cache-Control: no-store` на каждом response API, CORS не включён (ни одного `Access-Control-*`, preflight — `404 not_found`) — `api/tests/test_web_profile_s12.py`; CSP и HSTS профиля HTML shell — `web/tests/foundation.spec.ts`; cookie scope: имя `__Host-sqlplus_session`, точный разбор `Cookie`, два значения — `401` (§5.3) — `api/tests/test_cookie_scope_s12.py`. 2026-10-25: XSS-корпус metadata, admin-списков и error strings — `web/tests/xss-corpus.spec.ts`; `message_key` только собственный ключ таблицы сообщений; модальные overlay без CSP-нарушения — `web/tests/foundation.spec.ts` ([s12-web-xss.md](../s12-web-xss.md)). Открыто: production-раздача HTML — S14a |
 | S12-AUDIT-01 | Log injection, trace spoofing, journal ACL, retention races, IP/user-agent privacy и operator tampering | Safe structured schema; documented external log trust/retention |
 | S12-SUPPLY-01 | Locked dependencies, advisories, licenses, SBOM completeness, artifact provenance и secret scan | Reproducible clean gate либо release blocked |
 
