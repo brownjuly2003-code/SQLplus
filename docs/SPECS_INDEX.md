@@ -129,6 +129,7 @@
 | SEC-S4B-04 | docs/specs/publication.md | SEC-S4B-04 — несовместимый hash цели не публикуется |
 | SEC-S4B-05 | docs/specs/publication.md | SEC-S4B-05 — same body replay, иной body conflict |
 | SEC-S4B-06 | docs/specs/publication.md | SEC-S4B-06 — прямой UPDATE sealed row даёт SQLSTATE 55000 |
+| SEC-S4B-07 | docs/specs/publication.md | SEC-S4B-07 — link и publish не раскрывают невидимый report |
 | SEC-S6-01 | docs/specs/report-screen.md | SEC-S6-01 — DOM и network без raw PII/secret |
 | SEC-S6-02 | docs/specs/report-screen.md | SEC-S6-02 — sentinel отсутствует в URL после drill Back |
 | SEC-S6-03 | docs/specs/report-screen.md | SEC-S6-03 — снятие can_view очищает stale rows |

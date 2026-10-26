@@ -232,6 +232,12 @@ def test_seal_mapping_names_must_exist_on_published_target(
             (source[0], source[1]),
         ).fetchone()
         assert target is not None
+        # A link names only a target its author sees.
+        conn.execute(
+            "INSERT INTO report_acl (report_id, user_id, can_view) "
+            "VALUES (%s, %s, true)",
+            (target[0], source[1]),
+        )
         revision = conn.execute(
             "INSERT INTO report_revision (report_id, revision_no, "
             "seal_idempotency_key, source_draft_version, sql_text, sql_hash, "

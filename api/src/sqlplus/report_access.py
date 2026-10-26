@@ -44,6 +44,20 @@ _LINKS_SQL = (
 )
 
 
+def sees_report(alias: str) -> str:
+    """SQL condition: an author or admin sees report `alias` as GET report does.
+
+    With can_edit in any state, with can_view once it is published. Only the
+    authoring routes ask, and a viewer never reaches them. Binds `%(user_id)s`
+    and `%(role)s`.
+    """
+    return (
+        f"EXISTS (SELECT 1 FROM report_acl a WHERE a.report_id = {alias}.id "
+        "AND (a.user_id = %(user_id)s OR a.role = %(role)s) AND (a.can_edit OR "
+        f"(a.can_view AND {alias}.published_revision_id IS NOT NULL)))"
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class PublishedView:
     report_id: int

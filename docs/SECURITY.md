@@ -829,6 +829,7 @@ crash-теста красные (строки connection уже версии 2);
 | SEC-S4B-04 | Published source link хранит старый target contract | Publish несовместимую target revision | 409/`conflict` с safe slugs; current publication/events не изменены | SI-02 |
 | SEC-S4B-05 | Первый seal/publish уже committed | Replay key с тем же и затем иным semantic body | Same body: seal 201/—, publish 200/— и тот же event/revision; иной body: 409/`idempotency_conflict` | SI-18 |
 | SEC-S4B-06 | Sealed aggregate и publication event существуют | Попытаться прямой DB UPDATE/DELETE вне HTTP | HTTP n/a; SQLSTATE 55000; rows/history неизменны | SI-18 |
+| SEC-S4B-07 | Author не видит target (нет ACL; `can_view` на unpublished); отдельно неизвестный id; два source с links на report author, один ему невидим | PUT draft с новой целью; seal сохранённой цели после потери права, в том числе с неверным именем параметра; publish несовместимой ревизии | PUT 400/`invalid_request`, как неизвестный id; seal 409/`conflict`, как stale hash, до проверки mapping; publish 409/`conflict` называет только видимый source (ревью 2026-10-24, находка 6) | SI-02 |
 
 ### 7.7 S6a/S6b — report UI и состояния
 
@@ -918,6 +919,7 @@ WorkOrder и `ARCHITECTURE.md` §§9–10.
 |---|---|
 | Tenants | `login`/`slug` и ACL глобальны; connection не tenant. Развёртывание нельзя продавать как tenant-isolated без изменения модели из `ARCHITECTURE.md` §11 |
 | Скрытие slug от author | Author и admin отличают занятый slug: create отвечает `409 conflict`, `GET report` на неизвестный slug — `404 not_found`. Viewer этого не отличает: неизвестный slug — тот же `403 denied`, что закрытый report (SEC-S4A-05) |
+| Защита target от чужих links | Author, который видит target, может сослаться на него; publish несовместимого contract target тогда блокируется, а publisher без доступа к source видит `409` без slug (SEC-S4B-07) |
 | Sensitive report parameters | Все parameters могут попасть в shareable URL. Отчёт с PII/secret input запрещён, пока не появится opaque/server-side state |
 | Per-user target RLS | Author изолирован только target role/connection zone и видит все доступные ей SELECT/functions; viewer ACL не ограничивает author inference |
 | OIDC | Используется local password lifecycle; phishing, password policy и recovery burden остаются у operator/admin |

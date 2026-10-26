@@ -430,6 +430,12 @@ def test_preview_keeps_valid_links_while_capturing_new_columns(
             (int(draft["report_id"]),),
         ).fetchone()
         assert target is not None
+        # A link names only a target its author sees.
+        conn.execute(
+            "INSERT INTO report_acl (report_id, user_id, can_edit) "
+            "VALUES (%s, %s, true)",
+            (target[0], int(draft["updated_by"])),
+        )
     body = _put_body(draft)
     body["columns"] = [
         {

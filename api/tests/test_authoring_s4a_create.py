@@ -743,6 +743,12 @@ def test_save_draft_replaces_children_and_checks_version_and_rights(
             (connection_id, author_id),
         ).fetchone()
         assert target is not None
+        # A link names only a target its author sees.
+        conn.execute(
+            "INSERT INTO report_acl (report_id, user_id, can_edit) "
+            "VALUES (%s, %s, true)",
+            (target[0], author_id),
+        )
     body = _put_body(draft)
     body.update(
         sql_text="SELECT :month AS id\r\n",

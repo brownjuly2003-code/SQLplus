@@ -8,6 +8,7 @@ from psycopg import AsyncConnection
 
 from sqlplus.app import ApiError, access_denied
 from sqlplus.clock import rfc3339
+from sqlplus.report_access import sees_report
 from sqlplus.sessions import Principal
 
 
@@ -141,32 +142,49 @@ async def publish_revision(
 
     outgoing = await (
         await conn.execute(
-            "SELECT target.slug, link.trigger_column FROM revision_link link "
+            "SELECT target.slug, link.trigger_column, "
+            + sees_report("target")
+            + " FROM revision_link link "
             "JOIN report target ON target.id = link.target_report_id "
             "LEFT JOIN report_revision target_revision "
             "ON target_revision.id = target.published_revision_id "
             "AND target_revision.report_id = target.id "
-            "WHERE link.revision_id = %s AND target_revision.param_contract_hash "
+            "WHERE link.revision_id = %(revision_id)s "
+            "AND target_revision.param_contract_hash "
             "IS DISTINCT FROM link.target_param_contract_hash "
             "ORDER BY target.id, link.trigger_column",
-            (revision_id,),
+            {
+                "revision_id": revision_id,
+                "user_id": principal.user_id,
+                "role": principal.role,
+            },
         )
     ).fetchall()
     incoming = await (
         await conn.execute(
-            "SELECT source.slug, link.trigger_column FROM report source "
+            "SELECT source.slug, link.trigger_column, "
+            + sees_report("source")
+            + " FROM report source "
             "JOIN revision_link link ON link.revision_id = source.published_revision_id "
-            "WHERE link.target_report_id = %s "
-            "AND link.target_param_contract_hash IS DISTINCT FROM %s "
+            "WHERE link.target_report_id = %(report_id)s "
+            "AND link.target_param_contract_hash IS DISTINCT FROM %(hash)s "
             "ORDER BY source.id, link.trigger_column",
-            (report_id, candidate[0]),
+            {
+                "report_id": report_id,
+                "hash": candidate[0],
+                "user_id": principal.user_id,
+                "role": principal.role,
+            },
         )
     ).fetchall()
     if outgoing or incoming:
+        # A report the publisher does not see still blocks the publication,
+        # but its slug and trigger column are not named.
         raise PublishCompatibility(
             [
                 {"report_slug": str(slug), "trigger_column": str(trigger)}
-                for slug, trigger in (*outgoing, *incoming)
+                for slug, trigger, seen in (*outgoing, *incoming)
+                if seen
             ]
         )
 

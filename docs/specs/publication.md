@@ -58,12 +58,20 @@ UI SHALL всегда передавать loaded precondition; GET/PUT response
 - **THEN** control даёт HTTP 200; negative даёт HTTP 403 и `error_class=denied`, а не 409 acl.changed; rows равны состоянию после отзыва
 
 ## Requirement: несовместимый target param contract блокирует publish
-Publish target revision, чей `param_contract_hash` не совпадает с published source `revision_link`, SHALL давать HTTP 409 и `error_class=conflict` с safe slugs и SHALL NOT менять current publication (`docs/DATA_MODEL.md` Seal; `docs/API.md` Publish).
+Publish target revision, чей `param_contract_hash` не совпадает с published source `revision_link`, SHALL давать HTTP 409 и `error_class=conflict` с safe slugs и SHALL NOT менять current publication (`docs/DATA_MODEL.md` Seal; `docs/API.md` Publish). Details SHALL называть только reports, которые publisher видит (`can_edit` либо published + `can_view`); невидимый SHALL блокировать publish так же, без slug и trigger column.
 
 ### Scenario: SEC-S4B-04 — несовместимый hash цели не публикуется
 - **GIVEN** published source link хранит старый target contract
 - **WHEN** публикуют несовместимую target revision
 - **THEN** HTTP 409 и `error_class=conflict` с safe slugs; current publication и events не изменены
+
+## Requirement: link называет только цель, которую видит автор
+Автор видит report, как GET report: с `can_edit` в любом состоянии, с `can_view` — опубликованный. `PUT draft` SHALL принимать новую цель link, только если автор её видит; неизвестный id и невидимый report SHALL давать один HTTP 400 `invalid_request`. Цель, уже сохранённая в draft, SHALL оставаться после потери права. Seal SHALL отвечать невидимой цели тем же HTTP 409 `conflict`, что неизвестной или с другим hash, до сравнения mapping с параметрами цели (`docs/API.md` LinkSpec; `docs/SECURITY.md` SEC-S4B-07; ревью 2026-10-24, находка 6).
+
+### Scenario: SEC-S4B-07 — link и publish не раскрывают невидимый report
+- **GIVEN** author без прав на published target, с `can_view` на unpublished target и с `can_edit` на третий; неизвестный id; отдельно два published source с links на report author, из которых author видит один
+- **WHEN** author сохраняет draft с каждой целью, затем теряет право на сохранённую; seal-ит link на цель со stale hash, с неверным именем параметра до и после потери права; публикует несовместимую ревизию своего report
+- **THEN** неизвестный id, невидимая и unpublished цели — один HTTP 400; цель по `can_edit` и сохранённая после потери права — HTTP 200; seal невидимой цели — тот же HTTP 409, что stale hash, а не 400 по имени параметра, и revision не создана; publish — HTTP 409 со slug только видимого source, без обоих — пустой список; публикация не изменена
 
 ## Requirement: Idempotency-Key replay без второго события
 Повтор seal/publish с тем же scoped `Idempotency-Key` и тем же semantic body SHALL возвращать тот же revision/event. Иной body с тем же key SHALL давать HTTP 409 и `error_class=idempotency_conflict` (`docs/API.md` Seal/Publish; `docs/DATA_MODEL.md` seal_idempotency_key).

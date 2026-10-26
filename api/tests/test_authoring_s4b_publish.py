@@ -250,9 +250,10 @@ def test_publish_blocks_stale_outgoing_and_incoming_links(
             "INSERT INTO report_draft (report_id, updated_by) VALUES (%s, %s)",
             (source_id, owner_id),
         )
+        # The publisher sees the source: a conflict names only such reports.
         conn.execute(
-            "INSERT INTO report_acl (report_id, user_id, can_publish) "
-            "VALUES (%s, %s, true)",
+            "INSERT INTO report_acl (report_id, user_id, can_view, can_publish) "
+            "VALUES (%s, %s, true, true)",
             (source_id, owner_id),
         )
         source_r1 = _insert_revision(

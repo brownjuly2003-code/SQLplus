@@ -13,6 +13,7 @@ from sqlplus.app import ApiError, access_denied, api_error
 from sqlplus.clock import rfc3339
 from sqlplus.jcs import sha256_hex
 from sqlplus.presentation import validate_presentation
+from sqlplus.report_access import sees_report
 from sqlplus.report_drafts import editable_draft
 from sqlplus.sessions import Principal
 from sqlplus.sqlcheck import validate_sql
@@ -110,7 +111,9 @@ def _validate_draft(draft: dict[str, Any]) -> tuple[str, str, str]:
     )
 
 
-async def _validate_links(conn: AsyncConnection[Any], draft: dict[str, Any]) -> None:
+async def _validate_links(
+    conn: AsyncConnection[Any], draft: dict[str, Any], principal: Principal
+) -> None:
     columns = {item["name"]: item for item in draft["columns"]}
     for link in draft["links"]:
         trigger = columns.get(link["trigger_column"])
@@ -129,14 +132,20 @@ async def _validate_links(conn: AsyncConnection[Any], draft: dict[str, Any]) -> 
             )
         ):
             raise api_error(400)
+        # A target the sealer does not see is refused as an unknown or stale
+        # one, before its parameter names are compared.
         target = await (
             await conn.execute(
                 "SELECT rr.param_contract_hash, ARRAY("
                 "SELECT rp.name FROM revision_parameter rp WHERE rp.revision_id = rr.id"
                 ") FROM report r "
                 "JOIN report_revision rr ON rr.id = r.published_revision_id "
-                "WHERE r.id = %s",
-                (int(link["target_report_id"]),),
+                "WHERE r.id = %(target)s AND " + sees_report("r"),
+                {
+                    "target": int(link["target_report_id"]),
+                    "user_id": principal.user_id,
+                    "role": principal.role,
+                },
             )
         ).fetchone()
         if target is None or target[0] != link["target_param_contract_hash"]:
@@ -336,7 +345,7 @@ async def seal_draft(
         raise ApiError(409, "conflict", "Конфликт", "resource.conflict")
     draft = await editable_draft(conn, slug, principal)
     bind_sql, sql_hash, param_hash = _validate_draft(draft)
-    await _validate_links(conn, draft)
+    await _validate_links(conn, draft, principal)
     revision_no = await (
         await conn.execute(
             "SELECT COALESCE(max(revision_no), 0) + 1 FROM report_revision "

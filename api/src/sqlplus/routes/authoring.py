@@ -58,6 +58,7 @@ from sqlplus.presentation import (
     Visualization,
     validate_presentation,
 )
+from sqlplus.report_access import sees_report
 from sqlplus.report_diff import revision_diff
 from sqlplus.report_drafts import editable_draft
 from sqlplus.report_preview import PreviewAliasRejected, PreviewCapture
@@ -726,6 +727,27 @@ async def put_draft(
                     "schema_fingerprint = NULL WHERE report_id = %s",
                     (report_id,),
                 )
+            # A new link target is one the editor sees; an unknown id gets the
+            # same 400. A target already saved in the draft stays, so a lost
+            # right does not block every save.
+            added = sorted(
+                {int(item.target_report_id) for item in body.links}
+                - {int(item["target_report_id"]) for item in old["links"]}
+            )
+            if added:
+                seen = await (
+                    await conn.execute(
+                        "SELECT count(*) FROM report r WHERE r.id = ANY(%(ids)s) "
+                        "AND " + sees_report("r"),
+                        {
+                            "ids": added,
+                            "user_id": principal.user_id,
+                            "role": principal.role,
+                        },
+                    )
+                ).fetchone()
+                if seen is None or seen[0] != len(added):
+                    raise api_error(400)
             await conn.execute(
                 "DELETE FROM draft_link WHERE draft_id = %s", (report_id,)
             )

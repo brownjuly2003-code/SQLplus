@@ -397,7 +397,7 @@ Git import использует ту же seal-проверку и атомар�
 |---|---|---:|---|
 | `link_id` | id | response | `draft_link.id` или `revision_link.id`; в PUT отсутствует |
 | `trigger_column` | string | да | Source column с `visible=true`, `is_link_trigger=true` и `sensitivity=none` |
-| `target_report_id` | id | да | Существующий report |
+| `target_report_id` | id | да | Report, который автор видит, как GET report: `can_edit` либо published + `can_view` |
 | `target_param_contract_hash` | sha256 | да | Published target hash на момент seal |
 | `mapping` | `object<string,string>` | да | Target parameter name → существующая source column с `visible=true` и `sensitivity=none`; object непустой |
 | `label` | string | да | Непустой label до 256 characters |
@@ -412,6 +412,14 @@ draft, а seal повторяет проверку перед созданием
 изменения draft или создания revision. В v1 links используют только visible
 projection: скрытых transport columns нет. Скрыть используемую колонку можно
 только вместе с удалением соответствующей связи в том же full replacement.
+
+Новую цель link — id, которого нет среди links сохранённого draft, —
+`PUT draft` принимает, только если автор видит этот report; неизвестный id
+и невидимый report дают один `400 invalid_request`. Цель, уже сохранённая в
+draft, остаётся и после потери права на неё: иначе отзыв ACL блокировал бы
+любое сохранение. Seal отвечает невидимой цели тем же `409 conflict`, что
+неизвестной, неопубликованной или с другим hash, до сравнения mapping с
+параметрами цели (ревью 2026-10-24, находка 6).
 
 ### Report card, draft и revision
 
@@ -916,7 +924,9 @@ Seal требует successful preview после последнего shape cha
 соответствие placeholders/parameters, unique aliases, полный sort contract и
 valid links. Publish проверяет входящие и исходящие immutable link hashes под
 ordered report locks; несовместимость возвращает `409 conflict` со списком
-безопасных source/target slugs в `details` и ничего не меняет.
+source/target slugs в `details` и ничего не меняет. Список называет только
+reports, которые видит publisher: невидимый блокирует publish так же, но его
+slug и trigger column не названы, и список может быть пустым.
 
 ## Admin
 
