@@ -721,10 +721,14 @@ connection/user limits подмешиваются в `run.budget` для ауд�
 
 Pool reset — `DISCARD ALL` в reset callback `psycopg_pool` при каждом
 возврате соединения. `ROLLBACK` снимает только transaction-local состояние:
-session advisory locks, соединения `dblink`, prepared statements и session
-settings, оставленные run через target-side wrapper, иначе достались бы
-следующему lease. Ошибка reset закрывает соединение, а не возвращает его в
-pool (S12-TARGET-02). Target connections не готовят statements автоматически
+session advisory locks, prepared statements и session settings, оставленные
+run через target-side wrapper, иначе достались бы следующему lease. Соединения
+`dblink` (named и unnamed) и кэш соединений `postgres_fdw` — память backend
+этих extensions, `DISCARD ALL` их не закрывает: на PostgreSQL 16 они
+переживают reset и отвечают следующему lease той же session до
+`POOL_MAX_LIFETIME_S` (residual — `SECURITY.md`, срез S12-TARGET-02). Ошибка
+reset закрывает соединение, а не возвращает его в pool (S12-TARGET-02).
+Target connections не готовят statements автоматически
 (`prepare_threshold=None`): psycopg замечает `DISCARD` только при первом
 выполнении его текста, и statement, подготовленный позже, reset удалил бы на
 сервере без ведома psycopg — следующее выполнение упало бы с

@@ -69,8 +69,25 @@ session state пула, residual author risk wrappers остаётся.
 | Denied function внутри SQL-текста `query_to_xml*`, `cursor_to_xml*`, `ts_stat`, `ts_rewrite` | Эти built-ins в deny-list (`EXEC_PIPELINE.md` §3.2) | 28 комбинаций на четырёх уровнях, 3 false-reject controls |
 | Session advisory lock переживает ROLLBACK и остаётся в pool | AST-отказ; `DISCARD ALL` при возврате в pool | Preview на PostgreSQL 16: 422, lock не взят |
 | `pg_terminate_backend` сессии той же target role | AST-отказ | Preview на PostgreSQL 16: 422, сессия жива |
-| Target-side wrapper оставляет session state следующему lease | `DISCARD ALL` в reset callback pool | 7 preview на одном backend pid, lock снят после каждого |
+| Target-side wrapper оставляет session state следующему lease | `DISCARD ALL` в reset callback pool: advisory locks, prepared statements, settings; соединения `dblink` и `postgres_fdw` он не закрывает — residual ниже | 7 preview на одном backend pid, lock снят после каждого |
 | Reset удаляет на сервере statement, который psycopg считает prepared | Target connections без автоматических prepared statements (S12-TARGET-04) | 12 leases без транзакции: один connect, один backend pid, `pg_prepared_statements` пуст |
+
+Residual (находка 3 ревью 2026-10-24, проба на PostgreSQL 16.15 —
+2026-10-26). Соединения `dblink` и кэш соединений `postgres_fdw` хранит
+память backend этих extensions, и `DISCARD ALL` их не закрывает. Проба на
+одной session открыла named и unnamed соединение `dblink` и соединение
+`postgres_fdw`. После `DISCARD ALL` advisory lock снят, а все три удалённых
+backend на месте. `dblink_get_connections()` и
+`postgres_fdw_get_connections()` их показывают, оба соединения `dblink`
+отвечают на запрос. Закрывают их только `dblink_disconnect()` и
+`postgres_fdw_disconnect_all()`. Прямой вызов `dblink*` отклоняет AST
+(`EXEC_PIPELINE.md` §3.2). Поэтому соединение `dblink`, открытое
+target-side wrapper, следующий lease той же pooled session может
+использовать только через wrapper; живёт оно до `POOL_MAX_LIFETIME_S`.
+Кэш `postgres_fdw` разделён по user mapping, а все leases pool идут под
+одной target role: следующий lease получает соединение того же user
+mapping, которое открыл бы сам. Контроль — grant audit и права target role: какие wrappers и
+extensions ей доступны.
 
 Срез S12-TARGET-01 — `api/tests/test_target_tls_s12.py`: удалённый target
 (не `localhost`, не loopback IP и не каталог Unix socket) сохраняется и
@@ -856,7 +873,7 @@ crash-теста красные (строки connection уже версии 2);
 | ID | Предусловие | Действие | Ожидаемый HTTP status + `error_class` | Покрывает |
 |---|---|---|---|---|
 | SEC-S10-01 | Active author session с valid CSRF | Вызвать каждый `/api/v1/admin/*` class и direct UI route | API 403/`denied`; UI не показывает data/menu; handler side effects отсутствуют | SI-02 |
-| SEC-S10-02 | Author знает чужой trace; admin и owner — controls | Читать status и общий journal | Чужой trace 403/`denied`; owner/admin 200/—; admin journal author 403/`denied` | SI-18 |
+| SEC-S10-02 | Author знает чужой trace; admin и owner — controls | Читать status и общий journal | Чужой trace 404/`not_found`, как неизвестный; owner/admin 200/—; admin journal author 403/`denied` | SI-18 |
 | SEC-S10-03 | Есть running run, old terminal run, expired/active sessions и immutable history | Purge без CSRF, затем valid dry-run/run | Без CSRF 403/`csrf`; valid 200/—; удалены только eligible terminal/expired rows, history/running сохранены | SI-12, SI-18 |
 | SEC-S10-04 | Secret/auth sentinels уже сохранены | Просмотреть все admin list/detail/journal responses и logs | 200/—; только configured booleans и safe grant metadata, ни одного secret/envelope/env sentinel | SI-14, SI-17 |
 | SEC-S10-05 | Extension disabled либо upstream отсутствует | Вызвать ext route, затем catalog/health/core run | Ext 503/`extension_unavailable`; core controls 200/—; readiness не зависит от extension | SI-20 |

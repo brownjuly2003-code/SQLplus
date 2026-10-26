@@ -737,8 +737,10 @@ class TargetPoolRegistry:
             conn.prepare_threshold = None
 
         async def reset(conn: AsyncConnection[Any]) -> None:
-            # ROLLBACK keeps session state: advisory locks, dblink links and
-            # prepared statements of a run must not reach the next lease.
+            # ROLLBACK keeps session state: advisory locks, prepared statements
+            # and settings of a run must not reach the next lease. Connections
+            # of dblink and postgres_fdw outlive DISCARD ALL too: only their own
+            # disconnect functions close them (docs/SECURITY.md, S12-TARGET-02).
             await conn.execute("DISCARD ALL")
 
         pool = _TargetPool(

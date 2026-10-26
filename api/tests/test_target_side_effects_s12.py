@@ -7,7 +7,9 @@ dblink connections, prepared statements) and effects on other sessions
 SQL text (`query_to_xml`, `ts_stat`, ...) would reach every denied function
 from inside a string literal, so they are denied themselves; a target-side
 wrapper function stays possible (EXEC_PIPELINE.md §3.2), and the pool drops
-its session state with `DISCARD ALL` before the connection is reused.
+its session state with `DISCARD ALL` before the connection is reused. The
+connections of dblink and postgres_fdw are not part of it: DISCARD ALL leaves
+them open (docs/SECURITY.md, residual of S12-TARGET-02).
 
 S12-TARGET-04: psycopg notices a DISCARD only the first time it runs that
 text, so target connections never prepare statements automatically.

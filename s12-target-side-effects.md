@@ -70,8 +70,12 @@ statements.
   его не видит. Pool reset ограничивает последствия текущим run, но не
   предотвращает `pg_terminate_backend` или `dblink_exec` из wrapper. Это
   residual author risk: контроль — grant audit и права target role.
-- Не проверялись: `dblink` и FDW (в тестовой Northwind не установлены),
-  SECURITY DEFINER/`search_path` у функций цели, PostgreSQL 17/18.
+- Соединения `dblink` и кэш `postgres_fdw` reset не закрывает: проба
+  2026-10-26 на PostgreSQL 16.15 (находка 3 ревью 2026-10-24) —
+  [s12-review-docs.md](s12-review-docs.md). `EXEC_PIPELINE.md` §7.1 и
+  комментарий reset в `targets.py` до 2026-10-26 утверждали обратное.
+- Не проверялись: SECURITY DEFINER/`search_path` у функций цели,
+  PostgreSQL 17/18.
 - Весь браузерный набор на iMac (дерево этого среза, 15,5 мин): 303 passed,
   1 failed — `report-export.spec.ts:445` (S9b), axe `color-contrast` 4.31
   у кнопки диалога экспорта после смены темы. Отдельно тот же тест
