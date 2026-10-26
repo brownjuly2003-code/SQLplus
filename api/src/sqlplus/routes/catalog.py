@@ -388,6 +388,11 @@ async def get_report(
             )
         ).fetchone()
         if row is None:
+            # A viewer learns nothing of a slug it may not open: unknown is the
+            # refusal of unpublished and of no can_view, as on run. An author
+            # learns that a slug is taken from create anyway.
+            if principal.role == "viewer":
+                raise access_denied()
             raise api_error(404)
         published = row[7] is not None
         allowed = published and bool(row[9])

@@ -110,7 +110,8 @@ def _exchange(db_url: str, client: TestClient) -> dict[str, Any]:
         "run status": 200,
         "export": 200,
         "run without csrf": 403,
-        "unknown report": 404,
+        # A viewer cannot tell an unknown slug from a report it may not open.
+        "unknown report": 403,
         "admin list as viewer": 403,
         "preflight": 404,
         "admin login": 200,

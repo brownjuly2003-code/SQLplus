@@ -817,6 +817,7 @@ crash-теста красные (строки connection уже версии 2);
 | SEC-S4A-02 | Два editors прочитали одну `version` | Выполнить два PUT с одинаковой expected version | Один 200/—, второй 409/`conflict`; проигравшее body ничего не меняет | SI-02 |
 | SEC-S4A-03 | Table-driven source column: `sensitivity=pii`, `secret` либо `visible=false` | Использовать колонку как trigger или source mapping и сохранить; отдельно повторить validation на seal | 400/`invalid_request`; draft/link/revision не изменены; положительный контроль visible=true/sensitivity=none проходит | SI-08 |
 | SEC-S4A-04 | Table-driven отсутствие `can_edit` или connection `can_use`; валидные role/CSRF | Выполнить save и preview | Оба controls 200/—; каждый negative 403/`denied`; target на negative не вызывается | SI-02 |
+| SEC-S4A-05 | Viewer; неизвестный slug, unpublished report и published report без `can_view`; второй author без прав | `GET /api/v1/reports/{slug}` | Viewer: все три 403/`denied`, конверт одинаков, кроме `trace_id`; author: чужой report 403/`denied`, неизвестный slug 404/`not_found` (ревью 2026-10-24, находка 7) | SI-02 |
 
 ### 7.6 S4b — seal, publish, ACL и history
 
@@ -916,6 +917,7 @@ WorkOrder и `ARCHITECTURE.md` §§9–10.
 | Нет в v1 | Следствие безопасности |
 |---|---|
 | Tenants | `login`/`slug` и ACL глобальны; connection не tenant. Развёртывание нельзя продавать как tenant-isolated без изменения модели из `ARCHITECTURE.md` §11 |
+| Скрытие slug от author | Author и admin отличают занятый slug: create отвечает `409 conflict`, `GET report` на неизвестный slug — `404 not_found`. Viewer этого не отличает: неизвестный slug — тот же `403 denied`, что закрытый report (SEC-S4A-05) |
 | Sensitive report parameters | Все parameters могут попасть в shareable URL. Отчёт с PII/secret input запрещён, пока не появится opaque/server-side state |
 | Per-user target RLS | Author изолирован только target role/connection zone и видит все доступные ей SELECT/functions; viewer ACL не ограничивает author inference |
 | OIDC | Используется local password lifecycle; phishing, password policy и recovery burden остаются у operator/admin |

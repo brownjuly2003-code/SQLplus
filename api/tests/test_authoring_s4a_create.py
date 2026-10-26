@@ -358,9 +358,19 @@ def test_report_view_guards_draft_and_projects_published_revision(
     denied = client.get("/api/v1/reports/metadata")
     assert denied.status_code == 403
     assert denied.json()["error_class"] == "denied"
+    # An author learns that a slug is taken from create anyway.
     assert client.get("/api/v1/reports/missing").status_code == 404
     _login(client, "s4a-view-viewer")
-    assert client.get("/api/v1/reports/metadata").status_code == 403
+    unpublished = client.get("/api/v1/reports/metadata")
+    assert unpublished.status_code == 403
+    # Review 2026-10-24, finding 7: a viewer cannot tell an unknown slug from
+    # a report it may not open, the same as on run.
+    missing = client.get("/api/v1/reports/missing")
+    assert missing.status_code == 403
+    assert {**missing.json(), "trace_id": None} == {
+        **unpublished.json(),
+        "trace_id": None,
+    }
 
     with psycopg.connect(db_url) as conn:
         revision = conn.execute(
@@ -410,6 +420,14 @@ def test_report_view_guards_draft_and_projects_published_revision(
             "UPDATE report SET published_revision_id = %s WHERE id = %s",
             (revision_id, report_id),
         )
+
+    # Published without can_view: the same refusal as an unknown slug.
+    no_view = client.get("/api/v1/reports/metadata")
+    assert {**no_view.json(), "trace_id": None} == {
+        **missing.json(),
+        "trace_id": None,
+    }
+    with psycopg.connect(db_url) as conn:
         conn.execute(
             "INSERT INTO report_acl (report_id, user_id, can_view) "
             "VALUES (%s, %s, true)",

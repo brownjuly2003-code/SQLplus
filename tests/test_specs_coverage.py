@@ -235,7 +235,7 @@ def test_universe_counts_from_contracts(
     assert len(real_universe["UX"]) == 8
     assert len(real_universe["UI"]) == 9
     assert len(real_universe["M"]) == 7
-    assert len(real_universe["SEC"]) == 69
+    assert len(real_universe["SEC"]) == 70
     assert len(real_universe["SI"]) == 21
     assert real_universe["UX"] == {f"UX-{n}" for n in range(1, 9)}
     assert real_universe["UI"] == {f"UI-{n}" for n in range(1, 10)}

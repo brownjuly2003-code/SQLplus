@@ -26,6 +26,14 @@ SHALL продолжать тот же порядок без пропусков 
 - **WHEN** открывают catalog list и прямой draft endpoint
 - **THEN** catalog даёт HTTP 200 без draft item; direct draft даёт HTTP 403 и `error_class=denied`; SQL/metadata draft не раскрыты
 
+## Requirement: viewer не отличает неизвестный slug от закрытого report
+`GET /api/v1/reports/{slug}` SHALL отвечать viewer одним и тем же HTTP 403 `denied` на неизвестный slug, unpublished report и published report без `can_view`, как run (`docs/specs/execution.md`). Author и admin SHALL получать на неизвестный slug HTTP 404 `not_found`: занятый slug author узнаёт и по `409 conflict` create, admin видит весь каталог (`docs/API.md` Catalog; `docs/SECURITY.md` SEC-S4A-05; ревью 2026-10-24, находка 7).
+
+### Scenario: SEC-S4A-05 — slug не раскрывается viewer
+- **GIVEN** report owner, второй author без прав, viewer без `can_view`; report сначала unpublished, затем published
+- **WHEN** второй author и viewer запрашивают report и неизвестный slug; viewer — ещё и published report без `can_view`
+- **THEN** viewer на все три получает HTTP 403 `denied` с одинаковым конвертом, кроме `trace_id`; второй author — 403 `denied` на report и 404 `not_found` на неизвестный slug
+
 ## Requirement: каталог сохраняет фильтры и пагинацию в URL
 Каталог SHALL использовать ACL-filtered `GET /api/v1/reports` для folder/status/search и opaque cursor. Search SHALL обновляться с debounce; изменение любого filter SHALL удалять cursor. «Показать ещё» SHALL дополнять список без дублей. Папки SHALL собираться из всех страниц доступного каталога, включая папки за пределами первой страницы; target connection SHALL NOT открываться (`docs/SCREENS.md` §4; `plan.md` S5b).
 

@@ -946,7 +946,9 @@ Disabled direct API call остаётся `503 extension_unavailable` с
   inline session/action error; API `403 denied` у route loader ведёт сюда.
 - Not Found page: catch-all path и `route.not_found`, buttons «В каталог» и
   «Назад». Malformed `$slug`/ID, настоящий API 404 и disabled `/ask` используют
-  один вид; причина disabled не раскрывается через browser route.
+  один вид; причина disabled не раскрывается через browser route. На
+  неизвестный slug отчёта API отвечает viewer `403 denied`, как на закрытый
+  report (`docs/specs/catalog.md`), поэтому viewer видит Forbidden page.
 - Обе pages сохраняют global theme и skip-link, ставят focus на `h1`, не
   вызывают resource API после terminal loader result и не считаются отдельными
   product screens.

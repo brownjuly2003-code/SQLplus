@@ -567,7 +567,7 @@ Catalog invariant: viewer получает только reports с непуст�
 |---|---|---|---|---|
 | `GET /api/v1/reports` | session → row ACL; list folders/search/status | Query выше | `200 Page<ReportCard>` | `invalid_request`, `unauthenticated`, `service_unavailable` |
 | `POST /api/v1/reports` | session → CSRF → role author/admin → connection ACL | `CreateReportRequest` | `201 ReportDraft`, `Location: /api/v1/reports/{slug}/draft` | `invalid_request`, `unauthenticated`, `csrf`, `denied`, `not_found`, `conflict`, `service_unavailable` |
-| `GET /api/v1/reports/{slug}` | session → role any → report ACL; viewer требует published + can_view, editor может читать draft metadata по can_edit | Path `slug`; без query/body | `200 ReportView`; current published revision либо null | `unauthenticated`, `denied`, `not_found`, `service_unavailable` |
+| `GET /api/v1/reports/{slug}` | session → role any → report ACL; viewer требует published + can_view, editor может читать draft metadata по can_edit; неизвестный slug: viewer — `denied`, как закрытый report, author/admin — `not_found` | Path `slug`; без query/body | `200 ReportView`; current published revision либо null | `unauthenticated`, `denied`, `not_found`, `service_unavailable` |
 
 Для list и `GET report` status вычисляется одинаково: непустой
 `published_revision_id` → `published`; иначе наличие retire event → `retired`,

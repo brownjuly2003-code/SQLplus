@@ -122,6 +122,7 @@
 | SEC-S4A-02 | docs/specs/authoring.md | SEC-S4A-02 — второй PUT той же version даёт 409 |
 | SEC-S4A-03 | docs/specs/authoring.md | SEC-S4A-03 / SI-08 — sensitive column не сохраняется как trigger |
 | SEC-S4A-04 | docs/specs/authoring.md | SEC-S4A-04 — без can_edit или can_use save/preview 403 |
+| SEC-S4A-05 | docs/specs/catalog.md | SEC-S4A-05 — slug не раскрывается viewer |
 | SEC-S4B-01 | docs/specs/publication.md | SEC-S4B-01 — can_edit без can_publish не публикует |
 | SEC-S4B-02 | docs/specs/publication.md | SEC-S4B-02 — table-driven admin не обходит applicable ACL |
 | SEC-S4B-03 | docs/specs/publication.md | SEC-S4B-03 — удаление последнего manager даёт 409 |

@@ -405,6 +405,12 @@ test('403, API denied, malformed slug and 404 have a focused result page', async
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     'Страница не найдена',
   )
+  // A viewer cannot tell an unknown slug from a draft it may not open.
+  await page.goto('/r/s12_missing_report')
+  await expect(page).toHaveURL('/403')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'Недостаточно прав',
+  )
   await page.goto('/unknown-page')
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     'Страница не найдена',

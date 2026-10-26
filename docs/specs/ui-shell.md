@@ -37,7 +37,7 @@ API data responses SHALL задавать `Content-Security-Policy: default-src 
 ### Scenario: S12-WEB-01 — no-store на каждом классе ответа
 - **GIVEN** viewer с правом export на published report и admin
 - **WHEN** запрашивают me без session, неверный и верный login viewer, me, csrf, каталог, report, run, его status, export, run без CSRF, неизвестный report, admin-список от имени viewer, preflight, login admin, шесть admin- и author-списков, `/health/live` и `/health/ready`; отдельно без database — health, 404, 500 и NDJSON
-- **THEN** успешные запросы — HTTP 200 (run — NDJSON, export — CSV); me без session и неверный login — 401; run без CSRF — 403 `csrf`; admin-список от имени viewer — 403 `denied`; неизвестный report и preflight — 404; у каждого response `Cache-Control: no-store`
+- **THEN** успешные запросы — HTTP 200 (run — NDJSON, export — CSV); me без session и неверный login — 401; run без CSRF — 403 `csrf`; admin-список от имени viewer — 403 `denied`; неизвестный report от имени viewer — 403 `denied`, как закрытый (`docs/specs/catalog.md`); preflight — 404; у каждого response `Cache-Control: no-store`
 
 ### Scenario: S12-WEB-01 — чужой Origin не получает разрешения
 - **GIVEN** каждый запрос предыдущего scenario с `Origin: https://evil.example`; preflight с `Access-Control-Request-Method: POST` и `Access-Control-Request-Headers: content-type, x-csrf-token`
