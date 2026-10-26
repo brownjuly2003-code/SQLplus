@@ -224,7 +224,7 @@ target. Snapshot между requests не удерживается; `complete` �
 | POST | /api/v1/reports/{slug}/run | can_view + published | 200 | 400 invalid_request, 400 invalid_parameter, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 schema_drift, 422 sql_rejected, 422 byte_cap, 502 driver, 503 connection, 503 queue_timeout, 503 service_unavailable, 504 timeout |
 | POST | /api/v1/reports/{slug}/drill | can_view source/target + published | 200 | 400 invalid_request, 400 invalid_parameter, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 schema_drift, 422 sql_rejected, 422 byte_cap, 502 driver, 503 connection, 503 queue_timeout, 503 service_unavailable, 504 timeout |
 | POST | /api/v1/reports/{slug}/export | can_view + can_export + export_allowed | 200 | 400 invalid_request, 400 invalid_parameter, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 schema_drift, 422 sql_rejected, 422 byte_cap, 502 driver, 503 connection, 503 queue_timeout, 503 service_unavailable, 504 timeout |
-| GET | /api/v1/runs/{trace_id} | run owner/admin; чужой trace — 404, как неизвестный | 200 | 401 unauthenticated, 403 denied, 404 not_found, 503 service_unavailable |
+| GET | /api/v1/runs/{trace_id} | run owner/admin; чужой trace — 404, как неизвестный | 200 | 400 invalid_request, 401 unauthenticated, 404 not_found, 503 service_unavailable |
 | GET | /api/v1/admin/users | admin | 200 | 400 invalid_request, 401 unauthenticated, 403 denied, 503 service_unavailable |
 | POST | /api/v1/admin/users | admin + CSRF | 201 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 409 conflict, 503 service_unavailable |
 | PATCH | /api/v1/admin/users/{user_id} | admin + CSRF | 200 | 400 invalid_request, 401 unauthenticated, 403 csrf, 403 denied, 404 not_found, 409 conflict, 503 service_unavailable |
@@ -773,7 +773,7 @@ cancelled и aborted. Только creator этого run или role admin мо
 |---|---|---|---|---|
 | `POST /api/v1/reports/{slug}/run` | session → CSRF → role any → `can_view` + current published revision | `RunRequest` | `200` NDJSON, run `kind=view` | `invalid_request`, `invalid_parameter`, `unauthenticated`, `csrf`, `denied`, `not_found`, `schema_drift`, `sql_rejected`, `byte_cap`, `driver`, `connection`, `queue_timeout`, `service_unavailable`, `timeout` |
 | `POST /api/v1/reports/{slug}/drill` | session → CSRF → role any → source/target `can_view` + immutable published link | `DrillRequest` | `200` NDJSON target result, run `kind=drill` | Те же classes, что у run; broken/publication/hash link даёт `denied` |
-| `GET /api/v1/runs/{trace_id}` | session → owner-or-admin check: чужой trace — `not_found`, как неизвестный | Path UUID; без query/body | `200 RunStatus` | `unauthenticated`, `denied`, `not_found`, `service_unavailable` |
+| `GET /api/v1/runs/{trace_id}` | session → owner-or-admin check: чужой trace — `not_found`, как неизвестный | Path UUID; без query/body | `200 RunStatus` | `invalid_request` на query string, `unauthenticated`, `not_found`, `service_unavailable` |
 
 View/drill/preview применяют одну disclosure policy: `secret` всегда `***`,
 `pii` — `***` без `can_view_pii`; masking выполняется server-side до cell/byte

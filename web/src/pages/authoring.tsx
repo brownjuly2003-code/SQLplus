@@ -245,6 +245,27 @@ const tabs: [AuthorTab, string][] = [
   ['links', 'Связи'],
   ['acl', 'Права доступа'],
 ]
+// Safe slugs of a publish 409, null for another error. The 409 names only
+// reports the publisher sees (review 2026-10-24, finding 6): it may name none.
+function incompatibleSlugs(error: unknown): string[] | null {
+  if (
+    !(error instanceof ApiError) ||
+    error.envelope.details.message_key !== 'publication.incompatible_contract'
+  )
+    return null
+  const links = error.envelope.details.links
+  return Array.isArray(links)
+    ? links.flatMap((link) =>
+        link &&
+        typeof link === 'object' &&
+        'report_slug' in link &&
+        typeof link.report_slug === 'string' &&
+        /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(link.report_slug)
+          ? [link.report_slug]
+          : [],
+      )
+    : []
+}
 function replacement(
   draft: EditorDraft,
   sql: string,
@@ -907,6 +928,7 @@ export function AuthorEditorPage({
     return () => window.removeEventListener('keydown', key)
   }, [dialog])
   const active = search.tab ?? 'design'
+  const incompatible = incompatibleSlugs(error)
   if (notFound) return <ResultPage />
   return (
     <section className="author-page space-y-5">
@@ -1055,23 +1077,22 @@ export function AuthorEditorPage({
         {announcement}
         {dirty ? ' · Есть несохранённые изменения' : ' · Изменения сохранены'}
       </div>
-      {error !== null && <StatusMessage error={error} />}
-      {error instanceof ApiError &&
-        error.envelope.details.message_key ===
-          'publication.incompatible_contract' &&
-        Array.isArray(error.envelope.details.links) && (
-          <ul aria-label="Отчёты с несовместимыми контрактами">
-            {error.envelope.details.links.flatMap((link, index) =>
-              link &&
-              typeof link === 'object' &&
-              'report_slug' in link &&
-              typeof link.report_slug === 'string' &&
-              /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(link.report_slug)
-                ? [<li key={index}>{link.report_slug}</li>]
-                : [],
-            )}
-          </ul>
-        )}
+      {error !== null && (
+        <StatusMessage
+          error={
+            incompatible?.length === 0
+              ? new FormError('publication.incompatible_contract_hidden')
+              : error
+          }
+        />
+      )}
+      {incompatible !== null && incompatible.length > 0 && (
+        <ul aria-label="Отчёты с несовместимыми контрактами">
+          {incompatible.map((slug, index) => (
+            <li key={index}>{slug}</li>
+          ))}
+        </ul>
+      )}
       {conflicted && (
         <div className="space-y-2">
           <p role="alert" data-message-key={conflictKey}>

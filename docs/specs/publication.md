@@ -91,7 +91,9 @@ SHALL использовать тот же key/body. Новое подтверж
 номер published revision и draft version, объявлять ревизию через aria-live и
 возвращать фокус к действию. Published SHALL иметь ссылку `/r/$slug`.
 `publication.incompatible_contract` SHALL показывать safe slugs из details
-как текст; отказ SHALL NOT менять публикацию.
+как текст; без видимых slugs SHALL показывать
+`publication.incompatible_contract_hidden` без списка (ревью 2026-10-24,
+находка 6); отказ SHALL NOT менять публикацию.
 Если свежее чтение перед Retire не содержит published_revision_id, UI SHALL обновить строку статуса, не открывать подтверждение и не отправлять POST, объявить «Опубликованной ревизии нет: отчёт уже снят с публикации.» и вернуть фокус к Seal; отсутствие revision_id при подтверждении Publish/Retire SHALL закрыть диалог без POST и объявить причину.
 
 ### Scenario: S7a4 — публикация и снятие через редактор
@@ -103,6 +105,11 @@ SHALL использовать тот же key/body. Новое подтверж
 - **GIVEN** editor показывает published report, который другая сессия уже сняла с публикации
 - **WHEN** author выбирает ещё включённый Retire в устаревшем меню
 - **THEN** свежее чтение показывает retired без published revision; подтверждение не открывается, POST retire не отправляется; aria-live объявляет отсутствие публикации, фокус возвращается к Seal
+
+### Scenario: S7a4 — 409 publish без видимых отчётов
+- **GIVEN** author подтверждает Publish sealed revision; связанные отчёты несовместимы
+- **WHEN** `409` называет пустой список, затем видимый и небезопасный slug
+- **THEN** пустой список даёт `publication.incompatible_contract_hidden` без списка; второй ответ — `publication.incompatible_contract` и только безопасный slug текстом; статус остаётся draft
 
 ## Requirement: история ревизий и откат через UI не меняют публикацию
 Экран `/authoring/$slug/history` SHALL показывать ревизии отчёта от новой к

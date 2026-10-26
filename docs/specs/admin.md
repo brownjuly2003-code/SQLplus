@@ -78,12 +78,12 @@ connection test и grant audit; credential вводится только для 
   доступен с клавиатуры и на 390 px без горизонтальной прокрутки страницы
 
 ## Requirement: чужой run status скрыт, журнал только admin
-`GET /runs/{trace_id}` SHALL быть доступен owner и admin. Общий journal SHALL быть только admin. Чужой trace для author SHALL давать HTTP 403 и `error_class=denied` (`docs/SECURITY.md` SI-18; `docs/API.md` Runs).
+`GET /runs/{trace_id}` SHALL быть доступен owner и admin. Общий journal SHALL быть только admin. Чужой trace для author SHALL давать HTTP 404 и `error_class=not_found`, как неизвестный (`docs/SECURITY.md` SI-18; `docs/API.md` Runs).
 
-### Scenario: SEC-S10-02 — чужой trace 403, journal author 403
+### Scenario: SEC-S10-02 — чужой trace 404, journal author 403
 - **GIVEN** author знает чужой trace; admin и owner — controls
 - **WHEN** читают status и общий journal
-- **THEN** чужой trace даёт HTTP 403 и `error_class=denied`; owner/admin дают HTTP 200; admin journal для author даёт HTTP 403 и `error_class=denied`
+- **THEN** чужой trace даёт HTTP 404 и `error_class=not_found`, как неизвестный; owner/admin дают HTTP 200; admin journal для author даёт HTTP 403 и `error_class=denied`
 
 ## Requirement: журнал фильтруется без потери audit outcomes
 `GET /api/v1/admin/runs` SHALL возвращать `Page<AdminRun>` с независимыми

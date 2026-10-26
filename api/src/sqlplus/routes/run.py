@@ -456,7 +456,7 @@ router = stub_router(
     [
         Op("POST", "/api/v1/reports/{slug}/run", 200, EXECUTION_ERRORS),
         Op("POST", "/api/v1/reports/{slug}/drill", 200, EXECUTION_ERRORS),
-        Op("GET", "/api/v1/runs/{trace_id}", 200, (401, 403, 404, 503)),
+        Op("GET", "/api/v1/runs/{trace_id}", 200, (400, 401, 404, 503)),
     ],
     handlers={
         ("POST", "/api/v1/reports/{slug}/run"): run_report,

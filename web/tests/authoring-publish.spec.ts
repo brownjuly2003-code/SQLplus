@@ -632,6 +632,60 @@ test('rights revoked after confirmation opens: honest denied without publication
   expect((await history(page, slug)).items[0].publication_events).toEqual([])
 })
 
+// Review 2026-10-24, finding 6: the publish 409 names only reports the
+// publisher sees. With none named, the editor asks to check no list.
+test('a publish 409 that names no visible report has its own message', async ({
+  page,
+}) => {
+  const slug = await create(page)
+  await sorted(page)
+  await confirm(page, 'Seal')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  const answers = [
+    [],
+    [
+      { report_slug: 'orders_x', trigger_column: 'id' },
+      { report_slug: '<b>x</b>', trigger_column: 'id' },
+    ],
+  ]
+  await page.route(`**/reports/${slug}/publish`, (route) =>
+    route.fulfill({
+      status: 409,
+      contentType: 'application/json; charset=utf-8',
+      body: JSON.stringify({
+        error_class: 'conflict',
+        message: 'Конфликт',
+        details: {
+          message_key: 'publication.incompatible_contract',
+          links: answers.shift(),
+        },
+        trace_id: '018f47e2-6d2c-7a70-8d6b-1dc93f124001',
+      }),
+    }),
+  )
+  const list = page.getByRole('list', {
+    name: 'Отчёты с несовместимыми контрактами',
+  })
+  await confirm(page, 'Publish')
+  await expect(
+    page.locator(
+      '[data-message-key="publication.incompatible_contract_hidden"]',
+    ),
+  ).toHaveText(
+    'Публикация отклонена: новый контракт несовместим со связями из отчётов, которые вам недоступны. Обратитесь к администратору.',
+  )
+  await expect(list).toHaveCount(0)
+  await confirm(page, 'Publish')
+  await expect(
+    page.locator('[data-message-key="publication.incompatible_contract"]'),
+  ).toHaveText(
+    'Публикация отклонена: контракты связанных отчётов несовместимы. Проверьте перечисленные отчёты.',
+  )
+  await expect(list.getByRole('listitem')).toHaveText(['orders_x'])
+  expect(answers).toEqual([])
+  await expect(page.getByText(/Статус: draft/)).toBeVisible()
+})
+
 test('dirty Seal requires Save; absent preview refusal focuses Preview', async ({
   page,
 }) => {

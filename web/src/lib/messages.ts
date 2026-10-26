@@ -11,7 +11,8 @@ export class FormError extends Error {
       | 'report.drill_depth_limit'
       | 'report.drill_state_limit'
       | 'export.invalid_file'
-      | 'export.revision_changed',
+      | 'export.revision_changed'
+      | 'publication.incompatible_contract_hidden',
     public parameter?: string,
   ) {
     super(key)
@@ -50,6 +51,8 @@ const messages: Record<string, string> = {
     'Ключ действия уже использован с другими данными. Проверьте результат и подтвердите новое действие.',
   'publication.incompatible_contract':
     'Публикация отклонена: контракты связанных отчётов несовместимы. Проверьте перечисленные отчёты.',
+  'publication.incompatible_contract_hidden':
+    'Публикация отклонена: новый контракт несовместим со связями из отчётов, которые вам недоступны. Обратитесь к администратору.',
   'resource.conflict':
     'Состояние отчёта изменилось. Перезагрузите актуальные данные перед новым действием.',
   'service.unavailable': 'SQLplus временно недоступен. Повторите позже.',

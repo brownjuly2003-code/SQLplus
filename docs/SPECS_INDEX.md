@@ -84,7 +84,7 @@
 | SI-20 | docs/specs/extensions.md | SEC-S10-05 / SI-20 — ext 503, catalog и ready 200 |
 | SI-21 | docs/specs/connections.md | SEC-S2C-07 / SI-01 / SI-21 — canary зоны A не открывает зону B |
 | SEC-S10-01 | docs/specs/admin.md | SEC-S10-01 — author на admin API и UI получает 403 |
-| SEC-S10-02 | docs/specs/admin.md | SEC-S10-02 — чужой trace 403, journal author 403 |
+| SEC-S10-02 | docs/specs/admin.md | SEC-S10-02 — чужой trace 404, journal author 403 |
 | SEC-S10-03 | docs/specs/admin.md | SEC-S10-03 — purge без CSRF 403, valid не трогает running |
 | SEC-S10-04 | docs/specs/admin.md | SEC-S10-04 — admin responses без secret sentinels |
 | SEC-S10-05 | docs/specs/extensions.md | SEC-S10-05 / SI-20 — ext 503, catalog и ready 200 |

@@ -4483,7 +4483,7 @@ export interface operations {
                 };
             };
             /** @description Error envelope */
-            401: {
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4492,7 +4492,7 @@ export interface operations {
                 };
             };
             /** @description Error envelope */
-            403: {
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

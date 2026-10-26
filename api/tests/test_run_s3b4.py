@@ -451,6 +451,12 @@ def test_run_masking_and_status_owner_admin_foreign(
     assert admin.status_code == 200, admin.text
     assert admin.json()["user_id"] == str(viewer_id)
     assert admin.json()["status"] == "succeeded"
+    # Any role reaches the status stage, which rejects a query string before
+    # the lookup: there is no 403, and 400 tells nothing about the trace.
+    for target in (trace, uuid4()):
+        query = client.get(f"/api/v1/runs/{target}?fields=status")
+        assert query.status_code == 400, query.text
+        assert query.json()["error_class"] == "invalid_request"
 
 
 def test_run_rejects_strict_body_and_schema_drift(
