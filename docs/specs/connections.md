@@ -240,6 +240,12 @@ Target role SHALL иметь минимальные `CONNECT`, `USAGE`, `SELECT`
 - **WHEN** создают connection и запускают grant audit
 - **THEN** create даёт HTTP 201; grant audit даёт HTTP 200; `write_capability_warning=true`, избыточные grants перечислены, connection не объявлен safe
 
+### Scenario: SEC-S2C-09 — функции dblink и postgres_fdw, доступные role, видны в audit
+- **GIVEN** в базе цели `dblink` и `postgres_fdw` установлены в schema с `USAGE` target role, TEMP отозван, role читает одну table
+- **WHEN** grant audit идёт с default `EXECUTE` функций extension; после `REVOKE EXECUTE` со всех функций schema; с SECURITY DEFINER wrapper над `dblink`, выданным role; с foreign table `postgres_fdw` и `SELECT`
+- **THEN** с default `EXECUTE` функции `dblink*` и `postgres_fdw_disconnect_all()` перечислены и `write_capability_warning=true`; без `EXECUTE` — `functions=[]` и warning нет, отдельного флага установленного extension нет; wrapper — единственная функция и warning; foreign table — `SELECT` без warning
+- **Verification**: `api/tests/test_grant_audit_extensions_s12.py`.
+
 ## Requirement: секреты только versioned AEAD envelope, write-only
 Connection secret и non-null `extension.auth_ref` SHALL храниться только как versioned AES-256-GCM envelope; `env` SHALL хранить только `env_var`. Plaintext SHALL жить только во время request/CLI. HTTP DTO SHALL отдавать `secret_configured`/`auth_configured` и SHALL NOT отдавать envelope, nonce, ciphertext, tag или `env_var` (`docs/SECURITY.md` SI-14; `docs/DATA_MODEL.md` «Секреты и ротация»).
 

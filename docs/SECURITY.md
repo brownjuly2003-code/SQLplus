@@ -86,8 +86,12 @@ target-side wrapper, следующий lease той же pooled session мож�
 использовать только через wrapper; живёт оно до `POOL_MAX_LIFETIME_S`.
 Кэш `postgres_fdw` разделён по user mapping, а все leases pool идут под
 одной target role: следующий lease получает соединение того же user
-mapping, которое открыл бы сам. Контроль — grant audit и права target role: какие wrappers и
-extensions ей доступны.
+mapping, которое открыл бы сам. Контроль — grant audit и права target role.
+Audit перечисляет каждую функцию `dblink` и `postgres_fdw` и каждый wrapper,
+которые role может выполнить, и ставит `write_capability_warning`;
+extension, функции которого role выполнять не может, run ничего не даёт, и
+флага установленного extension audit не несёт. Foreign table — grant
+`SELECT` без warning (SEC-S2C-09; ревью 2026-10-24, находка 3).
 
 Срез S12-TARGET-01 — `api/tests/test_target_tls_s12.py`: удалённый target
 (не `localhost`, не loopback IP и не каталог Unix socket) сохраняется и
@@ -715,6 +719,7 @@ SEC-S2B-05/07 (PATCH, reset-link) повторяется в S10. Эта табл
 | SEC-S2C-06 | Два независимых fixtures старой key version: один с injected bad tag, второй со всеми валидными envelopes | На bad-tag fixture вызвать failing rotation; отдельно на fresh valid fixture вызвать successful `secrets rotate`; проверить old/new keys и output | HTTP n/a; bad-tag fixture: exit nonzero и все rows неизменны на старой версии; fresh valid fixture: exit 0, все rows новой версии с unique nonce, old key не decrypts; key values и secrets отсутствуют в output | SI-15 |
 | SEC-S2C-07 | Author имеет `can_use` только зоны A; роль A видит отдельный canary | Preview canary в A и тот же intent в зоне B | A: 200/— и тем самым доказана широкая власть роли; B: 403/`denied`, target B не вызван | SI-01, SI-21 |
 | SEC-S2C-08 | Backup `assist` содержит local envelopes; доступны отсутствующий, неверный и соответствующий versioned keyring cases | В изолированной среде восстановить один backup и запускать `secrets rotate` с каждым old-key case и новым key | HTTP n/a; без/с неверным old key exit nonzero, rows неизменны и secrets не раскрыты; с соответствующим keyring exit 0, все envelopes получают новую version и проходят контрольное decrypt | SI-15 |
+| SEC-S2C-09 | В базе цели `dblink` и `postgres_fdw` в schema с `USAGE` role, TEMP отозван | Grant audit с default `EXECUTE`; после `REVOKE EXECUTE` со всех функций schema; с SECURITY DEFINER wrapper над `dblink`, выданным role; с foreign table и `SELECT` | 200/—; функции extension перечислены и `write_capability_warning=true`; без `EXECUTE` — функций нет и warning нет; wrapper — единственная функция и warning; foreign table — `SELECT` без warning (ревью 2026-10-24, находка 3) | SI-03 |
 
 #### Срез S12-CRYPTO-01: валидация authenticated plaintext
 
@@ -904,7 +909,7 @@ crash-теста красные (строки connection уже версии 2);
 | Требование §7 | Инварианты | Наблюдаемое покрытие |
 |---|---|---|
 | Author — privileged principal; connection = data zone | SI-01, SI-02, SI-21 | SEC-S2C-01, SEC-S2C-07, SEC-S4B-02 |
-| Minimal grants, revoke function EXECUTE/TEMP, grant audit и warning | SI-03 | SEC-S2C-03, SEC-S2C-04, SEC-S3B-02 |
+| Minimal grants, revoke function EXECUTE/TEMP, grant audit и warning | SI-03 | SEC-S2C-03, SEC-S2C-04, SEC-S2C-09, SEC-S3B-02 |
 | `BEGIN READ ONLY` не sandbox | SI-04 | SEC-S3A-01, SEC-S3A-03, SEC-S3B-02 |
 | Budgets, concurrency, queue и deadline | SI-05 | SEC-S3B-03–SEC-S3B-05, SEC-S3B-08 |
 | Единая disclosure policy и порядок masking/caps | SI-06, SI-07 | SEC-S3B-06, SEC-S6-01, SEC-S7-01, SEC-S9-02, SEC-S9-03 |

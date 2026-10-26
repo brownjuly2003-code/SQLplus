@@ -52,7 +52,8 @@ wrapper; живёт оно до `POOL_MAX_LIFETIME_S` (час). Кэш `postgres
   соединение и без права target role на функции `dblink`.
 - Warning grant audit, когда в базе цели установлены `dblink` или
   `postgres_fdw`, — изменение контракта audit. Вынесено в решения вместе с
-  находками 6–9.
+  находками 6–9. Отклонено 2026-10-26: audit уже перечисляет доступные role
+  функции extension и wrappers и ставит warning — [s12-audit-extensions.md](s12-audit-extensions.md).
 
 ### Исправление
 

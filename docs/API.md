@@ -1125,6 +1125,12 @@ Failure возвращает envelope, а не `ok=false`. `GrantAudit` соде
 - sorted arrays `schemas`, `tables`, `functions`, где каждый object содержит
   canonical name и effective privileges.
 
+`functions` перечисляет и функции extensions (`dblink`, `postgres_fdw`), и
+wrappers над ними, если role может их выполнить; любой элемент даёт
+`write_capability_warning=true`. Флага установленного extension нет:
+extension, функции которого role выполнять не может, run ничего не даёт
+(SEC-S2C-09).
+
 **D12 — bounded target test/audit.** Один service-level deadline в 10 секунд
 охватывает connect и все queries как `ConnectionTest`, так и `GrantAudit`;
 `connect_timeout` получает оставшееся время, округлённое вверх (minimum 2).
