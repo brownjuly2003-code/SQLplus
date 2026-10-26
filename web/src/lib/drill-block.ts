@@ -34,3 +34,8 @@ export function takeDrillBlock(
   kept = undefined
   return block
 }
+
+/** The session the page was read in is over: nobody takes it any more. */
+export function dropDrillBlock() {
+  kept = undefined
+}

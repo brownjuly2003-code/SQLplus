@@ -2,7 +2,7 @@
 
 Срез 2026-10-24 поверх `95b7aa3`, без MyFlow. Web-часть пункта —
 accessibility tree, DOM, query cache и storage браузера — отдельный срез
-S12-DISC-01b.
+S12-DISC-01b, [s12-disclosure-web.md](s12-disclosure-web.md).
 
 - [x] Корпус sentinel по каналам API: ошибки target до и после header,
       partial CSV, значения и ключи parameters, исключение после первого

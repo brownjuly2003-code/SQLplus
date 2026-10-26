@@ -599,8 +599,40 @@ URI до среза целиком попадал в traceback `serve` вмес�
   его строки уже masked.
 - Drill идёт через тот же `open_run_stream` и `RunStream`; отдельного
   drill-случая в корпусе нет.
-- Accessibility tree, DOM, query cache и storage браузера — открытая часть
-  S12-DISC-01; cache headers ответов API — S12-WEB-01.
+- Accessibility tree, DOM, query cache и storage браузера — §6.4; cache
+  headers ответов API — S12-WEB-01.
+
+### 6.4 Вкладка после конца session (S12-DISC-01b)
+
+Спека `web/tests/disclosure-browser.spec.ts` (2026-10-26) кладёт sentinel в
+колонки `none`, `pii` и `secret` двух связанных отчётов. Читатель без
+`can_view_pii` открывает их, экспортирует и проходит drill. Затем session
+кончается, и во вкладку входит читатель без прав на оба отчёта. Ищется всё,
+что читает script или assistive technology: DOM с атрибутами и значениями
+полей, accessibility tree, адреса с декодированным state, title,
+`history.state` и storage origin.
+
+| Угроза | Контроль | Тест |
+|---|---|---|
+| Raw pii или secret на странице читателя без `can_view_pii` | §6.1: serializer отдаёт `***`; приложение ничего не пишет в storage, кроме темы | View, export и drill: `***` в ячейках и в accessibility tree; raw нет во вкладке, в ответах run и drill и в CSV |
+| Следующий читатель вкладки получает страницу прежнего из кэша router без запроса к серверу: Back, Forward, redirect после 401, preload | Каждый конец session ведёт на `/login`; при его показе `web/src/router.tsx` сбрасывает матчи router, queries, блок drill и notice отката | Back после logout, Forward после logout-all, вход после 401: GET отчёта `403`, ни одного run, drill и export; на экране входа и в каталоге нет ничего от прежнего |
+| `redirect` после 401 теряет адрес или ведёт на отклоняемый state | На `/login` уводит только первый 401 одного момента; `stringifySearch` пишет текст state, прочитанный из URL, обратно как пришёл | `redirect` после 401 — адрес цели drill; тест кодека в `report-state.spec.ts` |
+
+Исправлены вторая и третья строки; первую корпус подтвердил без
+исправлений.
+
+Границы:
+
+- Адрес прежнего читателя остаётся в `redirect` экрана входа и в history
+  вкладки. Значения в нём — только колонок `none` (SI-08), ответ по нему даёт
+  сервер под новой session.
+- Редактор с несохранёнными изменениями спрашивает подтверждение и при уходе
+  на `/login`. Если автор откажется, вкладка останется в редакторе с его
+  текстом, хотя session на сервере уже закрыта.
+- Вкладки одного origin делят cookie session; скачанный CSV — файл
+  пользователя вне вкладки, его строки уже masked.
+
+Находки и решение — [s12-disclosure-web.md](../s12-disclosure-web.md).
 
 ## 7. Каталог отрицательных проверок
 
@@ -888,7 +920,7 @@ security mechanism скрытым operational assumption или UI-only запр
 | S12-TARGET-01 | Production TLS identity: `sslmode`, CA/hostname, DNS и credential rotation | Закрыт 2026-10-24: удалённый target только `verify-full` по `SQLPLUS_TARGET_SSLROOTCERT`, строки до среза не подключаются, TLS profile не зависит от PG* окружения; ротация CA и пароля — §1.3; residual — `system` store и отсутствие CRL. Credential: вход только SCRAM-SHA-256, пароль не уходит открытым текстом или md5, сервер без обмена session не получает (S12-TARGET-05); `env` называет только `SQLPLUS_TARGET_PASSWORD_*`, смена host или port требует secret (S12-TARGET-06) |
 | S12-TARGET-02 | Реальные side effects доступных functions: `dblink`, large objects, `pg_notify`, FDW, untrusted extensions, SECURITY DEFINER/search_path | Закрытый deny/grant corpus по поддерживаемому PostgreSQL 16 и документированный residual author risk |
 | S12-TARGET-03 | Grant audit TOCTOU после изменения grants и pool reuse | Закрыт 2026-10-24: audit — снимок на `checked_at`, его обновляют только create и явный audit, PATCH connect-полей и secret очищает; run по нему не блокируется; PATCH и deactivate доходят до каждого процесса API через committed row; lease не выдаётся на pooled session старше часа; residual — блок среза выше и §1.3 |
-| S12-DISC-01 | PII/secret sentinels во всех pre/post-header errors, CSV partial files, caches, telemetry, crash dumps и accessibility tree | Zero raw sentinel вне явно разрешённого PII response. API-часть закрыта 2026-10-24: ошибки до и после header, partial CSV, исключение после первого byte, NOTICE target, stdout/stderr и старт с malformed `SQLPLUS_DATABASE_URL` — §6.3; открыто — accessibility tree, DOM и storage браузера; cache headers — S12-WEB-01 |
+| S12-DISC-01 | PII/secret sentinels во всех pre/post-header errors, CSV partial files, caches, telemetry, crash dumps и accessibility tree | Zero raw sentinel вне явно разрешённого PII response. API-часть закрыта 2026-10-24: ошибки до и после header, partial CSV, исключение после первого byte, NOTICE target, stdout/stderr и старт с malformed `SQLPLUS_DATABASE_URL` — §6.3; web-часть закрыта 2026-10-26: DOM, accessibility tree, адреса и storage вкладки, кэш router и queries после конца session — §6.4; cache headers — S12-WEB-01 |
 | S12-CRYPTO-01 | Nonce uniqueness, AAD row swapping, bad tags, crash mid-rotation, lost key version, backup+keyring restore | Полный restore даёт secrets; DB-only backup — нет; partial rotation невозможна |
 | S12-NL-01 | SSRF, DNS rebinding, redirect, HTTP cleartext, proxy env, response/body limits и upstream auth scoping | До closure X1 production enable запрещён либо risk явно принят |
 | S12-NL-02 | Prompt/data exfiltration, malicious suggestion, HTML/Markdown rendering и сохранение draft | Доказать неизменность fixed outbound body/header allowlist из `API.md`, закрыть renderer allowlist и требовать обычный save/preview/seal path |

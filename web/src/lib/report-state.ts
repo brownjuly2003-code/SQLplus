@@ -98,20 +98,34 @@ export function parseSearch(value: string) {
 }
 
 export function stringifySearch(value: Record<string, unknown>) {
+  // A state read from the URL is still its text, and a repeated key the list
+  // of its texts: the router writes every location it parsed back through this
+  // codec, and that text is the href a 401 hands to the login screen. Only a
+  // built state is encoded; a list goes back as it came, after the rest.
+  const lists = ['params', 'sort', 'path'].filter((key) => {
+    const item = value[key]
+    return (
+      Array.isArray(item) &&
+      item.length > 1 &&
+      item.every((text) => typeof text === 'string')
+    )
+  })
   let search = defaultStringifySearch(
     Object.fromEntries(
       Object.entries(value)
-        .filter(([key]) => !idKeys.includes(key))
+        .filter(([key]) => !idKeys.includes(key) && !lists.includes(key))
         .sort(([a], [b]) => stateKeys.indexOf(a) - stateKeys.indexOf(b))
         .map(([key, item]) => [
           key,
-          ['params', 'sort', 'path'].includes(key) && item !== undefined
+          ['params', 'sort', 'path'].includes(key) &&
+          item !== undefined &&
+          typeof item !== 'string'
             ? encodeState(item)
             : item,
         ]),
     ),
   )
-  for (const key of idKeys) {
+  for (const key of [...lists, ...idKeys]) {
     const id = value[key]
     if (id === undefined) continue
     // A repeated key is read from the URL as a list and written back as it

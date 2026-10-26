@@ -43,7 +43,12 @@ import {
   stringifySearch,
   validateRevisionSearch,
 } from '@/lib/report-state'
-import { drillNavigation, keepDrillBlock } from '@/lib/drill-block'
+import {
+  drillNavigation,
+  dropDrillBlock,
+  keepDrillBlock,
+} from '@/lib/drill-block'
+import { clearRollbackNotice } from '@/lib/rollback-notice'
 import { usersSearch } from '@/lib/admin-users'
 import { connectionsSearch } from '@/lib/admin-connections'
 import { runsSearch } from '@/lib/admin-runs'
@@ -576,9 +581,24 @@ export const router = createRouter({
   defaultPendingMs: 150,
 })
 router.subscribe('onBeforeNavigate', drillNavigation)
+// Every end of a session lands on the login screen: logout, logout-all, a 401
+// and a change of one's own role. The next reader of the tab must find nothing
+// of the previous one there, so the matches the router keeps for Back, Forward
+// and preloading, the queries and the one-shot hand-overs go once it is shown.
+router.subscribe('onResolved', ({ toLocation }) => {
+  if (toLocation.pathname !== '/login') return
+  dropDrillBlock()
+  clearRollbackNotice()
+  queryClient.clear()
+  router.clearCache()
+})
 onUnauthenticated(() => {
   clearSession()
   queryClient.clear()
+  // The requests of one moment end in 401 together: the first sends the tab to
+  // the login screen with the address it was on, the rest find it there and
+  // keep that address instead of the login screen's own.
+  if (router.state.location.pathname === '/login') return
   void router.navigate({
     to: '/login',
     search: { redirect: safeRedirect(router.state.location.href) },

@@ -420,5 +420,11 @@ stylesheet: `src/lib/style-singleton.ts` подменяет `react-style-singlet
 target и API проверяет `tests/xss-corpus.spec.ts` (10 тестов), блокировку
 прокрутки — тест overlay в `tests/foundation.spec.ts`
 ([s12-web-xss.md](../s12-web-xss.md)).
+Каждый конец session — logout, logout-all, 401, смена своей роли — ведёт на
+`/login`. При показе экрана входа `src/router.tsx` сбрасывает матчи router,
+queries, блок drill и notice отката, так что страницу прежнего читателя
+следующему отвечает сервер. Это и маскирование pii и secret во вкладке
+проверяет `tests/disclosure-browser.spec.ts` (3 теста)
+([s12-disclosure-web.md](../s12-disclosure-web.md)).
 Production-развёртывание ещё не настроено: при публикации нужны HTTPS,
 SPA fallback, прокси API и тот же профиль заголовков.

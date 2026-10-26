@@ -55,6 +55,29 @@ test('S6a codec: full canonical state preserves Unicode, nulls and path', () => 
   ).toThrow()
 })
 
+// The router builds the href of a location it parsed from the URL by writing
+// the parsed search back: the address a 401 hands to the login screen.
+test('S12-DISC-01b codec: an address read from the URL is written back as it came', () => {
+  const query = stringifySearch({
+    params: { category_id: 1 },
+    sort: [{ column: 'amount', direction: 'asc', nulls: 'last' }],
+    offset: 100,
+    path: [{ slug: 'parent', params: {}, sort: [], offset: 0 }],
+  })
+  expect(stringifySearch(parseSearch(query))).toBe(query)
+  // Text the route refuses comes back as it came too, also at the size limit
+  // of a state, where encoding it again would throw, and as a repeated key.
+  for (const refused of [
+    '?params=AAAA',
+    `?sort=${'A'.repeat(87_000)}`,
+    '?params=e30&params=e30',
+    `?path=${'A'.repeat(50_000)}&path=${'B'.repeat(50_000)}`,
+  ]) {
+    expect(stringifySearch(parseSearch(refused))).toBe(refused)
+    expect(() => reportSearch(parseSearch(refused))).toThrow()
+  }
+})
+
 test('S8b frames: a drill pushes the state it leaves and a frame restores exactly that state', () => {
   const sort = [
     { column: 'month', direction: 'desc' as const, nulls: 'last' as const },
