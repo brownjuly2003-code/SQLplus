@@ -188,12 +188,24 @@ CI SHALL выполнять dependency/license audit и создавать SBOM.
 Офлайн-проверка снимка SHALL отклонять advisory, ошибку/неполный audit report,
 расхождение SHA-256 lock-файла, missing/extra/duplicate SBOM component и
 отсутствующие license declarations. Ошибки SHALL NOT выводить входные данные.
-PASS этой проверки SHALL NOT означать свежий advisory scan или одобрение лицензии.
+PASS этой проверки SHALL NOT означать свежий advisory scan, а без
+`--license-policy` — и допуск лицензий.
+
+С утверждённой политикой (`docs/security/s12-licenses/policy.json`, версия 2)
+проверка SHALL допускать выражение вне общего списка экосистемы только у
+названного пакета, Python-пакет без `license_expression` — только по записи
+`reviewed` с точными именем и версией, и SHALL отклонять запись политики,
+которая ничему в снимке не соответствует (`docs/LICENSES.md`).
 
 ### Scenario: S12 — offline supply snapshot fail-closed
 - **GIVEN** полный чистый snapshot и его варианты с advisory, подменой lock, неполным SBOM или license metadata
 - **WHEN** запускают `python tools/supply_check.py --snapshot <directory>`
 - **THEN** чистый snapshot даёт exit 0, каждый нарушенный — exit 1 без echo входных данных
+
+### Scenario: S12 — license policy v2 fail-closed
+- **GIVEN** утверждённая политика и варианты снимка: copyleft у неназванного пакета или в другой экосистеме, Python-пакет без expression без записи `reviewed`, `reviewed` другой версии или поверх metadata, неиспользуемая запись
+- **WHEN** запускают `python tools/supply_check.py --snapshot <directory> --license-policy <policy>`
+- **THEN** снимок проекта даёт `license-policy=PASS`, каждый вариант — exit 1 без echo входных данных
 
 ### Scenario: SEC-S10-06 / SI-19 — violating fixture nonzero, clean SBOM
 - **GIVEN** dependency с test advisory/license policy violation и clean control

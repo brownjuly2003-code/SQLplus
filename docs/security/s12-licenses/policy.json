@@ -1,0 +1,192 @@
+{
+  "version": 2,
+  "web": [
+    "MIT",
+    "ISC",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "0BSD",
+    "Unlicense",
+    "BlueOak-1.0.0",
+    "Python-2.0",
+    "(MIT OR CC0-1.0)"
+  ],
+  "api": [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "PSF-2.0",
+    "Apache-2.0 OR BSD-2-Clause",
+    "MIT AND PSF-2.0",
+    "BSD-2-Clause AND Unlicense"
+  ],
+  "packages": [
+    {
+      "ecosystem": "api",
+      "name": "pglast",
+      "expression": "GPL-3.0-or-later",
+      "reason": "runtime: AST-проверка SQL; допустим при установке владельцем на своей инфраструктуре; передача сборки третьим лицам — отдельное решение (GPL распространяется на поставку)"
+    },
+    {
+      "ecosystem": "api",
+      "name": "psycopg",
+      "expression": "LGPL-3.0-only",
+      "reason": "runtime: драйвер PostgreSQL из wheel PyPI без изменений, заменяем пользователем; при передаче третьим лицам — notices и текст LGPL в поставке"
+    },
+    {
+      "ecosystem": "api",
+      "name": "psycopg-binary",
+      "expression": "LGPL-3.0-only",
+      "reason": "runtime: драйвер PostgreSQL из wheel PyPI без изменений, заменяем пользователем; при передаче третьим лицам — notices и текст LGPL в поставке"
+    },
+    {
+      "ecosystem": "api",
+      "name": "psycopg-pool",
+      "expression": "LGPL-3.0-only",
+      "reason": "runtime: драйвер PostgreSQL из wheel PyPI без изменений, заменяем пользователем; при передаче третьим лицам — notices и текст LGPL в поставке"
+    },
+    {
+      "ecosystem": "web",
+      "name": "axe-core",
+      "expression": "MPL-2.0",
+      "reason": "dev: проверки доступности в Playwright-тестах, в сборку не входит; MPL-2.0 — copyleft на уровне файла, файлы не изменяются"
+    },
+    {
+      "ecosystem": "web",
+      "name": "@axe-core/playwright",
+      "expression": "MPL-2.0",
+      "reason": "dev: проверки доступности в Playwright-тестах, в сборку не входит; MPL-2.0 — copyleft на уровне файла, файлы не изменяются"
+    },
+    {
+      "ecosystem": "web",
+      "name": "lightningcss",
+      "expression": "MPL-2.0",
+      "reason": "dev: CSS-трансформация при сборке Vite, в bundle не попадает; MPL-2.0 — copyleft на уровне файла, файлы не изменяются"
+    },
+    {
+      "ecosystem": "web",
+      "name": "lightningcss-android-arm64",
+      "expression": "MPL-2.0",
+      "reason": "dev: CSS-трансформация при сборке Vite, в bundle не попадает; MPL-2.0 — copyleft на уровне файла, файлы не изменяются"
+    },
+    {
+      "ecosystem": "web",
+      "name": "lightningcss-darwin-arm64",
+      "expression": "MPL-2.0",
+      "reason": "dev: CSS-трансформация при сборке Vite, в bundle не попадает; MPL-2.0 — copyleft на уровне файла, файлы не изменяются"
+    },
+    {
+      "ecosystem": "web",
+      "name": "lightningcss-darwin-x64",
+      "expression": "MPL-2.0",
+      "reason": "dev: CSS-трансформация при сборке Vite, в bundle не попадает; MPL-2.0 — copyleft на уровне файла, файлы не изменяются"
+    },
+    {
+      "ecosystem": "web",
+      "name": "lightningcss-freebsd-x64",
+      "expression": "MPL-2.0",
+      "reason": "dev: CSS-трансформация при сборке Vite, в bundle не попадает; MPL-2.0 — copyleft на уровне файла, файлы не изменяются"
+    },
+    {
+      "ecosystem": "web",
+      "name": "lightningcss-linux-arm-gnueabihf",
+      "expression": "MPL-2.0",
+      "reason": "dev: CSS-трансформация при сборке Vite, в bundle не попадает; MPL-2.0 — copyleft на уровне файла, файлы не изменяются"
+    },
+    {
+      "ecosystem": "web",
+      "name": "lightningcss-linux-arm64-gnu",
+      "expression": "MPL-2.0",
+      "reason": "dev: CSS-трансформация при сборке Vite, в bundle не попадает; MPL-2.0 — copyleft на уровне файла, файлы не изменяются"
+    },
+    {
+      "ecosystem": "web",
+      "name": "lightningcss-linux-arm64-musl",
+      "expression": "MPL-2.0",
+      "reason": "dev: CSS-трансформация при сборке Vite, в bundle не попадает; MPL-2.0 — copyleft на уровне файла, файлы не изменяются"
+    },
+    {
+      "ecosystem": "web",
+      "name": "lightningcss-linux-x64-gnu",
+      "expression": "MPL-2.0",
+      "reason": "dev: CSS-трансформация при сборке Vite, в bundle не попадает; MPL-2.0 — copyleft на уровне файла, файлы не изменяются"
+    },
+    {
+      "ecosystem": "web",
+      "name": "lightningcss-linux-x64-musl",
+      "expression": "MPL-2.0",
+      "reason": "dev: CSS-трансформация при сборке Vite, в bundle не попадает; MPL-2.0 — copyleft на уровне файла, файлы не изменяются"
+    },
+    {
+      "ecosystem": "web",
+      "name": "lightningcss-win32-arm64-msvc",
+      "expression": "MPL-2.0",
+      "reason": "dev: CSS-трансформация при сборке Vite, в bundle не попадает; MPL-2.0 — copyleft на уровне файла, файлы не изменяются"
+    },
+    {
+      "ecosystem": "web",
+      "name": "lightningcss-win32-x64-msvc",
+      "expression": "MPL-2.0",
+      "reason": "dev: CSS-трансформация при сборке Vite, в bundle не попадает; MPL-2.0 — copyleft на уровне файла, файлы не изменяются"
+    },
+    {
+      "ecosystem": "web",
+      "name": "@fontsource-variable/golos-text",
+      "expression": "OFL-1.1",
+      "reason": "runtime: шрифт интерфейса в bundle; OFL разрешает поставку с ПО, license шрифта идёт вместе с ним"
+    },
+    {
+      "ecosystem": "web",
+      "name": "caniuse-lite",
+      "expression": "CC-BY-4.0",
+      "reason": "dev: данные browserslist при сборке, в bundle не попадают"
+    }
+  ],
+  "reviewed": [
+    {
+      "name": "colorama",
+      "version": "0.4.6",
+      "expression": "BSD-3-Clause",
+      "reason": "PyPI без License-Expression, classifier BSD; LICENSE.txt wheel — BSD с тремя условиями"
+    },
+    {
+      "name": "h11",
+      "version": "0.16.0",
+      "expression": "MIT",
+      "reason": "METADATA License: MIT; LICENSE.txt wheel — текст MIT"
+    },
+    {
+      "name": "pluggy",
+      "version": "1.6.0",
+      "expression": "MIT",
+      "reason": "METADATA License: MIT; LICENSE wheel — текст MIT"
+    },
+    {
+      "name": "psutil",
+      "version": "7.2.2",
+      "expression": "BSD-3-Clause",
+      "reason": "METADATA License: BSD-3-Clause; LICENSE wheel — BSD 3-Clause License"
+    },
+    {
+      "name": "pycryptodomex",
+      "version": "3.23.0",
+      "expression": "BSD-2-Clause AND Unlicense",
+      "reason": "LICENSE.rst wheel: код PyCrypto — public domain текстом Unlicense, вклад PyCryptodome — BSD 2-Clause"
+    },
+    {
+      "name": "sqlalchemy",
+      "version": "2.0.52",
+      "expression": "MIT",
+      "reason": "METADATA License: MIT; LICENSE wheel — текст MIT"
+    },
+    {
+      "name": "tzdata",
+      "version": "2026.4",
+      "expression": "Apache-2.0",
+      "reason": "METADATA License: Apache-2.0; LICENSE и licenses/LICENSE_APACHE wheel — Apache 2.0"
+    }
+  ]
+}

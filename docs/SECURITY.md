@@ -23,12 +23,17 @@ stylesheet (`web/src/lib/style-singleton.ts` вместо `react-style-singleton
 остаются текстом — `web/tests/xss-corpus.spec.ts`.
 Срез dependency audit/SBOM: [s12-supply.md](../s12-supply.md) — npm и Python
 без известных advisories на дату снимка, inventory совпадает с lock-файлами.
-Утверждение license policy, GitHub-run и bundled dependencies остаются открыты;
-GPL/LGPL и прочие declarations — [LICENSES.md](LICENSES.md).
+License policy утверждена 2026-10-26 для установки владельцем на своей
+инфраструктуре — [LICENSES.md](LICENSES.md),
+[policy.json](security/s12-licenses/policy.json): copyleft (GPL pglast, LGPL
+psycopg, MPL dev-инструментов) — только у названных пакетов. GitHub-run и
+bundled native dependencies остаются открыты.
 Офлайн-проверка снимка — `tools/supply_check.py`: lock hashes, audit status,
-точный SBOM inventory и наличие license metadata; 47 CLI tests.
-Запуск и границы — [s12-supply-check.md](../s12-supply-check.md).
-Она не подтверждает свежесть advisories, provenance или разрешение лицензий.
+точный SBOM inventory и наличие license metadata, с `--license-policy` —
+допуск лицензий; 91 CLI test. Запуск и границы —
+[s12-supply-check.md](../s12-supply-check.md),
+[s12-license-policy.md](../s12-license-policy.md).
+Она не подтверждает свежесть advisories и provenance.
 Workflow `supply-snapshot.yml` дополнен отдельным fresh-audit job: npm audit,
 pip-audit, новые SBOM и повторная сверка с locks. Экспорт всех Python pins
 защищён ещё 13 CLI-тестами. Локально свежий audit 2026-10-23 — без advisories,
@@ -946,6 +951,7 @@ WorkOrder и `ARCHITECTURE.md` §§9–10.
 | Keyset pagination | OFFSET меняет snapshot между страницами; это риск согласованности, а не access-control boundary |
 | CSV formula guard для любого reader | Guard CSV рассчитан на `,` по RFC 4180 и на `;`, TAB, CR, LF, по которым режет Excel (SEC-S9-04); reader, который режет по другому символу (пробел, вертикальная черта) и вычисляет формулы, не защищён. Apostrophe остаётся видимой частью текста ячейки |
 | Secret scan по смыслу | `tools/secret_scan.py` узнаёт credential по формату: ключи провайдеров, private key, JWT, пароль в URL, `SQLPLUS_SECRET_KEY` и `SQLPLUS_TARGET_PASSWORD_*` в присваивании, файлы ключей по имени. Пароль в обычном присваивании (`password = "..."`), случайная строка без префикса и незнакомый формат не находятся, review diff остаётся обязательным. SHA-256 слабого пароля в выводе и allowlist перебирается: найденный настоящий credential ротируют, а не вносят в allowlist. Push только с изменениями `*.md` до следующего push с кодом не проверяют ни pre-push hook, ни CI |
+| Передача сборки третьим лицам | License policy допускает GPL-3.0-or-later у pglast и LGPL-3.0-only у psycopg для установки владельцем на своей инфраструктуре. Передача сборки, wheel или образа третьим лицам — другая модель поставки: без нового решения по GPL и notices она не разрешена. Политика — решение о допуске, не юридическое заключение; лицензии native libraries внутри psycopg-binary в SBOM не видны (`LICENSES.md`) |
 | Scheduler/saved views/pivot | Нет фоновых principals или новых persistent result stores; их добавление потребует отдельной threat model |
 | Реальная NL integration | Core schema/route не доказывают безопасный egress. X1 остаётся optional и не входит в release gate |
 
@@ -970,7 +976,7 @@ security mechanism скрытым operational assumption или UI-only запр
 | S12-DOS-01 | Fairness/starvation, slow clients, queue churn, compressed/request bombs, huge cell и cancellation storms | Пороговые измерения S1b/S13 и отсутствие pool/session leak |
 | S12-WEB-01 | CSP (`script-src`, `object-src`, `base-uri`, `frame-ancestors`), HSTS, cookie scope, CORS, cache headers и XSS в metadata/NL/error strings | Browser tests на production header profile без unsafe inline/eval. Частично 2026-10-24: `Cache-Control: no-store` на каждом response API, CORS не включён (ни одного `Access-Control-*`, preflight — `404 not_found`) — `api/tests/test_web_profile_s12.py`; CSP и HSTS профиля HTML shell — `web/tests/foundation.spec.ts`; cookie scope: имя `__Host-sqlplus_session`, точный разбор `Cookie`, два значения — `401` (§5.3) — `api/tests/test_cookie_scope_s12.py`. 2026-10-25: XSS-корпус metadata, admin-списков и error strings — `web/tests/xss-corpus.spec.ts`; `message_key` только собственный ключ таблицы сообщений; модальные overlay без CSP-нарушения — `web/tests/foundation.spec.ts` ([s12-web-xss.md](../s12-web-xss.md)). Открыто: production-раздача HTML — S14a |
 | S12-AUDIT-01 | Log injection, trace spoofing, journal ACL, retention races, IP/user-agent privacy и operator tampering | Safe structured schema; documented external log trust/retention |
-| S12-SUPPLY-01 | Locked dependencies, advisories, licenses, SBOM completeness, artifact provenance и secret scan | Reproducible clean gate либо release blocked. Secret scan закрыт 2026-10-26: `tools/secret_scan.py --history` по рабочему дереву и всем refs — 0 находок вне allowlist из 6 sentinels, workflow `secret-scan.yml`; residual — §9. Открыты утверждение license policy и provenance artifacts поставки (S14a) |
+| S12-SUPPLY-01 | Locked dependencies, advisories, licenses, SBOM completeness, artifact provenance и secret scan | Reproducible clean gate либо release blocked. Secret scan закрыт 2026-10-26: `tools/secret_scan.py --history` по рабочему дереву и всем refs — 0 находок вне allowlist из 6 sentinels, workflow `secret-scan.yml`; residual — §9. License policy утверждена 2026-10-26: `docs/security/s12-licenses/policy.json` v2, copyleft только у названных пакетов, Python-пакет без expression — по записи `reviewed` с точной версией; job `verify` — `PASS web=522 api=40 license-policy=PASS`; residual — §9. Открыт provenance artifacts поставки (S14a) |
 
 S12 может ужесточить controls, но не ослаблять SI-01…SI-21 без явного
 изменения архитектуры и повторного design review.

@@ -399,3 +399,269 @@ def test_unsupported_python_source_fails_even_with_current_hash(snapshot) -> Non
     assert result.returncode == 1
     assert "supply-check: FAIL" in result.stderr
     assert "private-sentinel" not in result.stderr
+
+
+def add_component(snapshot, ecosystem: str, name: str, license_value) -> None:
+    """Lock one more component in both inventories and refresh the lock hash."""
+    root, _output = snapshot
+    if ecosystem == "web":
+        lock_name = "web/package-lock.json"
+        lock = json.loads((root / lock_name).read_text(encoding="utf-8"))
+        lock["packages"][f"node_modules/{name}"] = {"version": "1.0.0"}
+        write_json(root / lock_name, lock)
+        mutate(
+            snapshot,
+            "web.cdx.json",
+            lambda v: v["components"].append(
+                {"name": name, "version": "1.0.0", "licenses": [license_value]}
+            ),
+        )
+    else:
+        lock_name = "api/uv.lock"
+        with (root / lock_name).open("a", encoding="utf-8") as stream:
+            stream.write(
+                f'[[package]]\nname = "{name}"\nversion = "1.0.0"\n'
+                'source = { registry = "https://pypi.org/simple" }\n'
+            )
+        mutate(
+            snapshot,
+            "api.cdx.json",
+            lambda v: v["components"].append(
+                {
+                    "name": name,
+                    "version": "1.0.0",
+                    "licenses": [{"license": {"id": "MIT"}}],
+                }
+            ),
+        )
+        mutate(
+            snapshot,
+            "python-licenses.json",
+            lambda v: v.append(
+                {"name": name, "version": "1.0.0", "license_expression": license_value}
+            ),
+        )
+    digest = hashlib.sha256((root / lock_name).read_bytes()).hexdigest()
+    mutate(
+        snapshot,
+        "verification.json",
+        lambda v: v["lock_sha256"].update({lock_name: digest}),
+    )
+
+
+def web_license(snapshot, *declarations: dict) -> None:
+    mutate(
+        snapshot,
+        "web.cdx.json",
+        lambda v: v["components"][0].update(licenses=list(declarations)),
+    )
+
+
+def api_license(snapshot, expression) -> None:
+    mutate(
+        snapshot,
+        "python-licenses.json",
+        lambda v: v[0].update(
+            license_expression=expression,
+            license="MIT",
+            license_classifiers=["License :: OSI Approved :: MIT License"],
+        ),
+    )
+
+
+def policy_v2(**changes) -> dict:
+    policy = {
+        "version": 2,
+        "web": ["MIT"],
+        "api": ["MIT"],
+        "packages": [],
+        "reviewed": [],
+    }
+    policy.update(changes)
+    return policy
+
+
+def package(ecosystem: str, name: str, expression: str) -> dict:
+    return {
+        "ecosystem": ecosystem,
+        "name": name,
+        "expression": expression,
+        "reason": "copyleft reviewed for this package",
+    }
+
+
+def reviewed(name: str, version: str, expression: str) -> dict:
+    return {
+        "name": name,
+        "version": version,
+        "expression": expression,
+        "reason": "LICENSE file of the distribution",
+    }
+
+
+MPL = {"license": {"id": "MPL-2.0"}}
+
+
+def check_policy(snapshot, license_policy, policy) -> int:
+    write_json(license_policy, policy)
+    result = run(snapshot, "--license-policy", str(license_policy))
+    assert "Traceback" not in result.stderr
+    assert "private-sentinel" not in result.stdout + result.stderr
+    if result.returncode == 0:
+        assert "license-policy=PASS" in result.stdout
+    else:
+        assert "supply-check: FAIL" in result.stderr
+        assert "license-policy=PASS" not in result.stdout
+    return result.returncode
+
+
+def test_policy_v2_clean_control(snapshot, license_policy) -> None:
+    assert check_policy(snapshot, license_policy, policy_v2()) == 0
+
+
+@pytest.mark.parametrize("ecosystem", ["web", "api"])
+def test_package_entry_admits_only_named_component(snapshot, license_policy, ecosystem):
+    if ecosystem == "web":
+        web_license(snapshot, MPL)
+        entry = package("web", "web-lib", "MPL-2.0")
+    else:
+        api_license(snapshot, "GPL-3.0-or-later")
+        entry = package("api", "api-lib", "GPL-3.0-or-later")
+    assert check_policy(snapshot, license_policy, policy_v2()) == 1
+    assert check_policy(snapshot, license_policy, policy_v2(packages=[entry])) == 0
+
+
+@pytest.mark.parametrize("admit_other", [True, False])
+def test_package_entry_is_scoped_to_name(snapshot, license_policy, admit_other):
+    web_license(snapshot, MPL)
+    add_component(snapshot, "web", "other-lib", MPL)
+    entries = [package("web", "web-lib", "MPL-2.0")]
+    if admit_other:
+        entries.append(package("web", "other-lib", "MPL-2.0"))
+    expected = 0 if admit_other else 1
+    assert (
+        check_policy(snapshot, license_policy, policy_v2(packages=entries)) == expected
+    )
+
+
+@pytest.mark.parametrize("admit_api", [True, False])
+def test_package_entry_is_scoped_to_ecosystem(snapshot, license_policy, admit_api):
+    web_license(snapshot, MPL)
+    add_component(snapshot, "api", "web-lib", "MPL-2.0")
+    entries = [package("web", "web-lib", "MPL-2.0")]
+    if admit_api:
+        entries.append(package("api", "web-lib", "MPL-2.0"))
+    expected = 0 if admit_api else 1
+    assert (
+        check_policy(snapshot, license_policy, policy_v2(packages=entries)) == expected
+    )
+
+
+def test_package_entry_is_scoped_to_expression(snapshot, license_policy):
+    web_license(snapshot, MPL, {"license": {"id": "private-sentinel"}})
+    policy = policy_v2(packages=[package("web", "web-lib", "MPL-2.0")])
+    assert check_policy(snapshot, license_policy, policy) == 1
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        package("web", "missing-lib", "MPL-2.0"),
+        package("web", "web-lib", "MPL-2.0"),
+        package("web", "web-lib", "MIT"),
+        package("api", "web-lib", "MIT"),
+    ],
+    ids=["unknown-name", "other-expression", "globally-allowed", "other-ecosystem"],
+)
+def test_unused_package_entry_fails(snapshot, license_policy, entry):
+    assert check_policy(snapshot, license_policy, policy_v2(packages=[entry])) == 1
+
+
+def test_reviewed_entry_supplies_missing_python_expression(snapshot, license_policy):
+    api_license(snapshot, None)
+    assert check_policy(snapshot, license_policy, policy_v2()) == 1
+    policy = policy_v2(reviewed=[reviewed("api-lib", "2.3.4", "MIT")])
+    assert check_policy(snapshot, license_policy, policy) == 0
+
+
+def test_reviewed_copyleft_still_needs_package_entry(snapshot, license_policy):
+    api_license(snapshot, None)
+    policy = policy_v2(reviewed=[reviewed("api-lib", "2.3.4", "LGPL-3.0-only")])
+    assert check_policy(snapshot, license_policy, policy) == 1
+    policy["packages"] = [package("api", "api-lib", "LGPL-3.0-only")]
+    assert check_policy(snapshot, license_policy, policy) == 0
+
+
+@pytest.mark.parametrize(
+    "upstream,entry",
+    [
+        (None, reviewed("api-lib", "2.3.5", "MIT")),
+        (None, reviewed("other-lib", "2.3.4", "MIT")),
+        (None, reviewed("api-lib", "2.3.4", "private-sentinel")),
+        ("private-sentinel", reviewed("api-lib", "2.3.4", "MIT")),
+        ("MIT", reviewed("api-lib", "2.3.4", "MIT")),
+        ("", reviewed("api-lib", "2.3.4", "MIT")),
+    ],
+    ids=[
+        "other-version",
+        "other-name",
+        "not-allowed",
+        "overrides-metadata",
+        "redundant",
+        "empty-metadata",
+    ],
+)
+def test_reviewed_entry_never_widens_policy(snapshot, license_policy, upstream, entry):
+    api_license(snapshot, upstream)
+    assert check_policy(snapshot, license_policy, policy_v2(reviewed=[entry])) == 1
+
+
+def without(entry: dict, key: str) -> dict:
+    return {name: value for name, value in entry.items() if name != key}
+
+
+V2_BASE = policy_v2(
+    packages=[package("web", "web-lib", "MPL-2.0")],
+    reviewed=[reviewed("api-lib", "2.3.4", "MIT")],
+)
+V2_PACKAGE = V2_BASE["packages"][0]
+V2_REVIEWED = V2_BASE["reviewed"][0]
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        without(V2_BASE, "packages"),
+        without(V2_BASE, "reviewed"),
+        {**V2_BASE, "allow_unknown": True},
+        {**V2_BASE, "version": 1},
+        {**V2_BASE, "version": 3},
+        {**V2_BASE, "version": "2"},
+        {**V2_BASE, "web": ["MIT", None]},
+        {**V2_BASE, "packages": {"web-lib": "MPL-2.0"}},
+        {**V2_BASE, "packages": [["web", "web-lib", "MPL-2.0", "reason"]]},
+        {**V2_BASE, "packages": [without(V2_PACKAGE, "reason")]},
+        {**V2_BASE, "packages": [{**V2_PACKAGE, "reason": "  "}]},
+        {**V2_BASE, "packages": [{**V2_PACKAGE, "scope": "private-sentinel"}]},
+        {**V2_BASE, "packages": [{**V2_PACKAGE, "ecosystem": "private-sentinel"}]},
+        {**V2_BASE, "packages": [{**V2_PACKAGE, "name": ""}]},
+        {**V2_BASE, "packages": [{**V2_PACKAGE, "expression": 17}]},
+        {**V2_BASE, "packages": [V2_PACKAGE, {**V2_PACKAGE, "reason": "again"}]},
+        {**V2_BASE, "reviewed": "api-lib"},
+        {**V2_BASE, "reviewed": [without(V2_REVIEWED, "version")]},
+        {**V2_BASE, "reviewed": [{**V2_REVIEWED, "version": 2}]},
+        {**V2_BASE, "reviewed": [{**V2_REVIEWED, "reason": ""}]},
+        {**V2_BASE, "reviewed": [{**V2_REVIEWED, "ecosystem": "api"}]},
+        {**V2_BASE, "reviewed": [V2_REVIEWED, {**V2_REVIEWED, "reason": "again"}]},
+    ],
+)
+def test_invalid_v2_policy_fails_closed(snapshot, license_policy, policy):
+    web_license(snapshot, MPL)
+    api_license(snapshot, None)
+    assert check_policy(snapshot, license_policy, V2_BASE) == 0
+    assert check_policy(snapshot, license_policy, policy) == 1
+
+
+@pytest.mark.parametrize("key", ["packages", "reviewed"])
+def test_v2_entries_are_lists_even_when_empty(snapshot, license_policy, key):
+    assert check_policy(snapshot, license_policy, policy_v2(**{key: {}})) == 1

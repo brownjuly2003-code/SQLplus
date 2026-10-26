@@ -148,23 +148,70 @@ def check(root: Path, snapshot: Path) -> tuple[int, int]:
     return len(web), len(api)
 
 
+POLICY_FIELDS = {
+    1: {"version", "web", "api"},
+    2: {"version", "web", "api", "packages", "reviewed"},
+}
+PACKAGE_FIELDS = {"ecosystem", "name", "expression", "reason"}
+REVIEWED_FIELDS = {"name", "version", "expression", "reason"}
+
+
+def policy_entries(policy: dict, key: str, fields: set[str]) -> list[dict]:
+    entries = policy.get(key, [])
+    require(isinstance(entries, list), "invalid license policy entries")
+    for entry in entries:
+        require(
+            isinstance(entry, dict)
+            and set(entry) == fields
+            and all(nonempty(entry[field]) for field in fields),
+            "invalid license policy entry",
+        )
+    return entries
+
+
 def check_license_policy(snapshot: Path, path: Path) -> None:
-    """Match complete declared expressions; never infer SPDX from legacy text."""
+    """Match complete declared expressions; never infer SPDX from legacy text.
+
+    Version 2 admits an expression outside the global lists only for a named
+    package, and a Python expression missing from metadata only from a
+    reviewed name and version. Every such entry has to be used.
+    """
     policy = read_json(path)
+    require(isinstance(policy, dict), "invalid license policy fields")
+    version = policy.get("version")
     require(
-        isinstance(policy, dict) and set(policy) == {"version", "web", "api"},
-        "invalid license policy fields",
-    )
-    require(
-        type(policy["version"]) is int and policy["version"] == 1,
+        type(version) is int and version in POLICY_FIELDS,
         "unsupported license policy",
     )
+    require(set(policy) == POLICY_FIELDS[version], "invalid license policy fields")
     for ecosystem in ("web", "api"):
         values = policy[ecosystem]
         require(
             isinstance(values, list) and all(nonempty(value) for value in values),
             "invalid license allowlist",
         )
+    packages = set()
+    for entry in policy_entries(policy, "packages", PACKAGE_FIELDS):
+        key = (entry["ecosystem"], entry["name"], entry["expression"])
+        require(key not in packages, "duplicate package entry")
+        packages.add(key)
+    reviewed = {}
+    for entry in policy_entries(policy, "reviewed", REVIEWED_FIELDS):
+        key = (entry["name"], entry["version"])
+        require(key not in reviewed, "duplicate reviewed entry")
+        reviewed[key] = entry["expression"]
+    used_packages, used_reviewed = set(), set()
+
+    def allowed(ecosystem: str, name: str, expression: object) -> bool:
+        # An entry of another ecosystem or a missing expression never matches.
+        if expression in policy[ecosystem]:
+            return True
+        key = (ecosystem, name, expression)
+        if key not in packages:
+            return False
+        used_packages.add(key)
+        return True
+
     for component in read_json(snapshot / "web.cdx.json")["components"]:
         for item in component["licenses"]:
             require(isinstance(item, dict), "invalid license declaration")
@@ -181,15 +228,23 @@ def check_license_policy(snapshot: Path, path: Path) -> None:
                 )
                 expression = license_data["id"]
             require(
-                nonempty(expression) and expression in policy["web"],
+                allowed("web", component["name"], expression),
                 "web license not allowed",
             )
     for component in read_json(snapshot / "python-licenses.json"):
         expression = component.get("license_expression")
+        key = (component["name"], component["version"])
+        if expression is None and key in reviewed:
+            expression = reviewed[key]
+            used_reviewed.add(key)
         require(
-            nonempty(expression) and expression in policy["api"],
+            allowed("api", component["name"], expression),
             "Python license expression missing or not allowed",
         )
+    require(
+        used_packages == packages and used_reviewed == set(reviewed),
+        "unused license policy entry",
+    )
 
 
 def main() -> int:

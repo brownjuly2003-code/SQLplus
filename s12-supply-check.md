@@ -83,3 +83,5 @@ Cache и stderr не включаются. Сетевой отказ или advi
 Локальные артефакты: `.tmp/s12-fresh-audit-20261023/` (не коммитятся).
 GitHub-run не выполнен. Утверждение license policy, provenance, bundled
 dependencies и полный R3 остаются открытыми; S12 не объявляется завершённым.
+
+Политика поставки утверждена 2026-10-26, схема v2 и применение к снимку — [s12-license-policy.md](s12-license-policy.md).

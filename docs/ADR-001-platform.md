@@ -77,7 +77,7 @@ SQLplus строится как собственный продукт: **FastAPI
 | psycopg / psycopg_pool | 3.3.5 / 3.3.1 | LGPL-3.0 | Wheel-only PASS. Внутренний деплой — без ограничений; при дистрибуции третьим лицам проверить условия `psycopg[binary]` и зафиксировать в `docs/LICENSES.md` |
 | Alembic | 1.20.0 | MIT | Только control plane |
 | argon2-cffi / argon2-cffi-bindings | 25.1.0 / **25.1.0** | MIT | Binding 26.1.0 не имеет подходящего Intel macOS CPython 3.13 wheel; pin обязателен |
-| pglast | 8.4 | BSD | 121 SQL case / 233 tests PASS; валидация рекурсивная по AST после токенизатора `:name` |
+| pglast | 8.4 | GPL-3.0-or-later | 121 SQL case / 233 tests PASS; валидация рекурсивная по AST после токенизатора `:name`. Допуск — только при установке владельцем, `docs/LICENSES.md` |
 | pycryptodomex | **3.23.0** | BSD-2-Clause / Public Domain | D9 (S2c1): AES-256-GCM envelope секретов, import `Cryptodome`. abi3 wheels win_amd64 и macOS x86_64/universal2, без зависимостей, без известных advisories. `cryptography` отклонён: 49.0.0+ без wheel для Intel macOS, 48.0.1 — GHSA-m2h6-j472-rp4c, GHSA-jwv3-5hgf-82ww, GHSA-g6cj-pr64-35w5 (X.509/PKCS7) |
 | Uvicorn / httpx2 | 0.52.4 / 2.12.0 | BSD-3-Clause | Toolchain snapshot; application owns shutdown before `server.should_exit` |
 | pytest / Ruff | 9.1.1 / 0.16.7 | MIT | Development gate snapshot |
@@ -99,6 +99,7 @@ SQLplus строится как собственный продукт: **FastAPI
 | EDB installer | PostgreSQL 16.15 Windows x64 | PostgreSQL | Служба Windows для разработки |
 
 ## Журнал
+- 2026-10-26 — S12: лицензия pglast исправлена с BSD на GPL-3.0-or-later по `License-Expression` wheel 8.4; BSD — лицензия libpg_query внутри пакета. Утверждённая license policy допускает pglast и LGPL psycopg только при установке владельцем на своей инфраструктуре; передача сборки третьим лицам — новое решение (`docs/LICENSES.md`).
 - 2026-09-24 — S2c1, D9: AEAD library для envelope секретов — `pycryptodomex==3.23.0` (exact pin в `api/pyproject.toml` и `api/uv.lock`). `cryptography` 49.0.0+ не публикует wheel для Intel macOS (проект wheel-only, iMac — Intel), а 48.0.1 несёт три advisories (GHSA-m2h6-j472-rp4c, GHSA-jwv3-5hgf-82ww, GHSA-g6cj-pr64-35w5 — X.509/PKCS7, не AES-GCM); pycryptodomex 3.23.0 — abi3 wheels для win_amd64 и macOS x86_64/universal2, без зависимостей и известных advisories.
 - 2026-09-12 — S1c: toolchain snapshot закреплён, выбран TypeScript 6.0.3 и `argon2-cffi-bindings==25.1.0`. По evidence S1b ADR-C2 поднят 2→4, ADR-C5 2→5, Custom axis B 89→114; оба kill-порога пройдены, GO на S2a. После повышения S14a до L остаётся 21 слайс: прогноз 35–59 рабочих дней с резервом.
 - 2026-09-10 — v2: матрица C1–C9, knockout K1/K2, стек проверен по официальным источникам.

@@ -1,62 +1,126 @@
 # Лицензии зависимостей SQLplus
 
-Срез S12, 2026-10-23. Это инвентаризация объявленных upstream лицензий,
-а не утверждённая политика допуска или заключение об условиях дистрибуции.
+Инвентаризация — срез S12, 2026-10-23. Политика допуска утверждена
+2026-10-26 для модели поставки v1 — [s12-license-policy.md](../s12-license-policy.md).
+Это решение о допуске зависимостей, а не юридическое заключение.
 
 Источники: [web SBOM](security/s12-supply/web.cdx.json) — license metadata
 из npm lock; [Python metadata](security/s12-supply/python-licenses.json) —
 PyPI JSON для каждой из 40 точных версий uv.lock. Все 522 web-компонента
 имеют license metadata. Для Python сохранены SPDX expression, classifiers
 и legacy license field; пустой expression не подменяется предположением.
-
-| Компоненты | Объявленная лицензия | Открытая проверка |
-|---|---|---|
-| pglast 8.4 | GPL-3.0-or-later | Условия распространения приложения вместе с библиотекой; решение для выбранной модели поставки |
-| psycopg / psycopg-binary 3.3.5, psycopg-pool 3.3.1 | LGPL-3.0-only | Условия поставки binary wheel и включённых native libraries; ранее отмечено в ADR-001 |
-| @axe-core/playwright и другие web dependencies | MPL-2.0 (26 компонентов в SBOM) | Состав реально распространяемого продукта, notices и условия на изменённые файлы |
-| @fontsource-variable/golos-text | OFL-1.1 | Сохранение font license/notices в поставке |
-| caniuse-lite 1.0.30001814 | CC-BY-4.0 | Требуемая атрибуция при включении в поставку |
-
-Остальные объявленные web licenses: MIT, BSD-2/3-Clause, Apache-2.0, ISC,
-0BSD, BlueOak-1.0.0, Python-2.0, Unlicense, MIT OR CC0-1.0.
 Полная частотная таблица — [verification.json](security/s12-supply/verification.json).
 
-Не закрыты: утверждение license policy, проверка текстов лицензий из
-дистрибутивов и bundled native dependencies, notices для итоговой поставки,
-автоматический CI gate с утверждённой policy. Офлайн-проверка наличия metadata
-и соответствия lock уже реализована с отрицательными fixtures:
-`python tools/supply_check.py --snapshot docs/security/s12-supply`.
-Без дополнительного параметра она не оценивает условия допуска лицензий.
-Поэтому SEC-S10-06 и S12-SUPPLY-01 не отмечены завершёнными.
+## Модель поставки v1
 
-## Проверка явно заданной политики
+SQLplus v1 устанавливает и эксплуатирует владелец на своей инфраструктуре
+(`docs/DEPLOY.md`, S14a): процесс API с зависимостями из PyPI по `uv.lock`,
+пользователи работают через браузер. Сборка, wheel или образ третьим лицам
+не передаются. Браузер получает только web bundle; его runtime-зависимости
+(122 из 522 по флагам `dev` npm lock) — MIT, ISC, Apache-2.0, BSD-3-Clause,
+0BSD, Unlicense и OFL-1.1 у шрифта. Передача сборки третьим лицам — другая
+модель поставки и новое решение по политике, прежде всего по GPL-3.0-or-later
+у pglast.
 
-`python tools/supply_check.py --snapshot docs/security/s12-supply --license-policy policy.json`
+## Утверждённая политика
+
+[policy.json](security/s12-licenses/policy.json), версия 2.
+
+Общий список — permissive licenses, которые требуют не больше сохранения
+notice, и только те, что есть в снимке на дату утверждения:
+
+- web — MIT, ISC, Apache-2.0, BSD-2-Clause, BSD-3-Clause, 0BSD, Unlicense,
+  BlueOak-1.0.0, Python-2.0, `(MIT OR CC0-1.0)`;
+- api — MIT, MIT-0, Apache-2.0, BSD-2-Clause, BSD-3-Clause, PSF-2.0,
+  `Apache-2.0 OR BSD-2-Clause`, `MIT AND PSF-2.0`, `BSD-2-Clause AND Unlicense`.
+
+Copyleft и лицензии не для кода — только у названного пакета, с причиной:
+
+| Пакет | Лицензия | Где используется | Условие |
+|---|---|---|---|
+| pglast | GPL-3.0-or-later | runtime API: AST-проверка SQL | Допустим при установке владельцем; передача третьим лицам требует нового решения — GPL распространяется на поставку вместе с SQLplus |
+| psycopg, psycopg-binary, psycopg-pool | LGPL-3.0-only | runtime API: драйвер PostgreSQL | Wheels PyPI без изменений; при передаче — notices, текст LGPL и лицензии native libraries в psycopg-binary |
+| axe-core, @axe-core/playwright | MPL-2.0 | dev: проверки доступности в тестах | В bundle не входят, файлы не изменяются |
+| lightningcss и 11 platform-пакетов | MPL-2.0 | dev: CSS при сборке Vite | В bundle не входят, файлы не изменяются |
+| @fontsource-variable/golos-text | OFL-1.1 | runtime web: шрифт интерфейса | License шрифта идёт в поставке вместе с ним |
+| caniuse-lite | CC-BY-4.0 | dev: данные browserslist при сборке | В bundle не входит |
+
+Python-пакет без `License-Expression` в metadata допускается только записью
+`reviewed`: имя, точная версия, SPDX-выражение и источник проверки — файл
+license в wheel. Таких 7: colorama 0.4.6 — BSD-3-Clause, h11 0.16.0 — MIT,
+pluggy 1.6.0 — MIT, psutil 7.2.2 — BSD-3-Clause, pycryptodomex 3.23.0 —
+`BSD-2-Clause AND Unlicense` (код PyCrypto — public domain текстом Unlicense,
+вклад PyCryptodome — BSD 2-Clause), sqlalchemy 2.0.52 — MIT, tzdata 2026.4 —
+Apache-2.0. Запись привязана к версии: после обновления пакет проверяют заново.
+
+Новая зависимость с лицензией вне политики роняет gate. Допуск — изменение
+`policy.json` с причиной, видимое в diff и ревью.
+
+Применение: `python tools/supply_check.py --snapshot docs/security/s12-supply --license-policy docs/security/s12-licenses/policy.json`
+— `PASS web=522 api=40 license-policy=PASS`. Job `verify` workflow
+`supply-snapshot.yml` (ubuntu) применяет политику к сохранённому снимку и
+выполняется `ci_local.py` перед push; `fresh-audit` применяет её к свежему
+web SBOM.
+
+## Не закрыто
+
+- Notices поставки: файл third-party notices для web bundle и зависимостей
+  API, текст OFL рядом со шрифтом — упаковка S14a.
+- Тексты лицензий из дистрибутивов прочитаны только у 7 пакетов `reviewed`;
+  у остальных допуск идёт по SPDX metadata upstream.
+- Лицензии native libraries внутри psycopg-binary (libpq и её зависимости)
+  в SBOM не видны; для модели v1 они условий не добавляют, при передаче
+  третьим лицам их проверяют.
+- Юридическая проверка не проводилась.
+
+## Формат политики
+
+`python tools/supply_check.py --snapshot <snapshot> --license-policy policy.json`
 сначала проверяет целостность снимка и отсутствие advisories, затем лицензии.
-Пример формата ниже предназначен для тестового набора с MIT; он не является
-утверждённой политикой SQLplus и не разрешает текущую поставку:
+
+Версия 1 — ровно три поля: `version` (integer 1), `web` и `api` — списки
+непустых строк. Пустой список запрещает все лицензии экосистемы.
 
 ```json
 {"version": 1, "web": ["MIT"], "api": ["MIT"]}
 ```
 
-Файл содержит ровно эти три поля; версия — integer 1, `web` и `api` — списки
-непустых строк. Пустой список запрещает все лицензии соответствующей экосистемы.
+Версия 2 добавляет обязательные `packages` и `reviewed`, пустые списки
+допустимы:
+
+```json
+{
+  "version": 2,
+  "web": ["MIT"],
+  "api": ["MIT"],
+  "packages": [
+    {"ecosystem": "api", "name": "pglast", "expression": "GPL-3.0-or-later", "reason": "..."}
+  ],
+  "reviewed": [
+    {"name": "h11", "version": "0.16.0", "expression": "MIT", "reason": "..."}
+  ]
+}
+```
+
+Запись `packages` допускает одно выражение у одного имени одной экосистемы
+(`web` или `api`), любой версии. Запись `reviewed` задаёт выражение
+Python-пакету, у которого `license_expression` равен `null`, только для
+точных имени и версии; само выражение проходит общий список или запись
+`packages`. Каждое поле записи — непустая строка, лишних полей нет, повтор
+записи — FAIL. Неиспользуемая запись — тоже FAIL: `packages` с выражением,
+которое уже допускает общий список, другого имени или экосистемы, `reviewed`
+для пакета с выражением в metadata или другой версии.
+
 Сопоставление точное, с учётом регистра и пробелов, без wildcard и автоматического
 разбора `AND`/`OR`: `MIT OR Apache-2.0` требует отдельного разрешения всей строки.
 Каждый элемент web `licenses` должен содержать либо `expression`, либо `license`
 с SPDX `id`, без `name`. Совместные или неоднозначные формы отклоняются.
-Для Python используется только `license_expression`; legacy `license` и classifiers
-не преобразуются в SPDX. Их отсутствие требует проверки метаданных до допуска.
+Для Python используется `license_expression`; legacy `license` и classifiers
+не преобразуются в SPDX — пакет без expression требует записи `reviewed`.
 
 Успех добавляет `license-policy=PASS` и возвращает exit 0. Нарушение политики,
 неизвестная декларация, отсутствующий или некорректный файл возвращают exit 1
-без вывода входных значений. Без `--license-policy` прежний режим сохранён.
-Инструмент не проверяет юридическую корректность списка или синтаксис SPDX;
-политика должна поступать из доверенного, отдельно проверенного источника.
-CI workflow `.github/workflows/supply-snapshot.yml` проверяет механизм на
-положительных и отрицательных fixtures и сверяет сохранённый snapshot с locks.
-Отдельный job `fresh-audit` собирает новые advisory reports и SBOM; Python
-license metadata переносит из проверенного сохранённого снимка.
-Политика к реальному снимку не применяется: её утверждение, обновление
-лицензионных метаданных и условия распространения по-прежнему открыты.
+без вывода входных значений. Без `--license-policy` прежний режим сохранён и
+допуск лицензий не оценивает. Инструмент не проверяет юридическую корректность
+списка или синтаксис SPDX; политика поступает из репозитория и меняется только
+через ревью.
