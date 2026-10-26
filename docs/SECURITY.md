@@ -497,7 +497,13 @@ CSRF secret имеет не меньше 256 bits entropy, передаётся 
 `csrf_token` из auth response и `X-CSRF-Token` request header и сравнивается с
 `csrf_hash` именно найденной session. Token другой active session того же user
 не подходит. `GET /api/v1/auth/csrf` ротирует CSRF secret текущей session, не
-меняя cookie или её absolute expiry. Ротация, закоммиченная после CSRF stage
+меняя cookie или её absolute expiry. Ротирует только запрос без
+`Sec-Fetch-Site` либо с одним значением `same-origin` или `none`; другой — в
+том числе cross-site навигация, которая несёт cookie `SameSite=Lax`, —
+получает `403 csrf`, и token открытой вкладки остаётся (SEC-S2B-09; ревью
+2026-10-24, находка 9). Остаток: browser без Fetch Metadata такой
+навигацией по-прежнему ротирует token, и следующая запись вкладки получает
+один `403 csrf`. Ротация, закоммиченная после CSRF stage
 запроса, но до его idle refresh (у logout, logout-all, password change и
 выдачи reset link — до блокировки строки session в их transaction), даёт
 этому запросу `403 csrf`
@@ -695,6 +701,7 @@ SEC-S2B-05/07 (PATCH, reset-link) повторяется в S10. Эта табл
 | SEC-S2B-06 | Существующий report; author без `can_edit` имеет две active sessions с разными CSRF; отдельный control author имеет `can_edit` и connection `can_use` | Вызвать `PUT /api/v1/reports/{slug}/draft` с valid `PutDraftRequest`: без token, с token другой session, со своим token и отдельно как authorized control | Без/с чужим token — 403/`csrf`, report, `report_acl` и connection lookup не вызваны; свой token без `can_edit` — 403/`denied`, report/ACL lookup вызван, connection lookup не вызван; authorized control — 200/— | SI-12 |
 | SEC-S2B-07 | Sentinels в password, cookie, CSRF и reset token | Выполнить login, CSRF rotation, reset-link issue/reset, password change и logout; проверить responses, `Set-Cookie` и structured logs | Login, CSRF rotation и password change: 200/—; reset-link: 201/—; reset и logout: 204/—; cookie flags exact; sentinels отсутствуют вне разрешённых token fields/`Set-Cookie` | SI-09, SI-13, SI-17 |
 | SEC-S2B-08 | Clean `assist`, затем active sessions | Попытаться bootstrap по HTTP; создать admin CLI; replay reset; выполнить global revoke CLI | HTTP bootstrap 404/`not_found`; CLI success exit 0 без secrets; replay 400/`invalid_request`; revoked cookie 401/`unauthenticated` | SI-16 |
+| SEC-S2B-09 | Active session; token открытой вкладки известен | `GET /api/v1/auth/csrf` с `Sec-Fetch-Site` `cross-site`, `same-site`, в другом регистре, пустым и двумя заголовками; затем с `same-origin`, `none` и без заголовка | Первые — 403/`csrf`, `csrf_hash` не изменён, прежний token пишет; остальные — 200/— с новым token (ревью 2026-10-24, находка 9) | SI-12 |
 
 ### 7.2 S2c — connections, secrets и connection ACL
 

@@ -78,6 +78,13 @@ CSRF token возвращают login, password change и `GET /api/v1/auth/csrf
 password reset являются публичными исключениями. `GET` CSRF не требует.
 Ошибка даёт `403 csrf` и не засчитывается как ACL-проверка.
 
+`GET /api/v1/auth/csrf` ротирует token, только если заголовка
+`Sec-Fetch-Site` нет либо он один и равен `same-origin` или `none` (адрес
+набран пользователем). Другое значение или несколько заголовков дают
+`403 csrf` после session stage, и token не меняется: cross-site навигация
+несёт cookie `SameSite=Lax`, и её ротация обнуляла token открытой вкладки
+(ревью 2026-10-24, находка 9).
+
 Guard выполняется строго в порядке:
 
 1. session и активность principal;
@@ -194,7 +201,7 @@ target. Snapshot между requests не удерживается; `complete` �
 | POST | /api/v1/auth/logout | session + CSRF | 204 | 401 unauthenticated, 403 csrf, 503 service_unavailable |
 | POST | /api/v1/auth/logout-all | session + CSRF | 204 | 401 unauthenticated, 403 csrf, 503 service_unavailable |
 | GET | /api/v1/auth/me | session | 200 | 401 unauthenticated, 503 service_unavailable |
-| GET | /api/v1/auth/csrf | session | 200 | 401 unauthenticated, 503 service_unavailable |
+| GET | /api/v1/auth/csrf | session | 200 | 401 unauthenticated, 403 csrf, 503 service_unavailable |
 | PUT | /api/v1/auth/password | session + CSRF | 200 | 400 invalid_request, 401 unauthenticated, 403 csrf, 503 service_unavailable |
 | POST | /api/v1/auth/password/reset | reset token | 204 | 400 invalid_request, 503 service_unavailable |
 | GET | /api/v1/reports | session + row ACL | 200 | 400 invalid_request, 401 unauthenticated, 503 service_unavailable |
@@ -523,7 +530,7 @@ session (SCREENS §2).
 | `POST /api/v1/auth/logout` | session → CSRF; revoke только текущей session | Без body | `204`, body отсутствует, cookie очищена | `unauthenticated`, `csrf`, `service_unavailable` |
 | `POST /api/v1/auth/logout-all` | session → CSRF; revoke всех sessions текущего user, включая текущую | Без body | `204`, body отсутствует, cookie очищена | `unauthenticated`, `csrf`, `service_unavailable` |
 | `GET /api/v1/auth/me` | session | Без body/query | `200 UserSelf` | `unauthenticated`, `service_unavailable` |
-| `GET /api/v1/auth/csrf` | session; ротирует только CSRF secret этой session | Без body/query | `200 {csrf_token: string}` | `unauthenticated`, `service_unavailable` |
+| `GET /api/v1/auth/csrf` | session; ротирует только CSRF secret этой session и только без `Sec-Fetch-Site` либо с `same-origin` или `none` | Без body/query | `200 {csrf_token: string}` | `unauthenticated`, `csrf`, `service_unavailable` |
 | `PUT /api/v1/auth/password` | session → CSRF; проверяет current password | `PasswordChangeRequest` | `200 AuthSession`; все старые sessions revoked, текущий browser получает новую cookie/CSRF | `invalid_request`, `unauthenticated`, `csrf`, `service_unavailable` |
 | `POST /api/v1/auth/password/reset` | Public reset token, CSRF/session не применяются | `PasswordResetRequest` | `204`; token consumed, все sessions user revoked | `invalid_request`, `service_unavailable` |
 

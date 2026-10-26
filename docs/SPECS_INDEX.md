@@ -98,6 +98,7 @@
 | SEC-S2B-06 | docs/specs/auth.md | SEC-S2B-06 / SI-12 — POST без CSRF-токена не доходит до ACL |
 | SEC-S2B-07 | docs/specs/auth.md | SEC-S2B-07 / SI-13 — sentinels не попадают в тело и логи |
 | SEC-S2B-08 | docs/specs/auth.md | SEC-S2B-08 / SI-16 — HTTP bootstrap даёт 404 |
+| SEC-S2B-09 | docs/specs/auth.md | SEC-S2B-09 — cross-site навигация не ротирует CSRF |
 | SEC-S2C-01 | docs/specs/connections.md | SEC-S2C-01 / SI-02 — save и preview без can_use не открывают target |
 | SEC-S2C-02 | docs/specs/connections.md | SEC-S2C-02 — viewer с can_use не проходит role/resource guard |
 | SEC-S2C-03 | docs/specs/connections.md | SEC-S2C-03 / SI-03 — northwind_ro без superuser, TEMP и createdb |

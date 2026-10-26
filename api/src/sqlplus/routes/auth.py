@@ -9,7 +9,7 @@ from fastapi import Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 from sqlplus import reset_tokens
-from sqlplus.app import ApiError, UTF8JSONResponse, api_error
+from sqlplus.app import ApiError, UTF8JSONResponse, api_error, csrf_rejected
 from sqlplus.clock import rfc3339
 from sqlplus.db import assist_connection
 from sqlplus.keys import decode_master_key
@@ -288,10 +288,20 @@ async def me(
     return UTF8JSONResponse(principal.user_self())
 
 
+# Review 2026-10-24, finding 9: a cross-site navigation carries the Lax
+# cookie, and the rotation it caused voided the token of the open tab. A
+# browser names the initiator; `none` is an address the user typed. A request
+# without the header is no browser page and rotates as before.
+_ROTATING_FETCH_SITES = frozenset({"same-origin", "none"})
+
+
 async def csrf(
     request: Request, principal: Annotated[Principal, Depends(require_session)]
 ) -> Response:
     """Rotate only this session's CSRF secret; cookie and expiry unchanged."""
+    sites = request.headers.getlist("sec-fetch-site")
+    if sites and (len(sites) != 1 or sites[0] not in _ROTATING_FETCH_SITES):
+        raise csrf_rejected()
     token = new_secret()
     state = request.app.state
     async with assist_connection(state.assist_pool) as conn:
@@ -472,7 +482,7 @@ router = stub_router(
         Op("POST", "/api/v1/auth/logout", 204, (401, 403, 503)),
         Op("POST", "/api/v1/auth/logout-all", 204, (401, 403, 503)),
         Op("GET", "/api/v1/auth/me", 200, (401, 503), success_model=UserSelf),
-        Op("GET", "/api/v1/auth/csrf", 200, (401, 503), success_model=CsrfToken),
+        Op("GET", "/api/v1/auth/csrf", 200, (401, 403, 503), success_model=CsrfToken),
         Op(
             "PUT",
             "/api/v1/auth/password",

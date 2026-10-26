@@ -173,7 +173,7 @@ Role change и deactivation через сервисную операцию из�
 - **THEN** role change и deactivation отзывают все sessions: каждая отозванная cookie даёт HTTP 401 и `error_class=unauthenticated`; reactivation не оживляет отозванную cookie; no-op ничего не отзывает; `revoked_at` равен значению часов приложения
 
 ## Requirement: CSRF проверяется до role и resource ACL
-Authenticated POST/PUT/PATCH/DELETE, кроме public login/reset, SHALL требовать `X-CSRF-Token`, привязанный к найденной session. Отсутствующий или чужой token SHALL давать HTTP 403 и `error_class=csrf` до lookup `report_acl` и `connection_acl`. `GET /api/v1/auth/csrf` SHALL менять только CSRF secret (`docs/SECURITY.md` §5.3, SI-12; `docs/API.md` guard order). Idle refresh изменяющего запроса SHALL под `FOR UPDATE` строки session повторно сверять её `csrf_hash` с принятым token; logout, logout-all и password change SHALL повторять эту сверку под блокировкой в своей transaction, как и выдача reset link (`docs/specs/admin.md`). Ротация, закоммиченная до этой блокировки, SHALL давать HTTP 403 `csrf` без изменений и без отзыва session (S12-AUTH-02).
+Authenticated POST/PUT/PATCH/DELETE, кроме public login/reset, SHALL требовать `X-CSRF-Token`, привязанный к найденной session. Отсутствующий или чужой token SHALL давать HTTP 403 и `error_class=csrf` до lookup `report_acl` и `connection_acl`. `GET /api/v1/auth/csrf` SHALL менять только CSRF secret (`docs/SECURITY.md` §5.3, SI-12; `docs/API.md` guard order) и SHALL ротировать его, только если `Sec-Fetch-Site` отсутствует либо единственный и равен `same-origin` или `none`; другой SHALL давать HTTP 403 `csrf` после session stage без изменения `csrf_hash` (SEC-S2B-09). Idle refresh изменяющего запроса SHALL под `FOR UPDATE` строки session повторно сверять её `csrf_hash` с принятым token; logout, logout-all и password change SHALL повторять эту сверку под блокировкой в своей transaction, как и выдача reset link (`docs/specs/admin.md`). Ротация, закоммиченная до этой блокировки, SHALL давать HTTP 403 `csrf` без изменений и без отзыва session (S12-AUTH-02).
 
 ### Scenario: S12-AUTH-02 — ротация CSRF во время запроса отказывает старому token
 - **GIVEN** admin `PATCH /api/v1/admin/users/{user_id}` прошёл session/CSRF stage и задержан перед idle refresh; отдельно logout, logout-all и password change прошли guard и задержаны перед своей transaction
@@ -184,6 +184,12 @@ Authenticated POST/PUT/PATCH/DELETE, кроме public login/reset, SHALL тре
 - **GIVEN** существующий report; author без `can_edit` имеет две active sessions с разными CSRF; control author имеет `can_edit` и `can_use`
 - **WHEN** вызывают `PUT /api/v1/reports/{slug}/draft` с valid `PutDraftRequest` без token, с token другой session, со своим token и как authorized control
 - **THEN** без/с чужим token — HTTP 403 и `error_class=csrf`, report/`report_acl`/connection lookup не вызваны; свой token без `can_edit` — HTTP 403 и `error_class=denied`, report/ACL lookup вызван, connection lookup не вызван; authorized control — HTTP 200
+
+### Scenario: SEC-S2B-09 — cross-site навигация не ротирует CSRF
+- **GIVEN** active session и token открытой вкладки
+- **WHEN** `GET /api/v1/auth/csrf` приходит с `Sec-Fetch-Site` `cross-site`, `same-site`, `Same-Origin`, пустым, двумя заголовками `same-origin` и списком `same-origin, cross-site`; затем с `same-origin`, `none` и без заголовка; отдельно `cross-site` без cookie; в браузере — ссылка со страницы `127.0.0.1` на `localhost`
+- **THEN** первые — HTTP 403 `csrf`, `csrf_hash` прежний, logout с прежним token — HTTP 204; `same-origin`, `none` и без заголовка — HTTP 200 с новым token; без cookie — HTTP 401; в браузере навигация несёт cookie и получает HTTP 403, а вкладка выходит с token из login
+- **Verification**: `api/tests/test_csrf_fetch_site_s12.py`, `web/tests/csrf-fetch-site.spec.ts`.
 
 ## Requirement: cookie flags exact, raw secrets не покидают Set-Cookie
 Cookie `__Host-sqlplus_session` SHALL иметь атрибуты `HttpOnly; Secure; SameSite=Lax; Path=/` без `Domain`. Responses и structured logs SHALL NOT содержать raw cookie, password, CSRF или reset token вне разрешённых token fields и `Set-Cookie` (`docs/SECURITY.md` §§5.3, 6.2, SI-13).
