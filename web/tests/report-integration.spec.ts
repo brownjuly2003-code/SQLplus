@@ -1,8 +1,9 @@
 import { writeFile } from 'node:fs/promises'
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type Request } from '@playwright/test'
 import { screenshotPath } from './screenshots'
 import { scrollBottomUntil, scrollTopUntil } from './grid-scroll'
+import { keepStreamBodies, streamText } from './stream-body'
 import {
   reportSearch,
   parseSearch,
@@ -30,7 +31,7 @@ function captureRuns(page: Page, slug: string) {
       return
     records.push(
       (async () => {
-        const lines = (await response.text())
+        const lines = (await streamText(response))
           .trimEnd()
           .split('\n')
           .map((line) => JSON.parse(line))
@@ -53,6 +54,9 @@ async function scrollBottom(page: Page) {
     })
 }
 
+test.beforeEach(async ({ page }) => {
+  await keepStreamBodies(page)
+})
 test.afterEach(async ({ page }) => {
   expect(await page.pageErrors()).toEqual([])
 })
@@ -201,12 +205,18 @@ test('S6a grid: 101285-row target stops at 500 without exposing a total', async 
   ).not.toHaveText('—')
   await expect(page.getByRole('status')).toContainText('Итог ещё неизвестен')
   for (const offset of [100, 200, 300, 400]) {
-    const response = page.waitForResponse(
-      (response) =>
-        response.url().endsWith('/order_lines_100k/run') &&
-        response.request().postDataJSON().offset === offset,
+    const block = (request: Request) =>
+      request.url().endsWith('/order_lines_100k/run') &&
+      request.postDataJSON().offset === offset
+    const requested = page.waitForRequest(block)
+    const response = page.waitForResponse((response) =>
+      block(response.request()),
     )
-    await scrollBottomUntil(page, page.locator(`[row-id="${offset}"]`))
+    await scrollBottomUntil(
+      page,
+      page.locator(`[row-id="${offset}"]`),
+      requested,
+    )
     await response
     await expect(
       page.locator(`[row-id="${offset}"] [col-id="order_id"]`),
@@ -312,7 +322,7 @@ test('S6a metadata: three reports share one screen and viewer PII is masked', as
   await expect(page.locator('[row-id="0"] [col-id="ship_name"]')).toHaveText(
     '***',
   )
-  const lines = (await (await response).text())
+  const lines = (await streamText(await response))
     .trimEnd()
     .split('\n')
     .map((line) => JSON.parse(line))
@@ -371,7 +381,7 @@ test('S6a states: empty, invalid parameter and real timeout remain distinct', as
   await page.getByRole('button', { name: 'Выполнить', exact: true }).click()
   const result = await response
   expect([200, 504]).toContain(result.status())
-  expect(await result.text()).toContain('"error_class":"timeout"')
+  expect(await streamText(result)).toContain('"error_class":"timeout"')
   await expect(page.getByRole('alert')).toHaveAttribute(
     'data-message-key',
     'run.timeout',

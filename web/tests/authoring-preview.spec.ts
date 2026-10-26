@@ -3,6 +3,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { screenshotPath } from './screenshots'
 import { fixtureControl, observeSlot } from './report-controls'
+import { keepStreamBodies, settled, streamText } from './stream-body'
 import { readRun } from '../src/lib/report-data'
 
 const password = 'SQLplus-browser-fixture-2026'
@@ -110,6 +111,9 @@ function readCursor(editor: Locator) {
   })
 }
 
+test.beforeEach(async ({ page }) => {
+  await keepStreamBodies(page)
+})
 test.afterEach(async ({ page }) => {
   expect(await page.pageErrors()).toEqual([])
 })
@@ -632,7 +636,7 @@ test('PII and secret stay masked in NDJSON, DOM, React state, URL and console', 
   ).toBe(200)
   await page.reload()
   const run = await preview(page, slug)
-  const ndjson = await run.text()
+  const ndjson = await streamText(run)
   expect(run.status()).toBe(200)
   const records = ndjson
     .trim()
@@ -707,7 +711,7 @@ test('a terminal draft conflict after the header never captures results', async 
       })
     ).status(),
   ).toBe(200)
-  const records = (await run.text())
+  const records = (await streamText(run))
     .trim()
     .split('\n')
     .map((line) => JSON.parse(line))
@@ -762,7 +766,7 @@ test('empty and key warnings are distinct; timeout discards the previous capture
   ).toContainText('повторяющиеся')
   await sql(page, 'SELECT 1 AS id FROM (SELECT pg_sleep(3)) AS delay')
   const run = await preview(page, slug)
-  await run.finished()
+  await settled(run)
   await expect(page.locator('[data-message-key="run.timeout"]')).toBeVisible()
   await expect(
     page.getByRole('region', { name: 'Захваченные колонки' }),
@@ -883,7 +887,7 @@ test('edits during Save survive and cancel chained Preview; edits during Preview
   ).toHaveValue('8')
   const run = await preview(page, slug)
   await sql(page, 'SELECT :id AS id -- local edit')
-  await run.finished()
+  await settled(run)
   await expect(
     page.getByRole('button', { name: 'Предпросмотр', exact: true }),
   ).toHaveAttribute('aria-busy', 'false')

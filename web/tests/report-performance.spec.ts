@@ -7,6 +7,11 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, test } from '@playwright/test'
 import { fixtureControl } from './report-controls'
+import { keepStreamBodies, streamText } from './stream-body'
+
+test.beforeEach(async ({ page }) => {
+  await keepStreamBodies(page)
+})
 
 test('S6b M-FIRST: 100k first-page p95 after three warmups', async ({
   page,
@@ -106,7 +111,7 @@ test('S6b M-FIRST: 100k first-page p95 after three warmups', async ({
     expect(request.parameters.order_id ?? null).toBeNull()
     expect(request.sort ?? []).toEqual([])
     await expect(page.getByLabel('order_id', { exact: true })).toHaveValue('')
-    const records = (await response.text())
+    const records = (await streamText(response))
       .trimEnd()
       .split('\n')
       .map((line) => JSON.parse(line))

@@ -8,6 +8,7 @@ import {
   type TestInfo,
 } from '@playwright/test'
 import { screenshotPath } from './screenshots'
+import { keepStreamBodies, streamText } from './stream-body'
 import {
   parseSearch,
   reportSearch,
@@ -67,12 +68,15 @@ const drills = (calls: Call[]) => calls.filter((call) => call.kind === 'drill')
 const runs = (calls: Call[]) => calls.filter((call) => call.kind === 'run')
 
 async function records(response: Response) {
-  return (await response.text())
+  return (await streamText(response))
     .trimEnd()
     .split('\n')
     .map((line) => JSON.parse(line))
 }
 
+test.beforeEach(async ({ page }) => {
+  await keepStreamBodies(page)
+})
 test.afterEach(async ({ page }) => {
   expect(await page.pageErrors()).toEqual([])
 })

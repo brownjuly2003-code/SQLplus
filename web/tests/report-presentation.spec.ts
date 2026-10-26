@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { screenshotPath } from './screenshots'
+import { keepStreamBodies, streamText } from './stream-body'
 
 async function login(page: Page) {
   await page.goto('/login')
@@ -11,13 +12,17 @@ async function login(page: Page) {
   await expect(page).toHaveURL('/')
 }
 
+test.beforeEach(async ({ page }) => {
+  await keepStreamBodies(page)
+})
+
 test('S6b chart: keyboard toggle uses current rows and keeps the table accessible', async ({
   page,
 }) => {
   await login(page)
   const response = page.waitForResponse('**/sales_by_month_category/run')
   await page.goto('/r/sales_by_month_category')
-  const rows = (await (await response).text())
+  const rows = (await streamText(await response))
     .split('\n')
     .filter(Boolean)
     .map((line) => JSON.parse(line))

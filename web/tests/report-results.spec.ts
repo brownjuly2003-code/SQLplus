@@ -8,6 +8,7 @@ import {
 import { stringifySearch } from '../src/lib/report-state'
 import { fixtureControl, observeSlot } from './report-controls'
 import { scrollBottomUntil } from './grid-scroll'
+import { keepStreamBodies, streamText } from './stream-body'
 
 async function login(page: Page, role = 'viewer') {
   await page.goto('/login')
@@ -20,7 +21,7 @@ async function login(page: Page, role = 'viewer') {
 }
 
 async function outcome(response: Response) {
-  const records = (await response.text())
+  const records = (await streamText(response))
     .trimEnd()
     .split('\n')
     .map((line) => JSON.parse(line))
@@ -30,6 +31,9 @@ async function outcome(response: Response) {
   }
 }
 
+test.beforeEach(async ({ page }) => {
+  await keepStreamBodies(page)
+})
 test.afterEach(async ({ page }) => {
   expect(await page.pageErrors()).toEqual([])
 })
@@ -74,7 +78,16 @@ test('S6b state: truncated marks the 500-row cap on the 100k target', async ({
     '—',
   )
   for (const offset of [100, 200, 300, 400]) {
-    await scrollBottomUntil(page, page.locator(`[row-id="${offset}"]`))
+    const requested = page.waitForRequest(
+      (request) =>
+        request.url().endsWith('/order_lines_100k/run') &&
+        request.postDataJSON().offset === offset,
+    )
+    await scrollBottomUntil(
+      page,
+      page.locator(`[row-id="${offset}"]`),
+      requested,
+    )
     await expect(
       page.locator(`[row-id="${offset}"] [col-id="order_id"]`),
     ).not.toHaveText('—')

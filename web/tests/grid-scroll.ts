@@ -6,13 +6,27 @@ import { expect, type Locator, type Page } from '@playwright/test'
  * vertical scrollbar hidden for a moment and then grows it in two steps, so a
  * single `scrollTop = scrollHeight` can do nothing or stop short of the last
  * row, and the next block is never requested.
+ * `requested` settles once the page has asked for the block of `reached`;
+ * from then on the grid only has to draw it. Scrolling again while a slow
+ * block is on its way jumps past it: the grid asks for the next block, and
+ * `reached` leaves the rendered rows.
  */
-export async function scrollBottomUntil(page: Page, reached: Locator) {
+export async function scrollBottomUntil(
+  page: Page,
+  reached: Locator,
+  requested?: Promise<unknown>,
+) {
   const viewport = page.locator('.ag-body-vertical-scroll-viewport')
+  let asked = false
+  requested?.then(
+    () => (asked = true),
+    () => {},
+  )
   await expect(async () => {
-    await viewport.evaluate((element) => {
-      element.scrollTop = element.scrollHeight
-    })
+    if (!asked)
+      await viewport.evaluate((element) => {
+        element.scrollTop = element.scrollHeight
+      })
     await expect(reached).toBeAttached({ timeout: 500 })
   }).toPass({ timeout: 15_000 })
 }

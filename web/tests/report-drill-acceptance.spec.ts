@@ -13,6 +13,7 @@ import {
 } from '@playwright/test'
 import { login } from './authoring-helpers'
 import { scrollTopUntil } from './grid-scroll'
+import { keepStreamBodies, streamText } from './stream-body'
 import { parseSearch, reportSearch } from '../src/lib/report-state'
 
 // S8 acceptance (plan.md S8 DoD; docs/ACCEPTANCE.md §3.2, UX-3, UX-4 and the
@@ -443,6 +444,9 @@ test.afterAll(async () => {
   }
   expect(failures, 'cleanup must leave no carrier published').toEqual([])
 })
+test.beforeEach(async ({ page }) => {
+  await keepStreamBodies(page)
+})
 test.afterEach(async ({ page }) => {
   expect(await page.pageErrors()).toEqual([])
 })
@@ -485,7 +489,7 @@ const drills = (calls: Call[]) => calls.filter((call) => call.kind === 'drill')
 const runs = (calls: Call[]) => calls.filter((call) => call.kind === 'run')
 
 async function records(response: Answer) {
-  return (await response.text())
+  return (await streamText(response))
     .trimEnd()
     .split('\n')
     .map((line) => JSON.parse(line))
