@@ -50,6 +50,11 @@ _NO_TRAILER = object()
 _TEXT_FAMILY = frozenset({"text", "varchar", "json", "jsonb"})
 _CSV_BOM = b"\xef\xbb\xbf"
 _CSV_FORMULA = ("=", "+", "-", "@")
+# Excel splits a CSV on the list separator of the locale (`;` in ru-RU) and its
+# text import on TAB; the cell it starts after one of them, or after CR or LF,
+# ignores the quotes inside and drops a leading one. A formula prefix there,
+# past any quotes, is guarded as at the field start.
+_CSV_SPLIT_FORMULA = re.compile(r'[;\t\r\n]"*(?=[=+\-@])')
 _CSV_QUOTED = re.compile('[",\r\n]')
 _CSV_CHUNK_BYTES = 64 * 1024
 
@@ -326,9 +331,12 @@ def _csv_text(value: object, pg_type: str) -> str | None:
 
 
 def _csv_field(text: str, cell_cap: int, text_family: bool) -> tuple[str, bool]:
-    """Formula guard, cell cap, then quoting: the apostrophe counts in the cap."""
+    """Formula guard, cell cap, then quoting: the apostrophes count in the cap."""
     if text.startswith(_CSV_FORMULA):
         text = "'" + text
+    # The `in` scans are what keeps the common field off the slower regex.
+    if ";" in text or "\t" in text or "\r" in text or "\n" in text:
+        text = _CSV_SPLIT_FORMULA.sub("\\g<0>'", text)
     clipped = len(text.encode("utf-8")) > cell_cap
     if clipped:
         if cell_cap < _MARKER_BYTES:

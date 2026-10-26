@@ -14,7 +14,7 @@ Export SHALL идти той же published revision, что и view. Он SHALL
 - **THEN** control даёт HTTP 200; negative даёт HTTP 403 и `error_class=denied`; zero CSV bytes; target не вызывается
 
 ## Requirement: disclosure и formula-guard применяются к CSV
-`secret` SHALL быть `***`; `pii` raw только при `can_view_pii`. Поля, начинающиеся с `=`, `+`, `-`, `@`, SHALL получать leading apostrophe после disclosure. Masked huge PII SHALL считаться в `byte_cap` по размеру marker (`docs/SECURITY.md` SI-06, SI-07; `docs/EXEC_PIPELINE.md` §10).
+`secret` SHALL быть `***`; `pii` raw только при `can_view_pii`. Поля, начинающиеся с `=`, `+`, `-`, `@`, SHALL получать leading apostrophe после disclosure; тот же apostrophe SHALL стоять перед этими символами внутри field после `;`, TAB, CR или LF и идущих за ними `"`. Masked huge PII SHALL считаться в `byte_cap` по размеру marker (`docs/SECURITY.md` SI-06, SI-07; `docs/EXEC_PIPELINE.md` §10).
 
 ### Scenario: SEC-S9-02 — CSV маскирует pii и secret без can_view_pii
 - **GIVEN** CSV содержит none/PII/secret sentinels; user без PII right
@@ -27,9 +27,9 @@ Export SHALL идти той же published revision, что и view. Он SHALL
 - **THEN** без права HTTP 200 по размеру masked bytes; с правом HTTP 422 и `error_class=byte_cap` до bytes либо bounded truncated outcome; raw не появляется в error и log
 
 ### Scenario: SEC-S9-04 — formula prefix экранируется apostrophe
-- **GIVEN** header/data начинаются с `=`, `+`, `-`, `@`
+- **GIVEN** header/data начинаются с `=`, `+`, `-`, `@` или содержат их после `;`, TAB, CR, LF и возможных `"`
 - **WHEN** экспортируют и открывают bytes как RFC 4180
-- **THEN** HTTP 200; каждый field начинается с safe apostrophe после disclosure conversion
+- **THEN** HTTP 200; каждый field начинается с safe apostrophe после disclosure conversion, и такой же apostrophe стоит перед prefix после каждого `;`, TAB, CR и LF
 
 ## Requirement: обрыв export-stream отменяет run, UI не принимает partial
 Разрыв сокета во время export SHALL давать `run.status=cancelled` и `run.error_class=cancelled`. UI SHALL NOT принимать partial file (`docs/ACCEPTANCE.md` UX-6; `docs/EXEC_PIPELINE.md` §9).

@@ -5,7 +5,9 @@ adversarial-корпус. Срез 2026-10-26 поверх `80f1152`, без MyF
 
 - [x] `/security-review` по ветке: 42 коммита `origin/main...HEAD`
       (merge-base `c568338`), с S12 (`58ba08f`) и концом S10.
-- [ ] Проход sol по тому же диапазону.
+- [x] Проход sol по тому же диапазону: high 0, medium 0, low 0.
+- [x] Передача formula guard CSV проверена в Excel и закрыта срезом —
+      [s12-csv-formula.md](s12-csv-formula.md).
 
 ## `/security-review`
 
@@ -38,3 +40,29 @@ secret при смене host/port, `DISCARD ALL`); web (нет `dangerouslySetI
   CR, которые OWASP тоже перечисляет, не экранируются. Уверенность в
   эксплуатации ниже порога: нужен табличный редактор, который отрезает
   ведущий TAB или CR и вычисляет формулу. Передано sol.
+
+## sol
+
+`gpt-6.1-sol`, effort high, профиль cw, read-only, бриф
+[docs/reviews/REVIEW_sol_R3_prompt.md](docs/reviews/REVIEW_sol_R3_prompt.md): диапазон `c568338..151a74f`, тот же код и
+`docs/SECURITY.md` как threat model, принятые residual — не находки, ревью
+2026-10-24 не повторять. 66 команд чтения и поиска. Ответ без правок —
+[docs/reviews/REVIEW_sol_R3.md](docs/reviews/REVIEW_sol_R3.md).
+
+Итог: high 0, medium 0, low 0. Проверено то же, что у `/security-review`, плюс
+порядок ACL перед побочными эффектами, AAD секретов и supply chain CI с данными
+PR. TAB и CR в formula guard sol назвал гипотезой: medium, если табличный
+редактор вычисляет такую формулу.
+
+## Formula guard CSV
+
+Проба в desktop Excel 16.0 гипотезу в этом виде не подтвердила: при
+разделителе `,` ведущие TAB, CR и пробел остаются текстом. Она нашла обход,
+которого не видел ни один проход: Excel режет файл по разделителю списка
+локали (`;` в русской Windows) и при импорте текста по TAB, кавычки внутри
+такой ячейки не учитывает, и `a;=1+1` давал формулу. Прежний guard — 7 формул
+при `;` и 3 при TAB на 24 records пробы, текущий — 0. Исправление, тесты и
+остаток — [s12-csv-formula.md](s12-csv-formula.md).
+
+DoD R3 по `plan.md` («`/security-review` без high; sol без high»): оба прохода
+без high, единственная находка (medium, собственная проба) исправлена.

@@ -1182,7 +1182,11 @@ prefix с маркером `…[truncated]`, у остальных типов з
 обрезанная header cell на completeness не влияет.
 
 Если итоговое textual field начинается с `=`, `+`, `-` или `@`, перед ним
-добавляется ASCII apostrophe. Это делается после numeric/date conversion, но
+добавляется ASCII apostrophe. Так же apostrophe встаёт перед каждым из этих
+символов внутри field, если перед ним `;`, TAB, CR или LF, между ними
+допускаются только `"`: reader, который режет по одному из них (Excel — по
+разделителю списка локали и TAB), начинает там ячейку, кавычки внутри неё не
+учитывает и снимает одну ведущую. Это делается после numeric/date conversion, но
 до `cell_cap` и CSV quoting. То же правило обязательно для каждой header cell:
 sealed revision metadata задаёт author и она не является trust boundary. S9
 проверяет каждый из четырёх prefixes отдельно в header и data, а также safe

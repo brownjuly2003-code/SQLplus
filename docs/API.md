@@ -795,7 +795,11 @@ Header cells — labels видимых колонок published revision в по
 Disclosure mask идёт до type text, formula guard, `cell_cap` и quoting.
 Formula guard добавляет ASCII apostrophe к header/data field, начинающемуся
 на `=`, `+`, `-`, `@`; он идёт после numeric conversion, поэтому отрицательное
-число выходит как `'-7`. `numeric` не имеет exponent; `real` и
+число выходит как `'-7`. Тот же apostrophe встаёт перед `=`, `+`, `-`, `@`
+внутри field сразу после `;`, TAB, CR или LF, в том числе через идущие подряд
+`"`: `a;=1` выходит как `a;'=1`, `a;"=1` — как `"a;""'=1"`. Excel режет файл по
+разделителю списка локали (`;` в ru-RU), а импорт текста — по TAB, и кавычки
+внутри такой ячейки не учитывает. `numeric` не имеет exponent; `real` и
 `double precision` — кратчайшая десятичная запись, которая читается обратно
 в то же значение, exponent возможен (`1e+21`); timestamptz нормализуется в
 UTC `Z`; arrays используют PostgreSQL text; `bytea` — `\x` и hex в нижнем

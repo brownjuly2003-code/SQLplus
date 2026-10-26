@@ -879,7 +879,7 @@ crash-теста красные (строки connection уже версии 2);
 | SEC-S9-01 | Viewer имеет `can_view`, но не `can_export`; control отличается только flag | Export | Control 200/—; negative 403/`denied`, zero CSV bytes и target не вызывается | SI-02 |
 | SEC-S9-02 | CSV содержит none/PII/secret sentinels, user без PII right | Export и дождаться terminal status | CSV 200/—, status 200/— succeeded; none raw, PII/secret=`***`, raw sentinels отсутствуют | SI-06, SI-07 |
 | SEC-S9-03 | Огромное raw PII маскируется в короткий marker рядом с tight byte cap | Экспортировать без и с `can_view_pii` | Без права 200/— по размеру masked bytes; с правом 422/`byte_cap` до bytes либо bounded truncated outcome; raw не появляется в error/log | SI-07 |
-| SEC-S9-04 | Header/data начинаются с `=`, `+`, `-`, `@` | Export и открыть bytes как RFC 4180 | 200/—; каждый field начинается с safe apostrophe после disclosure conversion | SI-06 |
+| SEC-S9-04 | Header/data начинаются с `=`, `+`, `-`, `@` или содержат их после `;`, TAB, CR, LF и возможных `"` | Export и открыть bytes как RFC 4180 | 200/—; каждый field начинается с safe apostrophe после disclosure conversion, такой же apostrophe стоит перед prefix после каждого `;`, TAB, CR и LF; desktop Excel не находит формул ни при разделителе `,`, ни при `;` и TAB (`docs/security/s12-csv-excel/`) | SI-06 |
 | SEC-S9-05 | Export stream активен | Разорвать client socket и затем читать status | HTTP n/a; status endpoint 200/— с `cancelled/cancelled`; partial file не принимается UI | SI-05, SI-18 |
 
 ### 7.11 S10 — admin, journal, retention и extension registry
@@ -937,6 +937,7 @@ WorkOrder и `ARCHITECTURE.md` §§9–10.
 | Per-user target RLS | Author изолирован только target role/connection zone и видит все доступные ей SELECT/functions; viewer ACL не ограничивает author inference |
 | OIDC | Используется local password lifecycle; phishing, password policy и recovery burden остаются у operator/admin |
 | Keyset pagination | OFFSET меняет snapshot между страницами; это риск согласованности, а не access-control boundary |
+| CSV formula guard для любого reader | Guard CSV рассчитан на `,` по RFC 4180 и на `;`, TAB, CR, LF, по которым режет Excel (SEC-S9-04); reader, который режет по другому символу (пробел, вертикальная черта) и вычисляет формулы, не защищён. Apostrophe остаётся видимой частью текста ячейки |
 | Scheduler/saved views/pivot | Нет фоновых principals или новых persistent result stores; их добавление потребует отдельной threat model |
 | Реальная NL integration | Core schema/route не доказывают безопасный egress. X1 остаётся optional и не входит в release gate |
 

@@ -96,6 +96,11 @@ FORMULA_SQL = (
     "(ARRAY['=secret', '+secret', '-secret', '@secret', 'plain'])[n]::text "
     "AS hidden_value FROM generate_series(1, 5) AS n"
 )
+DELIMITER_SQL = (
+    "SELECT n::integer AS id, (ARRAY['a;=1+1', 'x' || chr(9) || '-1', "
+    "'a' || chr(10) || '\"@x;b', 'a;b'])[n]::text AS cell "
+    "FROM generate_series(1, 4) AS n"
+)
 SENTINEL_SQL = (
     "SELECT 1::integer AS id, 'open-sentinel'::text AS plain, "
     "'pii-sentinel'::text AS pii, 'secret-sentinel'::text AS secret"
@@ -501,6 +506,23 @@ def test_csv_text_of_every_type() -> None:
         ("a=1", "a=1"),
         (" =1", " =1"),
         ('=HYPERLINK("x","y")', '"\'=HYPERLINK(""x"",""y"")"'),
+        # A reader that splits on `;`, TAB, CR or LF starts a cell there.
+        ("a;=1+1", "a;'=1+1"),
+        ("b;=1+1;c", "b;'=1+1;c"),
+        ("a;-2+3", "a;'-2+3"),
+        ("x\t+1", "x\t'+1"),
+        ("\t=1+1", "\t'=1+1"),
+        ("a\n=1+1;x", '"a\n\'=1+1;x"'),
+        ("a\r\n-1", '"a\r\n\'-1"'),
+        ("a\r=1", '"a\r\'=1"'),
+        ("a\n@x", '"a\n\'@x"'),
+        # Such a cell drops one leading quote of its own: the guard goes past.
+        ('a;"=1+1;b', '"a;""\'=1+1;b"'),
+        ('a;""@x', '"a;""""\'@x"'),
+        ("a;b", "a;b"),
+        ("a; =1", "a; =1"),
+        ("a,=1", '"a,=1"'),
+        ('"=1', '"""=1"'),
     ],
 )
 def test_csv_field_guard_and_quoting(text: str, field: str) -> None:
@@ -914,6 +936,30 @@ def test_export_guards_formula_prefixes_in_header_and_data(
         ["5", "a=1", "'-5", "'-7.5", "***"],
     ]
     assert b"secret" not in response.content
+    assert _outcome(client, response)[1:3] == ("succeeded", "complete")
+
+
+def test_export_guards_formula_prefixes_after_a_delimiter(
+    db_url: str, client: TestClient
+) -> None:
+    # Excel splits a CSV on the list separator of the locale, `;` in ru-RU,
+    # and the text import on TAB; it ignores quotes inside such a cell.
+    _exporter(
+        db_url,
+        "s9a-delimiter",
+        DELIMITER_SQL,
+        labels={"id": "safe", "cell": "a;=cmd"},
+    )
+    headers = _login(client, "s9a-exporter")
+    response = _export(client, "s9a-delimiter", headers)
+    assert _csv(response) == [
+        ["safe", "a;'=cmd"],
+        ["1", "a;'=1+1"],
+        ["2", "x\t'-1"],
+        ["3", "a\n\"'@x;b"],
+        ["4", "a;b"],
+    ]
+    assert b'3,"a\n""\'@x;b"\r\n' in response.content
     assert _outcome(client, response)[1:3] == ("succeeded", "complete")
 
 
