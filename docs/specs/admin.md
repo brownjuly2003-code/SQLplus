@@ -199,3 +199,17 @@ PASS этой проверки SHALL NOT означать свежий advisory 
 - **GIVEN** dependency с test advisory/license policy violation и clean control
 - **WHEN** запускают CI dependency/license/SBOM gate
 - **THEN** HTTP n/a; violating fixture exit nonzero; clean graph exit 0 и содержит SBOM; secrets отсутствуют в artifact
+
+## Requirement: Secret scan не пропускает credential в дереве и истории
+Secret scan SHALL проверять tracked и untracked, не попавшие под ignore, файлы
+рабочего дерева, а с `--history` — каждый blob, путь и commit message всех
+refs, включая разрешения конфликтов merge. Находка SHALL называть место,
+правило и SHA-256 совпадения и SHALL NOT выводить значение. Allowlist SHALL
+сопоставлять пару правило и SHA-256; неизвестное поле, правило, дубль или
+пустая причина SHALL отклонять его, неиспользованная запись SHALL давать FAIL
+прогона с `--history` (`docs/SECURITY.md` S12-SUPPLY-01, §9).
+
+### Scenario: S12-SUPPLY-01 — secret scan fail-closed
+- **GIVEN** credential в файле рабочего дерева, в удалённом из дерева файле, в другой ветке, в разрешении merge, в commit message или файл ключа по имени
+- **WHEN** запускают `python tools/secret_scan.py --history --allowlist <file>`
+- **THEN** exit 1 и строка с местом, правилом и SHA-256 без значения; чистый репозиторий и находка из allowlist — exit 0; некорректный allowlist или каталог не в корне репозитория — exit 1 без echo входных данных

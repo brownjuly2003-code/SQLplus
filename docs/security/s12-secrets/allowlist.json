@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "allow": [
+    {
+      "rule": "url-credentials",
+      "sha256": "fbddae166ead16d1dd67736b19403ab1ac0095e344f663573848af911a7ce273",
+      "reason": "api/tests/test_admin_extensions_s10.py: base_url с userinfo, который реестр extensions отклоняет"
+    },
+    {
+      "rule": "url-credentials",
+      "sha256": "393c051ea9167d76110e36d39377faccdd4435bc8938574154b63e1f75947802",
+      "reason": "api/tests/test_auth_reset_s2b3.py, test_cli_repair_s2b3.py: sentinel DSN CLI-тестов, 127.0.0.1:9 без сервера"
+    },
+    {
+      "rule": "url-credentials",
+      "sha256": "67c7f3b3639aabfde16656a3833ecb72683f3151196e5d21df37c3f39f944eee",
+      "reason": "api/tests/test_auth_session.py: sentinel DSN на свободный порт без сервера"
+    },
+    {
+      "rule": "url-credentials",
+      "sha256": "288a54939d6ba40b4826b0549aa6a2067e121a9d442ab22486ea3611af155091",
+      "reason": "api/tests/test_config_s2b3.py: SQLPLUS_PUBLIC_ORIGIN с userinfo, который config отклоняет"
+    },
+    {
+      "rule": "url-credentials",
+      "sha256": "4c52e7e4041bb15e378ca6db5b5f565b57d8da77e34c0ce79e3bf5a812ccc700",
+      "reason": "api/tests/test_disclosure_s12.py: malformed DSN с sentinel S12-DISC-01, 127.0.0.1:1"
+    },
+    {
+      "rule": "url-credentials",
+      "sha256": "ec25b8fa54a9d7a878a86e6f38233af24d5d27d184b396136d6d7f0251d33c19",
+      "reason": "docs/EXTENSIONS.md: пример base_url с userinfo, который API отклоняет"
+    }
+  ]
+}
