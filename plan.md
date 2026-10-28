@@ -264,7 +264,8 @@ graph TD
 - `docs/PERF.md` по протоколу S0a: ×1M; 5 одновременных пользователей; тяжёлый join без индекса → `timeout`; серия таймаутов → пул восстанавливается ≤ 10 с; `max_concurrency=2` и 5 запросов → очередь и `queue_timeout`; один пользователь не блокирует других (fairness); 3 параллельных экспорта — память; матрица PostgreSQL 16/17/18 для executor-тестов (iMac и Windows).
 - DoD: все пороги `ACCEPTANCE.md` pass с p95 и вариативностью; регрессия бюджетов защищена тестом.
 - S13a, S13b (2026-10-27): тесты нагрузки на ×1M через отдельный процесс api — `M-POOL`, очередь `max_concurrency=2` с `queue_timeout`, fairness, пять одновременных пользователей, `M-MEM-EXPORT` для одного и трёх экспортов — и parity дефолтов бюджета с `EXEC_PIPELINE.md` §6.1–6.2 и `ACCEPTANCE.md` §7.7. На iMac под чужой нагрузкой — 10 passed, 13 мутаций убиты — [s13-load.md](s13-load.md).
-- Открытая часть DoD: замеры по протоколу §7 на iMac в покое и `docs/PERF.md`; M-FIRST ×1M и ±15 % к S6b; матрица PostgreSQL 16/17/18.
+- S13c–S13e (2026-10-28): замеры по протоколу §7 на iMac в покое — все пороги pass, [docs/PERF.md](docs/PERF.md); M-FIRST на Windows на ×100k и ×1M — пороги и правило масштаба pass; матрица PostgreSQL 16/17/18 — на iMac весь API-набор pass на трёх версиях, на Windows падают только бюджеты времени тестов под чужой нагрузкой, и на 16 тоже; grant audit видит привилегию `MAINTAIN` PostgreSQL 17 (SEC-S2C-10) — [s13-load.md](s13-load.md).
+- Открытая часть DoD: ±15 % M-FIRST ×100k к S6b на Windows в покое (под чужой нагрузкой сервер +191 %); executor-тесты на Windows на 16, 17 и 18 в тихое окно.
 - Зависимости: S8, S9.
 
 ### S14a — Упаковка, миграции, бэкап, shutdown · L
