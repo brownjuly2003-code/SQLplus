@@ -19,7 +19,7 @@
 | auth | docs/specs/auth.md | S2b, S10, S12 |
 | connections | docs/specs/connections.md | S2c, S10, S12 |
 | sql-validation | docs/specs/sql-validation.md | S3a, S12 |
-| execution | docs/specs/execution.md | S3b, S12, S13 |
+| execution | docs/specs/execution.md | S3b, S12, S13, S14a |
 | catalog | docs/specs/catalog.md | S4a, S5b |
 | authoring | docs/specs/authoring.md | S4a, S7a, S7b, ACL1 |
 | publication | docs/specs/publication.md | S4b, S7b, ACL1 |

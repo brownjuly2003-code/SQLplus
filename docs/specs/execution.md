@@ -219,6 +219,8 @@ Immediately after run commit, an independent watcher SHALL observe ASGI disconne
 ## Requirement: graceful shutdown drains admitted runs
 The serving launcher SHALL own SIGTERM or its Windows equivalent before Uvicorn exits. It SHALL atomically close admission to new view, preview, drill and export runs, giving HTTP 503 without a target lease. Already active runs SHALL have 30 seconds to finish normally. After that grace period, the launcher SHALL cancel the remainder with cause `shutdown`, await their cleanup and terminal updates, and only then set `server.should_exit`; process exit SHALL occur within 35 seconds of the signal. On Windows the launcher SHALL install and verify a `SelectorEventLoop` (`docs/EXEC_PIPELINE.md` §§7, 9.2).
 
+The client of a shutdown-cancelled run is still connected, so after `cancel_safe()` its body SHALL have 2 seconds to end its own response: HTTP 499 `cancelled` before the response starts, or the `cancelled` trailer after the NDJSON header; the run SHALL NOT surface as HTTP 500 `internal`. A body that does not settle in that window SHALL be cancelled; a disconnect has no window. If cleanup outlasts the 4-second wait that follows the cancel, the exit SHALL still proceed, and that run stays `running` for the reaper (`docs/EXEC_PIPELINE.md` §11.3).
+
 ### Scenario: shutdown cancels active work and rejects new work
 - **GIVEN** a real socket server with a long active run and another authorized viewer
 - **WHEN** the launcher receives a termination signal
@@ -228,6 +230,11 @@ The serving launcher SHALL own SIGTERM or its Windows equivalent before Uvicorn 
 - **GIVEN** an admitted run can finish during the 30-second drain window
 - **WHEN** shutdown starts and that run completes before the grace period ends
 - **THEN** it remains `succeeded`, its terminal row is not changed to `cancelled`, and the launcher may exit after all active runs finish
+
+### Scenario: a shutdown-cancelled client sees cancelled, not internal
+- **GIVEN** a connected client of an export before its first row, and separately of a view after its NDJSON header
+- **WHEN** the grace period ends and the launcher cancels them with cause `shutdown`
+- **THEN** the export gets HTTP 499 with `error_class=cancelled`, the view's last NDJSON line is a `cancelled` error trailer, both rows are `cancelled/cancelled`, and the log has no `http.unhandled`; a body that ignores the cancel past the window is cancelled, and a cleanup that outlasts the wait does not hold the exit
 
 ### Scenario: SEC-S3B-09 — reaper и normal completion не перезаписывают друг друга
 - **GIVEN** normal completion и reaper состязаются за один running row

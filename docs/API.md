@@ -265,7 +265,7 @@ target. Snapshot между requests не удерживается; `complete` �
 | idempotency_conflict | 409 | Тот же scoped `Idempotency-Key` повторён с другим semantic body |
 | sql_rejected | 422 | Tokenizer, recursive AST, placeholder, alias или seal validation отклонил SQL |
 | byte_cap | 422 | Header/framing либо первая bounded row не помещается до полезного progress; run=`failed` |
-| cancelled | 499 | Внутренний status для client disconnect или shutdown; если response не начат, HTTP-ответ обычно отсутствует |
+| cancelled | 499 | Client disconnect или shutdown. При disconnect клиента уже нет, HTTP-ответа нет. При shutdown клиент получает 499 до начала ответа, после NDJSON header — HTTP 200 с error trailer |
 | driver | 502 | Unsupported output descriptor до response start либо target driver/adaptation failure; run=`failed` |
 | connection | 503 | Target connect, network или reset failure; run=`failed`, если он уже создан |
 | queue_timeout | 503 | Истёк FIFO admission timeout до выдачи target lease; run=`failed` |

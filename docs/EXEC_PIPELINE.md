@@ -970,6 +970,19 @@ preview, drill и export получают 503 и target connection не берё
 ставит `server.should_exit=true`. Process должен завершиться не позднее 35
 секунд от сигнала. Export и active extension asks подчиняются тем же правилам.
 
+Launcher — console script `sqlplus serve`, который запускает развёртывание; на
+Windows эквивалент SIGTERM — `CTRL_BREAK_EVENT` группе процессов, а не
+`TerminateProcess` (его дают `taskkill /F` и `Popen.terminate`). Повторный
+сигнал во время drain ничего не меняет, код выхода 0. Клиент run, отменённого
+по `shutdown`, ещё подключён, поэтому после `cancel_safe()` body получает 2
+секунды, чтобы закончить свой ответ: HTTP 499 `cancelled` до начала ответа
+либо trailer `cancelled` после NDJSON header. Немедленная отмена задачи body,
+которую `BaseHTTPMiddleware` запускает отдельно, давала HTTP 500 `internal`
+(S14a). Body, не уложившийся в окно, отменяется; у disconnect окна нет. Если
+cleanup после отмены дольше 4 секунд, выход не ждёт: run остаётся `running`,
+и его завершает reaper (§11.3). После `should_exit` uvicorn закрывает
+соединения не дольше `timeout_graceful_shutdown=4` секунд.
+
 ## 10. Schema drift
 
 ### 10.1 Canonical descriptor
@@ -1115,7 +1128,7 @@ header trailer запрещён: partial file не считается успеш
 | `draft_conflict` | 409 | false | `run.draft_conflict` | failed; preview version изменилась до header либо при terminal metadata commit; после header — error trailer при HTTP 200 |
 | `connection` | 503 | true | `run.connection_unavailable` | failed; connect/reset/network |
 | `driver` | 502 | false | `run.unsupported_output_type` до header; иначе `run.driver_error` | failed; неизвестный descriptor либо DB/adapter error |
-| `cancelled` | 499 internal | false | `run.cancelled` | cancelled; при disconnect HTTP ответа нет |
+| `cancelled` | 499 internal | false | `run.cancelled` | cancelled; при disconnect HTTP ответа нет; при shutdown клиент получает 499 до начала ответа, после header — trailer |
 | `deadline_reaper` | 504 via status | true | `run.deadline_reaper` | aborted; только reaper |
 
 `byte_cap` из списка ARCHITECTURE обычно не является ошибкой: если после header
@@ -1267,7 +1280,10 @@ integration tests соответствующего слайса.
     проверяет гонку conditional terminal UPDATE с crashed-worker reaper.
 11. **Shutdown ownership — доказано.** Application-owned admission drain,
     cancel после 30 s и только затем `server.should_exit` прошли на обеих
-    машинах; production lifecycle и active extension asks проверяет S14a.
+    машинах. S14a: процесс `sqlplus serve` из console script и сигнал ОС
+    (SIGTERM на iMac, `CTRL_BREAK_EVENT` на Windows) — export 499 через 30 s,
+    процесс исчез через 30.42 s на iMac и 30.53–30.66 s на Windows (§9.2).
+    Active extension asks проверяет X1.
 
 ## Изменения DATA_MODEL
 

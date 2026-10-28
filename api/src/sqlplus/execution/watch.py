@@ -9,7 +9,13 @@ from time import monotonic
 from sqlplus.execution.admission import AdmissionQueue
 from sqlplus.execution.runs import RunRow, TerminalOutcome, finish_run_async
 
+# After cancel_safe() an active body may still end its own response: the
+# timeout trailer of a deadline, or, for a shutdown whose client is still
+# connected, the 499 envelope or the cancelled trailer. A body that does not
+# settle in time is cancelled; the shutdown window fits the wait of drain().
 _DEADLINE_SETTLE_SECONDS = 4.0
+_SHUTDOWN_SETTLE_SECONDS = 2.0
+_CANCEL_WAIT_SECONDS = 4.0
 
 
 class RunSupervisor:
@@ -68,11 +74,16 @@ class RunSupervisor:
             remaining = tuple(self._runs)
         for watcher in remaining:
             watcher.cancel("shutdown")
-        async with asyncio.timeout(4.0):
-            async with self._condition:
-                await self._condition.wait_for(
-                    lambda: self._pending == 0 and not self._runs
-                )
+        try:
+            async with asyncio.timeout(_CANCEL_WAIT_SECONDS):
+                async with self._condition:
+                    await self._condition.wait_for(
+                        lambda: self._pending == 0 and not self._runs
+                    )
+        except TimeoutError:
+            # The exit goes on: a run whose cleanup outlasts the wait stays
+            # running, and the reaper finishes it (EXEC_PIPELINE §11.3).
+            pass
 
 
 class RunWatcher:
@@ -200,9 +211,12 @@ class RunWatcher:
                     and not operation.done()
                     and (target is not None or not self._lease_active)
                 ):
-                    if self.cause == "deadline" and target is not None:
+                    if self.cause in ("deadline", "shutdown") and target is not None:
                         done, _ = await asyncio.wait(
-                            (operation,), timeout=_DEADLINE_SETTLE_SECONDS
+                            (operation,),
+                            timeout=_DEADLINE_SETTLE_SECONDS
+                            if self.cause == "deadline"
+                            else _SHUTDOWN_SETTLE_SECONDS,
                         )
                         if not done:
                             operation.cancel()

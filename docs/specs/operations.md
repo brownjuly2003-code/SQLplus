@@ -117,10 +117,17 @@ Alembic SHALL создавать все таблицы `docs/DATA_MODEL.md` вк
 ## Requirement: graceful shutdown за 35 с отменяет outstanding runs
 Admission SHALL закрываться по SIGTERM (Windows — эквивалент graceful, не `taskkill /F`): новые SQL runs и asks SHALL получать HTTP 503. После drain 30 с незавершённые SHALL становиться `cancelled`/`cancelled`. `exit_s` до исчезновения pid SHALL быть ≤ 35 с (`docs/ACCEPTANCE.md` §7.5; `docs/EXEC_PIPELINE.md` §9.2; `docs/EVIDENCE.md` S1b3-5).
 
+Это SHALL выполняться для процесса, который запускает развёртывание: console script `sqlplus serve`; на Windows эквивалент — `CTRL_BREAK_EVENT` группе его процессов. Повторный сигнал во время drain SHALL NOT ускорять выход; код выхода SHALL быть 0. Клиент, который ещё подключён к отменённой операции, SHALL получить HTTP 499 `cancelled` до начала ответа либо trailer `cancelled` после NDJSON header, но не HTTP 500 `internal`. В core без X1 ask всегда даёт HTTP 503 `extension_unavailable`: ему нечего дожидаться, active ask проверяет X1.
+
 ### Scenario: M-SHUTDOWN — SIGTERM drain 30 с, exit ≤ 35 с
 - **GIVEN** долгий SQL `run.status=running`; если X1 установлен — параллельно active extension ask
 - **WHEN** посылают graceful shutdown и пока process жив шлют новую операцию
 - **THEN** новая операция даёт HTTP 503; outstanding после drain имеет `status=cancelled` и `error_class=cancelled`; естественно завершившиеся outcomes сохранены; `exit_s ≤ 35`
+
+### Scenario: M-SHUTDOWN — сигнал ОС процессу `sqlplus serve`
+- **GIVEN** `sqlplus serve` запущен console script отдельным процессом; идёт export без первой строки и view, который закончится сам за 3 с
+- **WHEN** ОС доставляет SIGTERM (Windows — `CTRL_BREAK_EVENT`), через секунду второй такой же сигнал, и пока процесс жив приходят новые run и export
+- **THEN** новые получают HTTP 503 `service_unavailable` и через 1 с, и через 25 с; view — HTTP 200 без error trailer и `succeeded`; export через 30 с — HTTP 499 `cancelled` и `cancelled/cancelled`; все процессы дерева исчезают в окне 30–35 с от сигнала, код выхода 0; в логе нет `http.unhandled` и traceback
 
 ## Requirement: чистая установка по DEPLOY.md ≤ 30 минут
 Часы `M-INSTALL` SHALL включать только императивные шаги `DEPLOY.md` после prerequisites §8.1. Стоп SHALL требовать `GET /health/ready` HTTP 200, UI login bootstrap-admin и процесс api способом `DEPLOY.md` (`docs/ACCEPTANCE.md` §8).

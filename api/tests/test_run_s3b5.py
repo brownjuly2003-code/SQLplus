@@ -784,13 +784,16 @@ def test_signal_drains_rejects_new_run_and_preserves_active_outcome(
             assert not server_thread.is_alive(), "server did not exit after drain"
             assert server.should_exit
             assert monotonic() - signalled_at < 35
+            assert not run_errors, run_errors
+            assert len(run_result) == 1
+            assert run_result[0].status_code == 200
+            error = json.loads(run_result[0].content.splitlines()[-1])["error"]
             if expected == "succeeded":
-                assert not run_errors, run_errors
-                assert len(run_result) == 1
-                assert run_result[0].status_code == 200
-                assert (
-                    json.loads(run_result[0].content.splitlines()[-1])["error"] is None
-                )
+                assert error is None
+            else:
+                # The client is still connected: after the header the cancel
+                # ends the stream with a cancelled trailer, not a cut body.
+                assert error["error_class"] == "cancelled", error
     with psycopg.connect(db_url) as connection:
         rows = connection.execute(
             "SELECT status, error_class FROM run ORDER BY started_at"
@@ -958,7 +961,11 @@ def test_cancel_request_finishes_before_target_lease_returns(
     asyncio.run(scenario())
 
 
-def test_deadline_allows_active_body_to_emit_timeout_trailer() -> None:
+@pytest.mark.parametrize("cause", ["deadline", "shutdown"])
+def test_cancel_lets_active_body_end_its_response(cause: str) -> None:
+    """A deadline body sends its timeout trailer; a shutdown body, whose
+    client is still connected, its 499 envelope or cancelled trailer."""
+
     async def scenario() -> None:
         now = datetime.now(UTC)
         watcher = RunWatcher(
@@ -1000,7 +1007,7 @@ def test_deadline_allows_active_body_to_emit_timeout_trailer() -> None:
 
         task = asyncio.create_task(body())
         await asyncio.wait_for(body_started.wait(), 1)
-        watcher.cancel("deadline")
+        watcher.cancel(cause)
         await asyncio.wait_for(watcher.wait_finished(), 1)
         await task
         assert trailer_written.is_set()
@@ -1008,12 +1015,22 @@ def test_deadline_allows_active_body_to_emit_timeout_trailer() -> None:
     asyncio.run(scenario())
 
 
-def test_deadline_cancels_body_that_does_not_settle(
-    monkeypatch: pytest.MonkeyPatch,
+# A disconnect has no window: its client is gone, the body is cancelled at once.
+@pytest.mark.parametrize(
+    ("cause", "window"),
+    [
+        ("deadline", "_DEADLINE_SETTLE_SECONDS"),
+        ("shutdown", "_SHUTDOWN_SETTLE_SECONDS"),
+        ("disconnect", None),
+    ],
+)
+def test_cancel_cancels_body_that_does_not_settle(
+    monkeypatch: pytest.MonkeyPatch, cause: str, window: str | None
 ) -> None:
     import sqlplus.execution.watch as watch_module
 
-    monkeypatch.setattr(watch_module, "_DEADLINE_SETTLE_SECONDS", 0.01)
+    if window is not None:
+        monkeypatch.setattr(watch_module, window, 0.01)
 
     async def scenario() -> None:
         now = datetime.now(UTC)
@@ -1050,10 +1067,41 @@ def test_deadline_cancels_body_that_does_not_settle(
 
         task = asyncio.create_task(body())
         await asyncio.wait_for(body_started.wait(), 1)
-        watcher.cancel("deadline")
+        watcher.cancel(cause)
         await asyncio.wait_for(watcher.wait_finished(), 1)
         assert cancel_sent.is_set()
         assert task.cancelled()
         assert terminal_written.is_set()
+
+    asyncio.run(scenario())
+
+
+def test_drain_goes_on_when_cleanup_outlasts_the_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run stuck in cleanup does not fail the drain: the exit and the
+    lifespan cleanup go on, and the run stays running for the reaper."""
+    import sqlplus.execution.watch as watch_module
+
+    monkeypatch.setattr(watch_module, "_CANCEL_WAIT_SECONDS", 0.05)
+
+    async def scenario() -> None:
+        supervisor = RunSupervisor()
+        causes: list[str] = []
+
+        class Stuck:
+            def start(self) -> None:
+                pass
+
+            def cancel(self, cause: str) -> None:
+                causes.append(cause)
+
+        assert await supervisor.reserve()
+        assert await supervisor.register(Stuck())
+        started = monotonic()
+        await asyncio.wait_for(supervisor.drain(0.01), 1)
+        assert monotonic() - started < 1
+        assert causes == ["shutdown"]
+        assert supervisor.draining
 
     asyncio.run(scenario())
