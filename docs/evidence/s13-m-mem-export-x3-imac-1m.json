@@ -1,0 +1,171 @@
+{
+  "protocol": "M-MEM-EXPORT",
+  "measured_at": "2026-10-28T08:50:49.953+00:00",
+  "source_commit": "73c140d27a7432695b412d7248da7c582ea1c6bb",
+  "source_sha256": {
+    "api/tests/test_load_s13.py": "9e6405a931d31a0f4893263affc970257a43288c1672e69afa20d2bc2e6f00dc",
+    "api/src/sqlplus/execution/admission.py": "338063af760cd71b415b81272ae07c28ec4c51ce2f16136602c345183e36950b",
+    "api/src/sqlplus/execution/budget.py": "4af8515fc7f066a478be6fb565f906948e89250a4f0d0b37bcec330aca8b1e82",
+    "api/src/sqlplus/execution/stream.py": "f713aaddad9e275dd5800a2db857c8dcc5a17b0be689095a956762b9b5174e4a",
+    "api/src/sqlplus/execution/target.py": "5ddfed253959e50ed9cccfefaaee389e70038ae49c35aa141093ece2981a0d20",
+    "api/src/sqlplus/routes/export.py": "bf56509c74374be6e464a3178fdb7e1eb655caf634ef431b23612a44aa069de5",
+    "api/src/sqlplus/routes/run.py": "20a8d2acd8c9d5214bbe7039878e52062a20bcb1c480d57f3ef144b26075acf9",
+    "api/src/sqlplus/targets.py": "210c6a872cd3c25c462b8419a96c3e14c8519ba388567875bc082d4bc4527e46"
+  },
+  "machine": {
+    "name": "imac",
+    "platform": "darwin",
+    "release": "22.6.0",
+    "arch": "x86_64",
+    "cpu": "Intel(R) Core(TM) i5-7500 CPU @ 3.40GHz",
+    "logical_cpus": 4,
+    "ram_bytes": 8589934592,
+    "load_average": [
+      2.86,
+      2.4,
+      1.84
+    ],
+    "swap_used_bytes": 1623195648
+  },
+  "baseline": {
+    "database": "northwind_1m",
+    "role": "northwind_ro",
+    "rows": 1002075,
+    "postgres_version": "16.15 (Postgres.app)",
+    "read_only": "off",
+    "order_details_indexes": [
+      "CREATE UNIQUE INDEX pk_order_details ON public.order_details USING btree (order_id, product_id)"
+    ],
+    "python_version": "3.13.13"
+  },
+  "report": "order_lines_1m",
+  "parameters": {
+    "order_id": null
+  },
+  "row_cap": 200000,
+  "exports_at_once": 3,
+  "rss_interval_s": 0.25,
+  "baseline_bytes": 153763840,
+  "warmups_bytes": [
+    {
+      "peak": 157040640,
+      "delta": 3276800,
+      "after": 157040640
+    },
+    {
+      "peak": 157671424,
+      "delta": 3907584,
+      "after": 157671424
+    },
+    {
+      "peak": 158035968,
+      "delta": 4272128,
+      "after": 158035968
+    }
+  ],
+  "repeats_bytes": [
+    {
+      "peak": 158158848,
+      "delta": 4395008,
+      "after": 158158848
+    },
+    {
+      "peak": 158392320,
+      "delta": 4628480,
+      "after": 158392320
+    },
+    {
+      "peak": 158654464,
+      "delta": 4890624,
+      "after": 158654464
+    },
+    {
+      "peak": 158978048,
+      "delta": 5214208,
+      "after": 158978048
+    },
+    {
+      "peak": 159412224,
+      "delta": 5648384,
+      "after": 159412224
+    },
+    {
+      "peak": 159969280,
+      "delta": 6205440,
+      "after": 159969280
+    },
+    {
+      "peak": 160440320,
+      "delta": 6676480,
+      "after": 160440320
+    },
+    {
+      "peak": 160944128,
+      "delta": 7180288,
+      "after": 160944128
+    },
+    {
+      "peak": 161239040,
+      "delta": 7475200,
+      "after": 161239040
+    },
+    {
+      "peak": 161398784,
+      "delta": 7634944,
+      "after": 73793536
+    },
+    {
+      "peak": 74289152,
+      "delta": -79474688,
+      "after": 74289152
+    },
+    {
+      "peak": 74575872,
+      "delta": -79187968,
+      "after": 74575872
+    },
+    {
+      "peak": 74682368,
+      "delta": -79081472,
+      "after": 74682368
+    },
+    {
+      "peak": 74764288,
+      "delta": -78999552,
+      "after": 74764288
+    },
+    {
+      "peak": 74833920,
+      "delta": -78929920,
+      "after": 74833920
+    },
+    {
+      "peak": 74887168,
+      "delta": -78876672,
+      "after": 74887168
+    },
+    {
+      "peak": 75038720,
+      "delta": -78725120,
+      "after": 75038720
+    },
+    {
+      "peak": 75182080,
+      "delta": -78581760,
+      "after": 75182080
+    },
+    {
+      "peak": 75284480,
+      "delta": -78479360,
+      "after": 75284480
+    },
+    {
+      "peak": 75653120,
+      "delta": -78110720,
+      "after": 75653120
+    }
+  ],
+  "p95_delta_bytes": 7475200,
+  "limit_delta_bytes": 104857600,
+  "passed": true
+}

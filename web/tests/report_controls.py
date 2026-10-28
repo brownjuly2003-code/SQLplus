@@ -20,12 +20,14 @@ if not all(NAME_RE.fullmatch(state[key]) for key in ("name", "target_name")):
     raise RuntimeError("refusing controls outside sqlplus_test_* guard")
 
 action = sys.argv[1]
-if action == "baseline":
+if action in {"baseline", "baseline-1m"}:
+    # M-FIRST carriers (ACCEPTANCE §7.6): REF-3 on ×100k, or on ×1M for S13.
+    database = "northwind_1m" if action == "baseline-1m" else "northwind_100k"
     admin = conninfo_to_dict(state["admin_url"])
     with psycopg.connect(
         host=admin.get("host", "localhost"),
         port=admin.get("port", "5432"),
-        dbname="northwind_100k",
+        dbname=database,
         user="northwind_ro",
         password=_northwind_password(),
         options="-c default_transaction_read_only=on",
@@ -40,7 +42,7 @@ if action == "baseline":
     print(
         json.dumps(
             {
-                "database": "northwind_100k",
+                "database": database,
                 "role": "northwind_ro",
                 "rows": rows,
                 "postgres_version": version,

@@ -1,0 +1,83 @@
+{
+  "protocol": "S13-QUEUE",
+  "measured_at": "2026-10-28T08:43:43.923+00:00",
+  "source_commit": "73c140d27a7432695b412d7248da7c582ea1c6bb",
+  "source_sha256": {
+    "api/tests/test_load_s13.py": "9e6405a931d31a0f4893263affc970257a43288c1672e69afa20d2bc2e6f00dc",
+    "api/src/sqlplus/execution/admission.py": "338063af760cd71b415b81272ae07c28ec4c51ce2f16136602c345183e36950b",
+    "api/src/sqlplus/execution/budget.py": "4af8515fc7f066a478be6fb565f906948e89250a4f0d0b37bcec330aca8b1e82",
+    "api/src/sqlplus/execution/stream.py": "f713aaddad9e275dd5800a2db857c8dcc5a17b0be689095a956762b9b5174e4a",
+    "api/src/sqlplus/execution/target.py": "5ddfed253959e50ed9cccfefaaee389e70038ae49c35aa141093ece2981a0d20",
+    "api/src/sqlplus/routes/export.py": "bf56509c74374be6e464a3178fdb7e1eb655caf634ef431b23612a44aa069de5",
+    "api/src/sqlplus/routes/run.py": "20a8d2acd8c9d5214bbe7039878e52062a20bcb1c480d57f3ef144b26075acf9",
+    "api/src/sqlplus/targets.py": "210c6a872cd3c25c462b8419a96c3e14c8519ba388567875bc082d4bc4527e46"
+  },
+  "machine": {
+    "name": "imac",
+    "platform": "darwin",
+    "release": "22.6.0",
+    "arch": "x86_64",
+    "cpu": "Intel(R) Core(TM) i5-7500 CPU @ 3.40GHz",
+    "logical_cpus": 4,
+    "ram_bytes": 8589934592,
+    "load_average": [
+      1.42,
+      1.2,
+      1.31
+    ],
+    "swap_used_bytes": 1623195648
+  },
+  "baseline": {
+    "database": "northwind_1m",
+    "role": "northwind_ro",
+    "rows": 1002075,
+    "postgres_version": "16.15 (Postgres.app)",
+    "read_only": "off",
+    "order_details_indexes": [
+      "CREATE UNIQUE INDEX pk_order_details ON public.order_details USING btree (order_id, product_id)"
+    ],
+    "python_version": "3.13.13"
+  },
+  "connection": "conn_nw_1m_queue",
+  "max_concurrency": 2,
+  "queue_timeout_ms": 7000,
+  "report": "heavy_join_queue",
+  "requests": {
+    "s13_user_1": {
+      "sent_s": 0.0077,
+      "waited_s": 0.3033,
+      "ended_s": 5.3681,
+      "http_status": 200,
+      "error_class": "timeout"
+    },
+    "s13_user_2": {
+      "sent_s": 0.3074,
+      "waited_s": 0.028,
+      "ended_s": 5.3761,
+      "http_status": 200,
+      "error_class": "timeout"
+    },
+    "s13_user_3": {
+      "sent_s": 0.6085,
+      "waited_s": 4.7625,
+      "ended_s": 10.3781,
+      "http_status": 200,
+      "error_class": "timeout"
+    },
+    "s13_user_4": {
+      "sent_s": 0.9078,
+      "waited_s": 4.4712,
+      "ended_s": 10.3856,
+      "http_status": 200,
+      "error_class": "timeout"
+    },
+    "s13_user_5": {
+      "sent_s": 1.2079,
+      "waited_s": 7.013,
+      "ended_s": 8.2212,
+      "http_status": 503,
+      "error_class": "queue_timeout"
+    }
+  },
+  "busy_backends_peak": 2
+}

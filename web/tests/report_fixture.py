@@ -44,6 +44,16 @@ od.unit_price AS unit_price, od.quantity AS quantity, od.discount AS discount,
 FROM order_details AS od JOIN products AS p ON p.product_id = od.product_id
 JOIN categories AS c ON c.category_id = p.category_id
 WHERE od.order_id = COALESCE(:order_id, od.order_id)"""
+LINE_LABELS = {
+    "order_id": "Заказ",
+    "product_id": "Товар",
+    "product_name": "Название",
+    "category_name": "Категория",
+    "unit_price": "Цена",
+    "quantity": "Количество",
+    "discount": "Скидка",
+    "line_amount": "Сумма",
+}
 # Drill carriers. The LEFT JOIN leaves odd_id NULL for the even categories:
 # a NULL trigger is not a link.
 DRILL_CATEGORIES = """SELECT c.category_id AS category_id,
@@ -116,7 +126,7 @@ def seed_reports(url: str, target_url: str) -> None:
         )
         users = dict(conn.execute("SELECT login, id FROM app_user").fetchall())
         connections = {}
-        for database in ("northwind", "northwind_100k"):
+        for database in ("northwind", "northwind_100k", "northwind_1m"):
             row = conn.execute(
                 "INSERT INTO connection (name, host, port, dbname, username, "
                 "secret_provider, secret_payload) VALUES (%s, %s, %s, %s, "
@@ -404,17 +414,18 @@ def seed_reports(url: str, target_url: str) -> None:
                 LINES,
                 [parameter("order_id", "integer", "number", None, 0, required=False)],
                 ["order_id", "product_id"],
-                {
-                    "order_id": "Заказ",
-                    "product_id": "Товар",
-                    "product_name": "Название",
-                    "category_name": "Категория",
-                    "unit_price": "Цена",
-                    "quantity": "Количество",
-                    "discount": "Скидка",
-                    "line_amount": "Сумма",
-                },
+                LINE_LABELS,
             )
+        # REF-3 on ×1M (ACCEPTANCE §4.5): the carrier of M-FIRST ×1M (S13).
+        publish(
+            "order_lines_1m",
+            "Строки заказа · ×1M",
+            "northwind_1m",
+            LINES,
+            [parameter("order_id", "integer", "number", None, 0, required=False)],
+            ["order_id", "product_id"],
+            LINE_LABELS,
+        )
         publish(
             "byte_lines",
             "Короткие страницы",

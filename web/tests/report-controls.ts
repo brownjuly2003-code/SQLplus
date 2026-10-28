@@ -23,13 +23,17 @@ export async function fixtureControl(
     | 'restore'
     | 'wait-for-slot'
     | 'baseline'
+    | 'baseline-1m'
     | 'reap'
     | 'retention',
 ) {
+  // A control is a new Python process; with Defender scanning, Windows took
+  // up to 16 s to start one and import psycopg (S13). The time bounds of a
+  // control are its own deadlines in report_controls.py.
   const { stdout } = await execute(
     python,
     [fileURLToPath(new URL('report_controls.py', import.meta.url)), action],
-    { encoding: 'utf8', timeout: 10_000, windowsHide: true },
+    { encoding: 'utf8', timeout: 60_000, windowsHide: true },
   )
   return JSON.parse(stdout) as Record<string, unknown>
 }
