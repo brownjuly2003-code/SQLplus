@@ -34,7 +34,7 @@ macOS Postgres.app v2.9.6 (только 16):
 - снято 2026-09-11 на Windows после HTTP-скачивания в `%TEMP%`
 - на iMac те же размер и SHA-256 напечатал только прогон 1 `install_pg_macos.sh` (скачал DMG и скопировал Postgres.app в `/Applications`); прогон 2 DMG не качал — ветка «уже установлен»
 
-Другую мажорную версию, другой дистрибутив и Docker не используем. Если закреплённая ссылка не скачивается — в этот файл пишется точная ошибка и работа останавливается.
+Для dev — только эти сборки 16; другой дистрибутив и Docker не используем. Исключение — кластеры 17 и 18 матрицы S13 (решение владельца 2026-10-28), раздел «Матрица PostgreSQL 17/18». Если закреплённая ссылка не скачивается — в этот файл пишется точная ошибка и работа останавливается.
 
 ## Пароли
 
@@ -274,6 +274,75 @@ DATA="$HOME/Library/Application Support/Postgres/var-16-sqlplus"
 "$BIN/pg_ctl" -D "$DATA" -l "$DATA/server.log" -w start
 "$BIN/pg_ctl" -D "$DATA" stop
 ```
+
+## Матрица PostgreSQL 17/18 (S13)
+
+Executor-тесты идут на 16, 17 и 18 на обеих машинах (ADR-001: целевые
+16–18; решение владельца 2026-10-28). Кластеры 17 и 18 стоят рядом с dev 16 и
+его не трогают: бинарники и данные в домашнем каталоге, свой порт, `pg_ctl`
+от текущего пользователя, без службы и без `/Applications`. Порты на обеих
+машинах: 17 — **5434**, 18 — **5435**. Порты 5432, 5433, 55432 и 55434
+`env/pg_matrix.py` не принимает.
+
+Архивы, сняты 2026-10-28:
+
+| | URL | размер | SHA-256 |
+|---|---|---|---|
+| Windows, EDB 17.11-2 | `https://get.enterprisedb.com/postgresql/postgresql-17.11-2-windows-x64-binaries.zip` | 340 722 468 | `2f868d77832f5cbc62182a0ca57f02df14d33d85ce0d0bbaaeb0de3a7029bd2b` |
+| Windows, EDB 18.6-2 | `https://get.enterprisedb.com/postgresql/postgresql-18.6-2-windows-x64-binaries.zip` | 343 811 176 | `41bb1496f60666d3745ae8a855753b877d14fa9e34667f266867635b790fc323` |
+| iMac, Postgres.app v2.9.6 (17.11) | `https://github.com/PostgresApp/PostgresApp/releases/download/v2.9.6/Postgres-2.9.6-17.dmg` | 119 621 638 | `b38bb00b8c8702a568270aab85995c550f7f93d1503b818efdc5ff9a519b7168` |
+| iMac, Postgres.app v2.9.6 (18.6) | `https://github.com/PostgresApp/PostgresApp/releases/download/v2.9.6/Postgres-2.9.6-18.dmg` | 122 517 005 | `9fc7d0dc08cf46dfd94bb32cbaaad81b41b37847a42d6dcb2f9fbd292813defb` |
+
+Где лежат:
+
+| | Windows | iMac |
+|---|---|---|
+| бинарники | `C:\Users\uedom\sqlplus_pg\<major>\pgsql\bin` | `~/sqlplus_pg/<major>/Postgres.app/Contents/Versions/<major>/bin` |
+| данные | `C:\Users\uedom\sqlplus_pg\<major>\data` | `~/sqlplus_pg/<major>/data` |
+
+Windows: из zip распакованы только `pgsql/bin`, `pgsql/lib` и `pgsql/share`
+(без pgAdmin, StackBuilder, `doc`, `include`), после сверки SHA-256.
+
+iMac: GitHub оттуда недоступен (`curl: (6) Could not resolve host:
+github.com`, 2026-10-28), поэтому DMG скачаны на Windows, скопированы `scp`,
+и SHA-256 сверен на обеих машинах. Затем `hdiutil attach -readonly -nobrowse`,
+`ditto` Postgres.app в `~/sqlplus_pg/<major>/` и `hdiutil detach`. `spctl
+--assess`: accepted, Notarized Developer ID (Jakob Egger). Скрипты `env/` и
+`env/data/northwind.sql` скопированы в `~/sqlplus_pg/env`.
+
+```bash
+# Windows, из корня репозитория
+python env/pg_matrix.py --major 17 --bin C:/Users/uedom/sqlplus_pg/17/pgsql/bin --data C:/Users/uedom/sqlplus_pg/17/data --port 5434
+# iMac, system python3 3.9
+/usr/bin/python3 ~/sqlplus_pg/env/pg_matrix.py --major 17 --bin ~/sqlplus_pg/17/Postgres.app/Contents/Versions/17/bin --data ~/sqlplus_pg/17/data --port 5434
+# остановка — та же команда с --stop
+```
+
+`pg_matrix.py` идемпотентен. Он пишет строки pgpass для обоих хостов, причём
+пароли генерирует и не печатает. Затем `initdb` (`--auth=scram-sha-256
+--encoding=UTF8`, локаль как у dev 16: `English_United States.1252` на
+Windows, `en_US.UTF-8` на iMac), `pg_ctl start`, `pg_init.sql` (роли, `assist`
+с ICU `und`). Дальше `northwind`, `northwind_100k` и `northwind_1m` через
+`build_northwind.py`; базу, у которой счётчики уже совпадают, он
+пропускает. В конце — `verify_env.py --major <major>` без `--northwind` и с
+ним. Есть каталог данных, но нет строки суперпользователя в pgpass — ERROR без
+`initdb`, как у `install_pg_*`.
+
+Тесты выбирают кластер двумя переменными:
+
+```bash
+SQLPLUS_TEST_ADMIN_URL=postgresql://postgres@localhost:5434/postgres SQLPLUS_TEST_PG_MAJOR=17 \
+  uv run --directory api --frozen pytest -q tests/...
+```
+
+`require_postgres()` (`api/tests/pgutil.py`) требует сервер именно этой
+версии, по умолчанию 16. На iMac —
+`bash .myflow/orchestrator/imac_e2e.sh --pg-major=17 --api-pytest ...`:
+harness поднимает кластер на время прогона и останавливает его после.
+
+Первая находка матрицы: в PostgreSQL 17 `pg_database.daticulocale`
+переименован в `datlocale`. Теперь `verify_env.py` и
+`api/tests/test_locale_case_folding.py` выбирают колонку по версии сервера.
 
 ## `pg_grants_northwind.sql`
 

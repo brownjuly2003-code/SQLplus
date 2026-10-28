@@ -27,6 +27,10 @@ NAME_RE = re.compile(r"^sqlplus_test_[0-9a-f]{16}$")
 DEFAULT_ADMIN_URL = "postgresql://postgres@localhost:5432/postgres"
 SKIP_PG_VAR = "SQLPLUS_TEST_SKIP_PG"
 ADMIN_URL_VAR = "SQLPLUS_TEST_ADMIN_URL"
+# ADR-001: target databases 16-18. Dev runs on 16; 17 and 18 are the S13
+# matrix clusters of env/pg_matrix.py, selected together with the admin URL.
+PG_MAJOR_VAR = "SQLPLUS_TEST_PG_MAJOR"
+PG_MAJORS = ("16", "17", "18")
 UNREACHABLE = (
     "PostgreSQL is unreachable for SQLplus tests. "
     "Admin URL defaults to postgresql://postgres@localhost:5432/postgres "
@@ -57,6 +61,9 @@ def target_host_port() -> tuple[str, int]:
 def require_postgres() -> str:
     if os.environ.get(SKIP_PG_VAR) == "1":
         pytest.skip("SQLPLUS_TEST_SKIP_PG=1: PostgreSQL tests opted out")
+    major = os.environ.get(PG_MAJOR_VAR, "16")
+    if major not in PG_MAJORS:
+        pytest.fail(f"{PG_MAJOR_VAR} must be 16, 17 or 18, got {major!r}")
     admin_url = os.environ.get(ADMIN_URL_VAR, DEFAULT_ADMIN_URL)
     try:
         with psycopg.connect(admin_url, connect_timeout=3) as conn:
@@ -68,9 +75,10 @@ def require_postgres() -> str:
         raise
     except Exception:
         pytest.fail(UNREACHABLE)
-    if not 160000 <= version < 170000:
+    if version // 10000 != int(major):
         pytest.fail(
-            f"PostgreSQL tests require version 16 (server_version_num={version})"
+            f"PostgreSQL tests require version {major} "
+            f"(server_version_num={version}, {PG_MAJOR_VAR})"
         )
     return admin_url
 

@@ -245,6 +245,7 @@ def test_fs0c9_verify_northwind_does_not_pass_password(
         superuser="postgres",
         psql=None,
         northwind=True,
+        major=16,
     )
     reporter = verify.Reporter()
     verify.verify_northwind(args, reporter)

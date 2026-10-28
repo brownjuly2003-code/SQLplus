@@ -143,6 +143,16 @@ def parse_args(argv=None):
         help="psql binary (otherwise PATH, then known PG16 locations)",
     )
     parser.add_argument(
+        "--major",
+        type=int,
+        choices=(16, 17, 18),
+        default=16,
+        help=(
+            "expected major version: 16 is the dev cluster, 17 and 18 the "
+            "S13 matrix (env/pg_matrix.py)"
+        ),
+    )
+    parser.add_argument(
         "--northwind",
         action="store_true",
         help=(
@@ -604,12 +614,12 @@ def verify_northwind(args, reporter):
         reporter.bad("server_version_num", str(exc))
         return
 
-    if re.fullmatch(r"16\d{4}", version):
+    if re.fullmatch(r"%d\d{4}" % args.major, version):
         reporter.ok("server_version_num")
     else:
         reporter.bad(
             "server_version_num",
-            "expected 16xxxx, got %r" % version,
+            "expected %dxxxx, got %r" % (args.major, version),
         )
 
     for dbname in NW_DATABASES:
@@ -635,14 +645,17 @@ def verify(args, reporter):
         reporter.bad("server_version_num", str(exc))
         return
 
-    if re.fullmatch(r"16\d{4}", version):
+    if re.fullmatch(r"%d\d{4}" % args.major, version):
         reporter.ok("server_version_num")
     else:
         reporter.bad(
             "server_version_num",
-            "expected 16xxxx, got %r" % version,
+            "expected %dxxxx, got %r" % (args.major, version),
         )
 
+    # PostgreSQL 17 renamed pg_database.daticulocale to datlocale.
+    modern = version.isdigit() and int(version) >= 170000
+    locale_column = "datlocale" if modern else "daticulocale"
     try:
         locale = _scalar(
             psql,
@@ -650,8 +663,8 @@ def verify(args, reporter):
             port,
             superuser,
             "postgres",
-            "SELECT datlocprovider::text || '|' || coalesce(daticulocale, '') "
-            "FROM pg_database WHERE datname = 'assist'",
+            "SELECT datlocprovider::text || '|' || coalesce(%s, '') "
+            "FROM pg_database WHERE datname = 'assist'" % locale_column,
         )
     except PsqlError as exc:
         reporter.bad("assist_icu_locale", str(exc))

@@ -28,17 +28,38 @@ def test_gate_helper_is_loaded_from_repository():
 
 def test_performance_committed_evidence_requires_explicit_opt_in():
     source = (ROOT / "web/tests/report-performance.spec.ts").read_text("utf-8")
-    guarded = re.search(
-        r"if\s*\(\s*process\.env\.SQLPLUS_UPDATE_EVIDENCE\s*===\s*'1'\s*\)\s*\{"
-        r"\s*const directory = new URL\('../../docs/evidence/', import\.meta\.url\)"
-        r"\s*await mkdir\(directory,\s*\{\s*recursive: true\s*\}\)"
-        r"\s*await writeFile\(\s*new URL\(`s6b-m-first-\$\{machine\}-100k\.json`, directory\),"
-        r"\s*text,?\s*\)\s*\}",
+    assert re.search(
+        r"^const updateEvidence = process\.env\.SQLPLUS_UPDATE_EVIDENCE === '1'$",
         source,
+        re.M,
     )
-    assert guarded is not None, "committed evidence must be written only with opt-in"
-    assert "docs/evidence/" not in source[: guarded.start()] + source[guarded.end() :]
-    assert "await writeFile(artifact, text)" in source[: guarded.start()]
+    guarded = list(
+        re.finditer(
+            r"if \(updateEvidence\) \{"
+            r"\s*await mkdir\(evidenceDirectory,\s*\{\s*recursive: true\s*\}\)"
+            r"\s*await writeFile\(\s*new URL\(`([^`]+)`, evidenceDirectory\),"
+            r"\s*text,?\s*\)\s*\}",
+            source,
+        )
+    )
+    assert [match.group(1) for match in guarded] == [
+        "s6b-m-first-${machine}-100k.json",
+        "s13-m-first-${machine}-1m.json",
+    ], "committed evidence must be written only with opt-in"
+    rest = source
+    for match in reversed(guarded):
+        rest = rest[: match.start()] + rest[match.end() :]
+    # Outside the opt-in blocks one write goes to the test artifact, and the
+    # committed records are only read: S13 compares with the S6b record.
+    assert re.findall(r"writeFile\([^)]*\)", rest) == ["writeFile(artifact, text)"]
+    assert "mkdir(" not in rest
+    assert [
+        line.strip() for line in rest.splitlines() if "evidenceDirectory" in line
+    ] == [
+        "const evidenceDirectory = new URL('../../docs/evidence/', import.meta.url)",
+        "new URL(recordName, evidenceDirectory),",
+    ]
+    assert "await writeFile(artifact, text)" in source[: guarded[0].start()]
 
 
 def node_json(module: str, expression: str, env: dict[str, str]):

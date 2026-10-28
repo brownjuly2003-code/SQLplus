@@ -63,8 +63,10 @@ def catalog(db_url: str, client: TestClient) -> TestClient:
 
 def test_database_has_explicit_icu_und_locale(db_url: str) -> None:
     with psycopg.connect(db_url) as conn:
+        # PostgreSQL 17 renamed daticulocale to datlocale.
+        column = "datlocale" if conn.info.server_version >= 170000 else "daticulocale"
         assert conn.execute(
-            "SELECT datlocprovider, datcollate, datctype, daticulocale "
+            f"SELECT datlocprovider, datcollate, datctype, {column} "
             "FROM pg_database WHERE datname = current_database()"
         ).fetchone() == ("i", "C", "C", "und")
         assert conn.execute("SELECT lower('П') = 'п'").fetchone() == (True,)
