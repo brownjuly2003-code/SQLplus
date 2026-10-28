@@ -56,3 +56,8 @@ Export SHALL идти той же published revision, что и view. Он SHALL
 - **GIVEN** api готов (`GET /health/ready` HTTP 200), нет `run.status=running`; baseline — медиана пяти RSS
 - **WHEN** выполняют CSV export `order_lines_1m` с `row_cap=200000` и сэмплируют RSS ≥ 2 Hz
 - **THEN** `peak ≤ baseline + 100 × 1024 × 1024`; `run.status` terminal; сырой unbounded cell в процессе отсутствует
+
+### Scenario: M-MEM-EXPORT / S13 — три CSV одновременно в той же границе
+- **GIVEN** api готов, нет `run.status=running`; baseline — медиана пяти RSS; у трёх пользователей `can_export` на `order_lines_1m`
+- **WHEN** три пользователя одновременно выполняют CSV export `order_lines_1m` с `row_cap=200000`, RSS сэмплируется ≥ 2 Hz
+- **THEN** каждый файл — заголовок и 200 000 строк; три run `export/succeeded/truncated` с `row_count=200000` и `byte_count`, равным размеру файла; `peak ≤ baseline + 100 × 1024 × 1024`

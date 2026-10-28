@@ -448,6 +448,24 @@ separately supplied `recovery_connection()`; without that factory it raises
 - **WHEN** выполняют десять последовательных запусков через C, затем короткий `order_lines_1m` через тот же C
 - **THEN** все одиннадцать `run.connection_id` равны C; десять дают `error_class=timeout`; control `status=succeeded`; `recover_s ≤ 10`; процесс api не перезапускали
 
+## Requirement: очередь подключения и слоты пользователя под нагрузкой ×1M
+Одновременных target-запросов одного подключения SHALL быть не больше `connection.max_concurrency`; остальные ждут в FIFO подключения не дольше `queue_timeout_ms` и получают `queue_timeout` (HTTP 503 до первого byte). Слот пользователя (`max_concurrent_runs`) SHALL заниматься до FIFO подключения: запросы одного пользователя сверх его слотов не стоят в FIFO впереди других (`docs/EXEC_PIPELINE.md` §7.1, `docs/ACCEPTANCE.md` §7.7, `plan.md` S13).
+
+### Scenario: UI-6 / S13 — max_concurrency=2 и пять запросов на ×1M
+- **GIVEN** подключение к `northwind_1m` с `max_concurrency=2` и `queue_timeout_ms=7000`; тяжёлый join `order_details` без индекса не укладывается в view `timeout_ms=5000`
+- **WHEN** пять пользователей запускают его с шагом 0,3 с
+- **THEN** у target не больше двух активных backend; первые два допущены сразу, третий и четвёртый — после 3–7 с ожидания, все четыре `failed/timeout`; пятый через 7–9 с получает HTTP 503 и `failed/queue_timeout`; у пяти run один `connection_id`
+
+### Scenario: S13 — один пользователь не блокирует других
+- **GIVEN** подключение F к `northwind_1m` с `max_concurrency=4`, у пользователей `max_concurrent_runs=4`
+- **WHEN** пользователь A отправляет в F восемь тяжёлых запросов с `timeout_ms=3000`, через 0,6 с пользователь B — короткий запрос в F, через 1 с пользователь C — короткий `order_lines_1m` через другое подключение
+- **THEN** первые четыре запроса A допущены сразу, остальные четыре — не раньше чем через 2,5 с, все восемь `timeout`; B допущен не позже 1,5 с после первого завершения A (FIFO запросов дал бы около 3 с); C допущен быстрее 2 с; B и C возвращают строки заказа 10248
+
+### Scenario: S13 — пять одновременных пользователей и первая страница ×1M
+- **GIVEN** `order_lines_1m` (`REF-3` на ×1M) с пустым `order_id`; подключение с `max_concurrency=4`
+- **WHEN** пять пользователей одновременно открывают первую страницу
+- **THEN** каждый получает HTTP 200 и 100 строк, первая — заказ 10248; trailer `truncation_reasons=["page_size"]`; run `succeeded/truncated`, `row_count=100`; p95 худшего `duration_ms` раунда из 20 повторов записан в `docs/PERF.md`
+
 ## Requirement: S12-DISC-01 — ошибки, исключения и NOTICE не раскрывают значения
 Текст ошибки target, значение report parameter и сообщение исключения после первого byte SHALL NOT попадать в response, строку `run`, `GET /runs/{trace_id}` и stdout/stderr процесса api: остаются только `error_class` и `message_key`. View и preview с ошибкой после header SHALL давать trailer `driver`; export — envelope 502 `driver` до первого byte и обрыв файла после него. NOTICE и WARNING target session SHALL NOT попадать в stdout/stderr процесса. Единственный echo input — `details.name` у `invalid_parameter` для ключа запроса, которого нет среди parameters ревизии (`docs/API.md` «Error envelope»; `docs/SECURITY.md` §6.3).
 
