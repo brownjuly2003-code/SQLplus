@@ -732,6 +732,7 @@ SEC-S2B-05/07 (PATCH, reset-link) повторяется в S10. Эта табл
 | SEC-S2C-07 | Author имеет `can_use` только зоны A; роль A видит отдельный canary | Preview canary в A и тот же intent в зоне B | A: 200/— и тем самым доказана широкая власть роли; B: 403/`denied`, target B не вызван | SI-01, SI-21 |
 | SEC-S2C-08 | Backup `assist` содержит local envelopes; доступны отсутствующий, неверный и соответствующий versioned keyring cases | В изолированной среде восстановить один backup и запускать `secrets rotate` с каждым old-key case и новым key | HTTP n/a; без/с неверным old key exit nonzero, rows неизменны и secrets не раскрыты; с соответствующим keyring exit 0, все envelopes получают новую version и проходят контрольное decrypt | SI-15 |
 | SEC-S2C-09 | В базе цели `dblink` и `postgres_fdw` в schema с `USAGE` role, TEMP отозван | Grant audit с default `EXECUTE`; после `REVOKE EXECUTE` со всех функций schema; с SECURITY DEFINER wrapper над `dblink`, выданным role; с foreign table и `SELECT` | 200/—; функции extension перечислены и `write_capability_warning=true`; без `EXECUTE` — функций нет и warning нет; wrapper — единственная функция и warning; foreign table — `SELECT` без warning (ревью 2026-10-24, находка 3) | SI-03 |
+| SEC-S2C-10 | PostgreSQL 17+: role читает одну table, TEMP отозван, рядом materialized view | Grant audit без `MAINTAIN`; с `GRANT MAINTAIN` на materialized view; с членством role в `pg_maintain` | 200/—; без `MAINTAIN` — table с `SELECT` и warning нет; с grant — materialized view с `MAINTAIN` и `write_capability_warning=true`; с `pg_maintain` — `MAINTAIN` у каждой table и warning; на PostgreSQL 16 audit `MAINTAIN` не спрашивает (матрица S13) | SI-03 |
 
 #### Срез S12-CRYPTO-01: валидация authenticated plaintext
 
@@ -921,7 +922,7 @@ crash-теста красные (строки connection уже версии 2);
 | Требование §7 | Инварианты | Наблюдаемое покрытие |
 |---|---|---|
 | Author — privileged principal; connection = data zone | SI-01, SI-02, SI-21 | SEC-S2C-01, SEC-S2C-07, SEC-S4B-02 |
-| Minimal grants, revoke function EXECUTE/TEMP, grant audit и warning | SI-03 | SEC-S2C-03, SEC-S2C-04, SEC-S2C-09, SEC-S3B-02 |
+| Minimal grants, revoke function EXECUTE/TEMP, grant audit и warning | SI-03 | SEC-S2C-03, SEC-S2C-04, SEC-S2C-09, SEC-S2C-10, SEC-S3B-02 |
 | `BEGIN READ ONLY` не sandbox | SI-04 | SEC-S3A-01, SEC-S3A-03, SEC-S3B-02 |
 | Budgets, concurrency, queue и deadline | SI-05 | SEC-S3B-03–SEC-S3B-05, SEC-S3B-08 |
 | Единая disclosure policy и порядок masking/caps | SI-06, SI-07 | SEC-S3B-06, SEC-S6-01, SEC-S7-01, SEC-S9-02, SEC-S9-03 |

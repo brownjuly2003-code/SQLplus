@@ -447,7 +447,9 @@ async def grant_audit(
                     flags = await flags_cursor.fetchone()
                     schemas_cursor = await conn.execute(_AUDIT_SCHEMAS_SQL)
                     schemas = await schemas_cursor.fetchall()
-                    tables_cursor = await conn.execute(_AUDIT_TABLES_SQL)
+                    tables_cursor = await conn.execute(
+                        _audit_tables_sql(conn.info.server_version)
+                    )
                     tables = await tables_cursor.fetchall()
                     functions_cursor = await conn.execute(_AUDIT_FUNCTIONS_SQL)
                     functions = await functions_cursor.fetchall()
@@ -550,7 +552,7 @@ SELECT format('%I.%I', n.nspname, c.relname),
            CASE WHEN has_table_privilege(c.oid, 'TRUNCATE') THEN 'TRUNCATE' END,
            CASE WHEN has_table_privilege(c.oid, 'REFERENCES')
                      OR has_any_column_privilege(c.oid, 'REFERENCES') THEN 'REFERENCES' END,
-           CASE WHEN has_table_privilege(c.oid, 'TRIGGER') THEN 'TRIGGER' END
+           CASE WHEN has_table_privilege(c.oid, 'TRIGGER') THEN 'TRIGGER' END{maintain}
        ], NULL)
 FROM pg_class AS c
 JOIN pg_namespace AS n ON n.oid = c.relnamespace
@@ -570,9 +572,29 @@ WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
       OR has_table_privilege(c.oid, 'TRUNCATE')
       OR has_table_privilege(c.oid, 'REFERENCES')
       OR has_any_column_privilege(c.oid, 'REFERENCES')
-      OR has_table_privilege(c.oid, 'TRIGGER')
+      OR has_table_privilege(c.oid, 'TRIGGER'){maintain_filter}
   )
 """
+
+# PostgreSQL 17 added the MAINTAIN table privilege, also held through the
+# pg_maintain role: VACUUM, ANALYZE, CLUSTER, REFRESH MATERIALIZED VIEW,
+# REINDEX and LOCK TABLE in any mode. 16 rejects the name, so the audit asks
+# for it from 17 on (S13 matrix).
+_MAINTAIN_SERVER_VERSION = 170000
+_MAINTAIN_PRIVILEGE = (
+    ",\n           CASE WHEN has_table_privilege(c.oid, 'MAINTAIN') THEN 'MAINTAIN' END"
+)
+_MAINTAIN_FILTER = "\n      OR has_table_privilege(c.oid, 'MAINTAIN')"
+
+
+def _audit_tables_sql(server_version: int) -> str:
+    """The tables query for a `server_version_num`."""
+    if server_version < _MAINTAIN_SERVER_VERSION:
+        return _AUDIT_TABLES_SQL.format(maintain="", maintain_filter="")
+    return _AUDIT_TABLES_SQL.format(
+        maintain=_MAINTAIN_PRIVILEGE, maintain_filter=_MAINTAIN_FILTER
+    )
+
 
 _AUDIT_FUNCTIONS_SQL = """
 SELECT p.oid::regprocedure::text, ARRAY['EXECUTE']

@@ -246,6 +246,12 @@ Target role SHALL иметь минимальные `CONNECT`, `USAGE`, `SELECT`
 - **THEN** с default `EXECUTE` функции `dblink*` и `postgres_fdw_disconnect_all()` перечислены и `write_capability_warning=true`; без `EXECUTE` — `functions=[]` и warning нет, отдельного флага установленного extension нет; wrapper — единственная функция и warning; foreign table — `SELECT` без warning
 - **Verification**: `api/tests/test_grant_audit_extensions_s12.py`.
 
+### Scenario: SEC-S2C-10 — `MAINTAIN` PostgreSQL 17+ виден в audit
+- **GIVEN** target на PostgreSQL 17 или новее; role читает одну table, TEMP отозван, рядом materialized view
+- **WHEN** grant audit идёт без `MAINTAIN`; с `GRANT MAINTAIN` на materialized view; с членством role в `pg_maintain`
+- **THEN** без `MAINTAIN` — table с `SELECT` и warning нет; с grant — materialized view с `MAINTAIN` и `write_capability_warning=true`; с `pg_maintain` — `MAINTAIN` у каждой table и warning; на PostgreSQL 16 audit `MAINTAIN` не спрашивает
+- **Verification**: `api/tests/test_grant_audit_maintain_s13.py`; на 17 и 18 — `imac_e2e.sh --pg-major=17|18`.
+
 ## Requirement: секреты только versioned AEAD envelope, write-only
 Connection secret и non-null `extension.auth_ref` SHALL храниться только как versioned AES-256-GCM envelope; `env` SHALL хранить только `env_var`. Plaintext SHALL жить только во время request/CLI. HTTP DTO SHALL отдавать `secret_configured`/`auth_configured` и SHALL NOT отдавать envelope, nonce, ciphertext, tag или `env_var` (`docs/SECURITY.md` SI-14; `docs/DATA_MODEL.md` «Секреты и ротация»).
 

@@ -1135,6 +1135,12 @@ wrappers над ними, если role может их выполнить; лю
 extension, функции которого role выполнять не может, run ничего не даёт
 (SEC-S2C-09).
 
+`tables` на PostgreSQL 17 и новее перечисляет и `MAINTAIN`: VACUUM, ANALYZE,
+CLUSTER, REFRESH MATERIALIZED VIEW, REINDEX и LOCK TABLE в любом режиме, в том
+числе через роль `pg_maintain`. Как любая привилегия table, кроме `SELECT`,
+она даёт `write_capability_warning=true`. PostgreSQL 16 такой привилегии не
+знает, и audit её там не спрашивает (SEC-S2C-10).
+
 **D12 — bounded target test/audit.** Один service-level deadline в 10 секунд
 охватывает connect и все queries как `ConnectionTest`, так и `GrantAudit`;
 `connect_timeout` получает оставшееся время, округлённое вверх (minimum 2).

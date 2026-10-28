@@ -108,6 +108,7 @@
 | SEC-S2C-07 | docs/specs/connections.md | SEC-S2C-07 / SI-01 / SI-21 — canary зоны A не открывает зону B |
 | SEC-S2C-08 | docs/specs/connections.md | SEC-S2C-08 — restore без верного keyring не расшифровывает |
 | SEC-S2C-09 | docs/specs/connections.md | SEC-S2C-09 — функции dblink и postgres_fdw, доступные role, видны в audit |
+| SEC-S2C-10 | docs/specs/connections.md | SEC-S2C-10 — `MAINTAIN` PostgreSQL 17+ виден в audit |
 | SEC-S3A-01 | docs/specs/sql-validation.md | SEC-S3A-01 / SI-04 — DML CTE отклоняется до target |
 | SEC-S3A-02 | docs/specs/sql-validation.md | SEC-S3A-02 — multi-statement, INTO, lock и sort injection |
 | SEC-S3A-03 | docs/specs/sql-validation.md | SEC-S3A-03 — fixture control ACCEPT, built-ins rejected, cleanup полный |

@@ -1,10 +1,11 @@
-# S13 — нагрузка на ×1M и регрессия бюджетов (S13a–S13d)
+# S13 — нагрузка на ×1M и регрессия бюджетов (S13a–S13e)
 
 Срез 2026-10-27 поверх `77d5487`, без MyFlow. Повод — п. 3 HANDOFF: S13 по
 `plan.md`. Здесь тесты нагрузки через настоящий процесс api и защита
 дефолтов бюджета тестом. S13c (2026-10-28, `1220853`) — замеры на iMac,
 `docs/PERF.md` и серия M-FIRST ×1M. S13d (2026-10-28) — M-FIRST на Windows и
-матрица PostgreSQL 16/17/18, раздел «S13d».
+матрица PostgreSQL 16/17/18, раздел «S13d». S13e — grant audit видит
+привилегию `MAINTAIN` PostgreSQL 17, раздел «S13e».
 
 - [x] `api/tests/test_load_s13.py` на `northwind_1m`: `M-POOL`, очередь
   `max_concurrency=2`, fairness, пять одновременных пользователей,
@@ -21,6 +22,8 @@
 - [x] Матрица PostgreSQL 16/17/18 (S13d): на iMac весь API-набор pass на
   трёх версиях; на Windows падений по версии нет, бюджеты времени тестов под
   чужой нагрузкой падают и на 16.
+- [x] Grant audit видит `MAINTAIN` PostgreSQL 17+ и даёт warning (S13e,
+  SEC-S2C-10).
 
 ## Решение
 
@@ -188,6 +191,45 @@ Windows шли gate, pytest с coverage и mypy других сессий, `MsMp
 версия 16 зашита вместо `SQLPLUS_TEST_PG_MAJOR`; неизвестная версия не
 отклоняется. RED `verify_env.py` — первая установка 17 и 18 до исправления
 колонки.
+
+## S13e — grant audit и привилегия MAINTAIN PostgreSQL 17 (2026-10-28)
+
+Вторая находка матрицы, уже в продукте. PostgreSQL 17 добавил привилегию
+таблицы `MAINTAIN` и роль `pg_maintain`: VACUUM, ANALYZE, CLUSTER, REFRESH
+MATERIALIZED VIEW, REINDEX и LOCK TABLE в любом режиме. Grant audit D12
+(`api/src/sqlplus/targets.py`) перечислял привилегии таблиц до `TRIGGER` и
+`MAINTAIN` не спрашивал. Проба на 17 и 18 в откатываемой транзакции: у role
+только с `MAINTAIN` `has_table_privilege` даёт `t`, а audit не возвращает ни
+одной строки, warning нет. Та же role в read-only транзакции взяла LOCK
+ACCESS EXCLUSIVE и выполнила REFRESH MATERIALIZED VIEW. PostgreSQL 16 такого
+имени не знает: «unrecognized privilege type».
+
+Контракт не меняется: SEC-S2C-04 уже требует `write_capability_warning=true`
+для write capability. С `server_version_num` 170000 запрос таблиц спрашивает
+`MAINTAIN` и в списке привилегий, и в фильтре строк; на 16 запрос байт в
+байт прежний. Warning считается как раньше: любая привилегия таблицы, кроме
+`SELECT`. Новый сценарий SEC-S2C-10 — в `docs/specs/connections.md`, строки
+— в `docs/SECURITY.md`, `docs/API.md` и `docs/SPECS_INDEX.md`.
+
+Тесты — `api/tests/test_grant_audit_maintain_s13.py`:
+
+- role только с `SELECT` — без warning, на всех версиях;
+- `MAINTAIN` на одном materialized view — в списке и warning (17+);
+- членство в `pg_maintain` — `MAINTAIN` на каждой таблице и warning (17+);
+- запрос спрашивает `MAINTAIN` только с 17 — без базы.
+
+На 16 два теста 17+ пропускаются. RED на Windows 17 до исправления — 3
+failed, 1 passed.
+
+| прогон | 16 | 17 | 18 |
+|---|---|---|---|
+| Windows: новый модуль, `test_grant_audit_extensions_s12.py`, два теста audit из `test_targets_s2c2.py` | 8 passed, 2 skipped | 10 passed | 10 passed |
+| iMac: на 16 весь API-набор, на 17 и 18 — девять файлов с grant audit | 1853 passed, 3 skipped, 464 с | 263 passed, 67 с | 263 passed, 70 с |
+
+Мутации `targets.py`, 6 из 6 убиты новым модулем: `MAINTAIN` убран из
+фильтра строк; убран из списка привилегий; спрашивается с 16 (прогон на 16);
+спрашивается только с 18; версия сервера не учитывается; warning не
+учитывает `MAINTAIN`.
 
 ## Открыто
 
