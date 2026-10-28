@@ -17,8 +17,11 @@ console script `sqlplus serve` и сигнал ОС. Остальное из S14
   `docs/EXEC_PIPELINE.md` §9.2, §12 и п. 11 evidence; `docs/API.md`.
 - [x] S14a2 — maintenance по расписанию: `sqlplus maintenance reap` и
   `purge` для таймера — [s14a-maintenance.md](s14a-maintenance.md).
-- [ ] S14a3 — упаковка: `uv build`, статика frontend, nginx-пример с
-  ограничением частоты входа, `.env.example`, systemd-юнит, compose.
+- [x] S14a3a — статика frontend: HTML shell из `sqlplus serve` при
+  `SQLPLUS_WEB_ROOT` — [s14a-web-shell.md](s14a-web-shell.md).
+- [ ] S14a3 — остальная упаковка: `uv build`, nginx-пример с ограничением
+  частоты входа, `.env.example`, systemd-юнит с таймерами maintenance,
+  notices; compose — вопрос владельцу.
 - [ ] S14a4 — `docs/DEPLOY.md`: восстановление ключа, бэкап и restore
   `assist` + secrets, Alembic upgrade/downgrade на копии, экспорт ревизий в
   Git по cron.
@@ -70,6 +73,11 @@ RED: первый прогон нового теста на Windows — export H
 и быстрые шаги; следующие прогоны — 30,5–30,6 с. Причина выброса не найдена,
 вероятно Defender. Запасного выхода по таймеру в процессе нет: тест печатает
 время по каждому процессу, следующий выброс будет видно.
+
+Второй провал на Windows (S14a3a): общий прогон семи файлов шёл 382 с вместо
+86 с в повторе, тест реального процесса упал; замер потерян — сводку обрезал
+`tail`. Отдельно и в повторе процессы исчезли через 30,56–30,63 и
+31,28–31,36 с. Полный вывод таких прогонов писать в файл.
 
 ## Мутации
 

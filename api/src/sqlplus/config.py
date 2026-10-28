@@ -36,6 +36,9 @@ DEFAULT_TARGET_SSLROOTCERT = "system"
 SSLROOTCERT_FORM = (
     'must be "system" or an absolute path to a readable PEM file of CA certificates'
 )
+# S14a: the web build `sqlplus serve` answers non-API paths from.
+WEB_ROOT_VAR = "SQLPLUS_WEB_ROOT"
+WEB_ROOT_FORM = "must be an absolute path to the web build directory with index.html"
 # Decision D7: exactly 32 bytes as canonical unpadded base64url.
 KEY_FORM = (
     "must be exactly 32 bytes as canonical unpadded base64url "
@@ -83,6 +86,8 @@ class Settings(BaseModel):
     public_origin: str | None = None
     ready_timeout_s: float = DEFAULT_READY_TIMEOUT_S
     target_sslrootcert: str = DEFAULT_TARGET_SSLROOTCERT
+    # None: the process serves the API only.
+    web_root: str | None = None
 
     def __repr__(self) -> str:
         return (
@@ -263,6 +268,22 @@ def _target_sslrootcert() -> str:
     return raw
 
 
+def web_root_error() -> SettingsError:
+    message = f"{WEB_ROOT_VAR} {WEB_ROOT_FORM}"
+    print(message, file=sys.stderr)
+    return SettingsError(WEB_ROOT_VAR, message)
+
+
+def _web_root() -> str | None:
+    raw = os.environ.get(WEB_ROOT_VAR)
+    if raw is None or raw == "":
+        return None
+    # A relative path would follow the working directory of the service.
+    if not (os.path.isabs(raw) and os.path.isfile(os.path.join(raw, "index.html"))):
+        raise web_root_error()
+    return raw
+
+
 def load_settings() -> Settings:
     """Read required env vars. A missing, empty or malformed one is named on stderr."""
     database_url = _database_url()
@@ -273,4 +294,5 @@ def load_settings() -> Settings:
         public_origin=_public_origin(),
         ready_timeout_s=_ready_timeout_s(),
         target_sslrootcert=_target_sslrootcert(),
+        web_root=_web_root(),
     )

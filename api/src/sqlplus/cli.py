@@ -28,6 +28,7 @@ import psycopg
 import uvicorn
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
+from starlette.types import ASGIApp
 
 from sqlplus import reset_tokens, revision_git
 from sqlplus import secrets as secret_store
@@ -48,6 +49,7 @@ from sqlplus.loop import install_windows_selector_event_loop_policy, loop_factor
 from sqlplus.passwords import MAX_PASSWORD_CHARS, Passwords, violates_password_policy
 from sqlplus.retention import ENTITIES, RetentionPolicyMissing, purge_batch
 from sqlplus.strict_json import is_contract_text
+from sqlplus.web_shell import ShellOrApi, WebShell
 
 # Access log is application-owned JSON on stdout. uvicorn/uvicorn.error stay
 # on stderr so bind/lifespan failures remain visible.
@@ -260,8 +262,14 @@ def run_serve(*, host: str, port: int) -> None:
     silence_psycopg_loggers()
     settings = load_settings()
     app = create_app(settings)
+    asgi: ASGIApp = app
+    if settings.web_root is not None:
+        # Same rule as the API's HSTS: the configured origin, never a header.
+        origin = settings.public_origin or ""
+        shell = WebShell(settings.web_root, hsts=origin.startswith("https://"))
+        asgi = ShellOrApi(app, shell)
     config = uvicorn.Config(
-        app,
+        asgi,
         host=host,
         port=port,
         access_log=False,

@@ -54,6 +54,23 @@ Optional:
   connect, so replacing it rotates the CA; a session opened before keeps
   serving runs until a PATCH of its connection or for at most one hour: no
   lease is issued on an older pooled session (S12-TARGET-03).
+- `SQLPLUS_WEB_ROOT` — the web build (`web/dist` after `npm run build`)
+  that `sqlplus serve` answers every path outside `/api` and `/health` from
+  (S14a). Unset or empty: the process serves the API only. Otherwise an
+  absolute path to a directory with `index.html`; anything else aborts
+  startup and every CLI command with `SQLPLUS_WEB_ROOT must be an absolute
+  path to the web build directory with index.html` on stderr (the value
+  itself is never printed). The build is read once at start: a build file by
+  its exact path, with an explicit media type (html, js, css, woff2, svg,
+  png, ico, txt) and, under `assets/`, `Cache-Control: public,
+  max-age=31536000, immutable`; a missing file under `assets/`, and every
+  method but GET and HEAD, is a plain 404; any other path gets `index.html`
+  with `no-store`, and the client router shows its own page for an unknown
+  route. Hidden files and links out of the build are not served, and a
+  request path never reaches the file system. The shell sends the header profile of `preview.headers` in
+  `web/vite.config.ts` (CSP without inline execution, `nosniff`,
+  `Referrer-Policy: no-referrer`) and HSTS by the API's rule: only for an
+  https `SQLPLUS_PUBLIC_ORIGIN`. A new build is served after a restart.
 
 Passwords are not placed in URLs. libpq reads them from pgpass
 (`%APPDATA%\postgresql\pgpass.conf` on Windows, `~/.pgpass` on macOS).

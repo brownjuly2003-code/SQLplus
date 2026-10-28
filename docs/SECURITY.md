@@ -14,9 +14,14 @@ frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
 HTTP/отсутствующий origin не включает HSTS; proxy headers не выбирают профиль.
 Проверка: `api/tests/test_security_headers_s12.py` и
 `api/tests/test_web_profile_s12.py`. Профиль HTML shell (CSP без inline и eval,
-HSTS) задан в `preview.headers` файла `web/vite.config.ts` и проверяется
-`web/tests/foundation.spec.ts`; его production-раздача — S14a, полная
-проверка SI-19 ещё открыта. Экраны этот CSP не нарушают (S12-WEB-01):
+`nosniff`, `Referrer-Policy: no-referrer`, HSTS) задан в `preview.headers`
+файла `web/vite.config.ts`. В production shell отдаёт `sqlplus serve` при
+заданном `SQLPLUS_WEB_ROOT` (S14a, `api/src/sqlplus/web_shell.py`) с тем же
+профилем, HSTS — по правилу API выше. Равенство профилей держит
+`api/tests/test_web_shell_s14a.py`; `web/tests/foundation.spec.ts` проверяет
+профиль в браузере и на preview, и на production-раздаче
+([s14a-web-shell.md](../s14a-web-shell.md)). HSTS по настоящему TLS браузер
+ещё не видел — это `M-INSTALL` (S14a5). Экраны этот CSP не нарушают (S12-WEB-01):
 блокировка прокрутки модальных overlay Radix пишет стили в constructed
 stylesheet (`web/src/lib/style-singleton.ts` вместо `react-style-singleton`),
 а не в `<style>`; враждебные строки metadata, admin-списков и error strings
@@ -975,7 +980,7 @@ security mechanism скрытым operational assumption или UI-only запр
 | S12-NL-01 | SSRF, DNS rebinding, redirect, HTTP cleartext, proxy env, response/body limits и upstream auth scoping | До closure X1 production enable запрещён либо risk явно принят |
 | S12-NL-02 | Prompt/data exfiltration, malicious suggestion, HTML/Markdown rendering и сохранение draft | Доказать неизменность fixed outbound body/header allowlist из `API.md`, закрыть renderer allowlist и требовать обычный save/preview/seal path |
 | S12-DOS-01 | Fairness/starvation, slow clients, queue churn, compressed/request bombs, huge cell и cancellation storms | Пороговые измерения S1b/S13 и отсутствие pool/session leak |
-| S12-WEB-01 | CSP (`script-src`, `object-src`, `base-uri`, `frame-ancestors`), HSTS, cookie scope, CORS, cache headers и XSS в metadata/NL/error strings | Browser tests на production header profile без unsafe inline/eval. Частично 2026-10-24: `Cache-Control: no-store` на каждом response API, CORS не включён (ни одного `Access-Control-*`, preflight — `404 not_found`) — `api/tests/test_web_profile_s12.py`; CSP и HSTS профиля HTML shell — `web/tests/foundation.spec.ts`; cookie scope: имя `__Host-sqlplus_session`, точный разбор `Cookie`, два значения — `401` (§5.3) — `api/tests/test_cookie_scope_s12.py`. 2026-10-25: XSS-корпус metadata, admin-списков и error strings — `web/tests/xss-corpus.spec.ts`; `message_key` только собственный ключ таблицы сообщений; модальные overlay без CSP-нарушения — `web/tests/foundation.spec.ts` ([s12-web-xss.md](../s12-web-xss.md)). Открыто: production-раздача HTML — S14a |
+| S12-WEB-01 | CSP (`script-src`, `object-src`, `base-uri`, `frame-ancestors`), HSTS, cookie scope, CORS, cache headers и XSS в metadata/NL/error strings | Browser tests на production header profile без unsafe inline/eval. Частично 2026-10-24: `Cache-Control: no-store` на каждом response API, CORS не включён (ни одного `Access-Control-*`, preflight — `404 not_found`) — `api/tests/test_web_profile_s12.py`; CSP и HSTS профиля HTML shell — `web/tests/foundation.spec.ts`; cookie scope: имя `__Host-sqlplus_session`, точный разбор `Cookie`, два значения — `401` (§5.3) — `api/tests/test_cookie_scope_s12.py`. 2026-10-25: XSS-корпус metadata, admin-списков и error strings — `web/tests/xss-corpus.spec.ts`; `message_key` только собственный ключ таблицы сообщений; модальные overlay без CSP-нарушения — `web/tests/foundation.spec.ts` ([s12-web-xss.md](../s12-web-xss.md)). 2026-10-28: production-раздача HTML — `sqlplus serve` с `SQLPLUS_WEB_ROOT` и тем же профилем; foundation, catalog, csrf-fetch-site, report-export, report-stream и admin-users проходят на ней без Vite preview ([s14a-web-shell.md](../s14a-web-shell.md)). Открыто: HSTS в браузере по настоящему TLS — `M-INSTALL` (S14a5) |
 | S12-AUDIT-01 | Log injection, trace spoofing, journal ACL, retention races, IP/user-agent privacy и operator tampering | Safe structured schema; documented external log trust/retention |
 | S12-SUPPLY-01 | Locked dependencies, advisories, licenses, SBOM completeness, artifact provenance и secret scan | Reproducible clean gate либо release blocked. Secret scan закрыт 2026-10-26: `tools/secret_scan.py --history` по рабочему дереву и всем refs — 0 находок вне allowlist из 6 sentinels, workflow `secret-scan.yml`; residual — §9. License policy утверждена 2026-10-26: `docs/security/s12-licenses/policy.json` v2, copyleft только у названных пакетов, Python-пакет без expression — по записи `reviewed` с точной версией; job `verify` — `PASS web=522 api=40 license-policy=PASS`; residual — §9. Открыт provenance artifacts поставки (S14a) |
 

@@ -27,7 +27,7 @@
 | export | docs/specs/export.md | S9, S12, S13 |
 | admin | docs/specs/admin.md | S10, S12, S14b |
 | extensions | docs/specs/extensions.md | S10, X1 |
-| ui-shell | docs/specs/ui-shell.md | S5a, S5b, S6b |
+| ui-shell | docs/specs/ui-shell.md | S5a, S5b, S6b, S12, S14a |
 | report-screen | docs/specs/report-screen.md | S6a, S6b, S13, S15 |
 | operations | docs/specs/operations.md | S2a, S13, S14a, S14b, S15 |
 

@@ -543,7 +543,13 @@ test('built pages enforce CSP without inline execution and send HSTS', async ({
   expect(headers['content-security-policy']).toContain("script-src 'self'")
   expect(headers['content-security-policy']).toContain("style-src 'self'")
   expect(headers['content-security-policy']).not.toContain('unsafe-inline')
-  expect(headers['strict-transport-security']).toContain('max-age=31536000')
+  if (process.env.SQLPLUS_WEB_ROOT) {
+    // `sqlplus serve` sends HSTS only for an https SQLPLUS_PUBLIC_ORIGIN, as
+    // the API does; the fixture's origin is http.
+    expect(headers['strict-transport-security']).toBeUndefined()
+  } else {
+    expect(headers['strict-transport-security']).toBe('max-age=31536000')
+  }
   for (const path of [
     '/',
     '/r/sales_by_month_category',
