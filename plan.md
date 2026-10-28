@@ -278,9 +278,9 @@ graph TD
 - Зависимости: S12, S13.
 
 ### S14b — CI, наблюдаемость, runbooks · M · `opus-high`
-- CI (GitHub Actions): `ruff`, `mypy`, pytest с PostgreSQL 16 service, `npm run build`, Playwright, аудит зависимостей и лицензий; Node остаётся 24 LTS до RC.
+- CI — только локальный `ci_local.py` (решение владельца 2026-10-28: бюджета на GitHub Actions нет), job в `.github/workflows`: `ruff`, `mypy`, pytest с PostgreSQL 16 service, `npm run build`, Playwright, аудит зависимостей и лицензий; Node остаётся 24 LTS до RC.
 - Метрики запусков по `status`/`error_class`/подключению, `/health/ready` проверяет пул `assist` и миграции; алерты §10; `docs/OPS.md`: runbooks (пул исчерпан, `assist` недоступен, ключ скомпрометирован, цель недоступна), репетиция RPO 24 ч / RTO 2 ч с замером.
-- DoD: CI зелёный на чистом раннере; RTO-репетиция уложилась в 2 ч и задокументирована; каждый алерт воспроизведён вручную один раз.
+- DoD: CI зелёный на чистом раннере — полный прогон `ci_local.py --runner linux` PASS, каждый job в свежем контейнере ubuntu 24.04; RTO-репетиция уложилась в 2 ч и задокументирована; каждый алерт воспроизведён вручную один раз.
 - Зависимости: S14a.
 
 ### S15 — Release candidate · M · **R4: sol финальная сверка**
