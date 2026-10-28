@@ -15,7 +15,8 @@ console script `sqlplus serve` и сигнал ОС. Остальное из S14
   дольше 4 с: выход идёт, run остаётся `running` для reaper.
 - [x] Сценарии — `docs/specs/operations.md`, `docs/specs/execution.md`;
   `docs/EXEC_PIPELINE.md` §9.2, §12 и п. 11 evidence; `docs/API.md`.
-- [ ] S14a2 — maintenance по расписанию: retention purge и reaper.
+- [x] S14a2 — maintenance по расписанию: `sqlplus maintenance reap` и
+  `purge` для таймера — [s14a-maintenance.md](s14a-maintenance.md).
 - [ ] S14a3 — упаковка: `uv build`, статика frontend, nginx-пример с
   ограничением частоты входа, `.env.example`, systemd-юнит, compose.
 - [ ] S14a4 — `docs/DEPLOY.md`: восстановление ключа, бэкап и restore
@@ -96,5 +97,6 @@ RED: первый прогон нового теста на Windows — export H
 
 - Reaper (`reap_runs`) в production никто не запускает: тесты зовут его
   напрямую. Run, чей cleanup пережил выход, останется `running`, пока reaper
-  не встанет по расписанию — S14a2, вместе с purge.
+  не встанет по расписанию — S14a2, вместе с purge. Команда есть с S14a2
+  ([s14a-maintenance.md](s14a-maintenance.md)), таймер — S14a3.
 - Active extension ask во время shutdown — X1.

@@ -1,7 +1,8 @@
 """Console entrypoint: `sqlplus serve` and the security operations CLI.
 
 The operator commands (docs/API.md «Users», «Security operations CLI»;
-docs/SECURITY.md SI-16) use sync psycopg with `SQLPLUS_DATABASE_URL`.
+docs/SECURITY.md SI-16) use sync psycopg with `SQLPLUS_DATABASE_URL`;
+`maintenance purge` runs the async batch of the admin purge route.
 Exit 0 on success; any failure is a non-zero exit with one stderr line.
 No password, hash, token, key or DSN ever reaches the output.
 """
@@ -40,10 +41,12 @@ from sqlplus.config import (
     load_settings,
 )
 from sqlplus.db import silence_psycopg_loggers
+from sqlplus.execution.runs import reap_runs
 from sqlplus.jcs import canonicalize
 from sqlplus.keys import decode_master_key, parse_key_version
 from sqlplus.loop import install_windows_selector_event_loop_policy, loop_factory
 from sqlplus.passwords import MAX_PASSWORD_CHARS, Passwords, violates_password_policy
+from sqlplus.retention import ENTITIES, RetentionPolicyMissing, purge_batch
 from sqlplus.strict_json import is_contract_text
 
 # Access log is application-owned JSON on stdout. uvicorn/uvicorn.error stay
@@ -194,7 +197,37 @@ def build_parser() -> argparse.ArgumentParser:
     import_p.add_argument("--input", required=True)
     import_p.add_argument("--connection-id", required=True)
     import_p.add_argument("--owner-id", required=True)
+
+    maintenance_p = sub.add_parser("maintenance", help="Scheduled maintenance")
+    maintenance_sub = maintenance_p.add_subparsers(
+        dest="maintenance_command", required=True
+    )
+    maintenance_sub.add_parser(
+        "reap", help="Abort running runs past their deadline and grace"
+    )
+    purge_p = maintenance_sub.add_parser(
+        "purge", help="Delete terminal runs and sessions past retention"
+    )
+    purge_p.add_argument(
+        "--batch-size", dest="batch_size", type=_purge_count, default=1000
+    )
+    purge_p.add_argument(
+        "--max-batches", dest="max_batches", type=_purge_count, default=100
+    )
+    purge_p.add_argument(
+        "--dry-run",
+        dest="dry_run",
+        action="store_true",
+        help="Count the first batch of each entity, delete nothing",
+    )
     return parser
+
+
+def _purge_count(value: str) -> int:
+    """1..10000 in canonical digits: int() accepts "+2", " 2" and "2_0"."""
+    if re.fullmatch(r"[1-9][0-9]{0,4}", value) is None or int(value) > 10_000:
+        raise argparse.ArgumentTypeError("invalid count")
+    return int(value)
 
 
 class DrainingServer(uvicorn.Server):
@@ -256,16 +289,27 @@ def _connect(settings: Settings, label: str) -> psycopg.Connection:
     can be a deadlock, lock timeout or cancel and stays a generic failure.
     """
     silence_psycopg_loggers()
-    connect_timeout = max(1, int(settings.ready_timeout_s))
-    conninfo = make_conninfo(
-        settings.database_url.get_secret_value(),
-        connect_timeout=connect_timeout,
-    )
     try:
-        return psycopg.connect(conninfo)
+        return psycopg.connect(_conninfo(settings))
     except psycopg.OperationalError:
         # The driver text can name the host, port or user: one safe line.
         raise CliError(f"{label}: the assist database is unavailable") from None
+
+
+async def _connect_async(settings: Settings, label: str) -> psycopg.AsyncConnection:
+    """`_connect` for the async batch the admin purge route also runs."""
+    silence_psycopg_loggers()
+    try:
+        return await psycopg.AsyncConnection.connect(_conninfo(settings))
+    except psycopg.OperationalError:
+        raise CliError(f"{label}: the assist database is unavailable") from None
+
+
+def _conninfo(settings: Settings) -> str:
+    return make_conninfo(
+        settings.database_url.get_secret_value(),
+        connect_timeout=max(1, int(settings.ready_timeout_s)),
+    )
 
 
 def _require_text(value: str, what: str) -> None:
@@ -595,6 +639,83 @@ def _revisions_import(args: argparse.Namespace) -> int:
     return 0
 
 
+def _maintenance_reap(args: argparse.Namespace) -> int:
+    """Abort running runs past `deadline_at` + reaper grace (EXEC_PIPELINE §11.3).
+
+    A live process finishes its own runs through the watcher; a run stays
+    `running` after a crashed worker or a cleanup that outlasted the
+    shutdown wait. A timer runs this; the output is the aborted run count.
+    """
+    settings = load_settings()
+    with _connect(settings, "maintenance reap") as conn:
+        aborted = reap_runs(conn)
+    print(len(aborted))
+    return 0
+
+
+async def _purge_entities(
+    settings: Settings, *, batch_size: int, max_batches: int, dry_run: bool
+) -> None:
+    conn = await _connect_async(settings, "maintenance purge")
+    async with conn:
+        for entity in ENTITIES:
+            batches = matched = deleted = 0
+            while True:
+                # Each batch is its own transaction with a fresh cutoff, as
+                # in the admin route (DATA_MODEL Retention).
+                async with conn.transaction():
+                    try:
+                        batch = await purge_batch(
+                            conn,
+                            entity=entity,
+                            batch_size=batch_size,
+                            dry_run=dry_run,
+                            now=utc_now(),
+                        )
+                    except RetentionPolicyMissing:
+                        raise CliError(
+                            f"maintenance purge: no retention policy for {entity}"
+                        ) from None
+                batches += 1
+                matched += batch.matched
+                deleted += batch.deleted
+                # Rows left but none deleted: a dry run, or rows another
+                # purge holds; either way the next batch would be the same.
+                if not batch.has_more or batch.deleted == 0 or batches == max_batches:
+                    break
+            # At once: a later failure must not hide what was deleted.
+            line = {
+                "entity": entity,
+                "keep_days": batch.keep_days,
+                "cutoff": rfc3339(batch.cutoff),
+                "batches": batches,
+                "matched": matched,
+                "deleted": deleted,
+                "has_more": batch.has_more,
+            }
+            print(canonicalize(line), flush=True)
+
+
+def _maintenance_purge(args: argparse.Namespace) -> int:
+    """Delete terminal runs and expired sessions past their retention policy.
+
+    The batches of the admin purge (S10) for a timer: SKIP LOCKED never waits
+    on a concurrent purge, and `--max-batches` bounds one invocation; rows
+    left over go to the next one. One canonical JSON line per entity.
+    """
+    settings = load_settings()
+    asyncio.run(
+        _purge_entities(
+            settings,
+            batch_size=args.batch_size,
+            max_batches=args.max_batches,
+            dry_run=args.dry_run,
+        ),
+        loop_factory=loop_factory,
+    )
+    return 0
+
+
 _COMMANDS = {
     ("admin", "create"): _admin_create,
     ("admin", "reset-link"): _admin_reset_link,
@@ -602,6 +723,8 @@ _COMMANDS = {
     ("secrets", "rotate"): _secrets_rotate,
     ("revisions", "export"): _revisions_export,
     ("revisions", "import"): _revisions_import,
+    ("maintenance", "reap"): _maintenance_reap,
+    ("maintenance", "purge"): _maintenance_purge,
 }
 
 

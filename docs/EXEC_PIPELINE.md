@@ -1108,6 +1108,10 @@ stable cutoff `operation_now - reaper_grace` и передаёт его пара
 27.3578 ms на Windows и 11.8627 ms на iMac, с закрытой transaction и успешным
 reuse target pool. Reaper пишет `aborted/deadline_reaper`, а не `cancelled`.
 
+В развёртывании reaper — `sqlplus maintenance reap` по таймеру (`API.md`
+«Maintenance CLI», S14a2). Кроме crashed worker он завершает run, чей
+cleanup пережил ожидание shutdown (§9.2).
+
 ## 12. Error classes
 
 HTTP status применяется, если ошибка известна до streaming response start.

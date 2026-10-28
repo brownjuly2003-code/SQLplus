@@ -1706,6 +1706,8 @@ effective expiry — наиболее раннего из expires_at и idle_exp
 немедленно запрещает аутентификацию, но не приближает retention cutoff. Политика
 удаляет только terminal run и истёкшие session, пакетами с SKIP LOCKED.
 Revisions, publication_event и git_export retention-процедура не удаляет.
+Пакеты выполняют admin purge по запросу и `sqlplus maintenance purge` по
+таймеру развёртывания (`API.md` «Maintenance CLI»).
 
 Перед каждой purge-транзакцией приложение читает keep_days нужной entity,
 один раз вычисляет стабильный `timestamptz` cutoff и передаёт его как $2; $1 —

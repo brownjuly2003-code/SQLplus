@@ -1262,6 +1262,9 @@ real batch использует `FOR UPDATE SKIP LOCKED`. `has_more` сообщ�
 Guard: session → CSRF → admin. Ошибки: `invalid_request`,
 `unauthenticated`, `csrf`, `denied`, `service_unavailable`.
 
+Те же пакеты по расписанию выполняет `sqlplus maintenance purge`
+(«Maintenance CLI»).
+
 ## Extensions runtime
 
 Core v1 предоставляет guarded route, но реальная NL integration остаётся
@@ -1464,6 +1467,33 @@ key и версией как текущим keyring и новой, более в
 Backup assist DB без соответствующего key остаётся непригодным для
 восстановления секретов.
 
+## Maintenance CLI
+
+Команды для таймера развёртывания (systemd timer или cron). Вывод и ошибки —
+по правилам операторского CLI («Users»): недоступная `assist` — одна строка
+`sqlplus: maintenance <command>: the assist database is unavailable`, другая
+ошибка driver — `sqlplus: maintenance <command> failed`, неверное или
+неканоническое число — exit 2.
+
+- `sqlplus maintenance reap` — один проход reaper (`EXEC_PIPELINE.md` §11.3):
+  cutoff — время `assist` минус `reaper_grace_ms`, каждый `running` run с
+  `deadline_at` раньше cutoff получает `aborted/deadline_reaper` тем же
+  conditional UPDATE. Печатает число прерванных runs. Живой процесс
+  завершает свои runs сам; reaper нужен после падения worker и для run,
+  чей cleanup пережил shutdown.
+- `sqlplus maintenance purge [--batch-size N] [--max-batches M] [--dry-run]`
+  — для `run`, затем `session` пакеты admin purge, каждый в своей
+  transaction со своим cutoff. Цикл по entity кончается, когда eligible
+  строк не осталось, когда пакет ничего не удалил (оставшиеся строки держит
+  другой purge) или после M пакетов; остаток удалит следующий запуск. N и M —
+  1..10000 каноническими цифрами, по умолчанию 1000 и 100. `--dry-run`
+  считает первый пакет каждой entity и ничего не удаляет. Сразу после
+  пакетов entity печатается её строка canonical JSON: `entity`,
+  `keep_days`, `cutoff` (RFC 3339, последнего пакета), `batches`, `matched`,
+  `deleted`, `has_more`. Нет политики entity — строки уже обработанных
+  entity остаются в stdout, затем одна строка `sqlplus: maintenance purge:
+  no retention policy for <entity>` и exit 1.
+
 ## Git-format export/import
 
 Git-format в v1 является только admin CLI, HTTP endpoints для него нет:
@@ -1493,7 +1523,7 @@ input path не является путём экспорта этой assist DB.
 | `ARCHITECTURE.md` §3 identity/session | Auth и admin users |
 | §3 connection/ACL/secrets | Admin connections и connection ACL; secret write-only; `sqlplus secrets rotate` CLI |
 | §3 reports/draft/revisions/publication/ACL | Catalog и authoring endpoints; Git CLI |
-| §3 run/retention | Run status, admin journal, admin purge |
+| §3 run/retention | Run status, admin journal, admin purge; maintenance CLI (reaper, purge по расписанию) |
 | §4 governed execution | Run/preview/export schemas, NDJSON/CSV и error classes |
 | §5 drill | Separate immutable-link drill endpoint |
 | §6 authoring | Nested draft, preview, seal/publish, ACL/history/diff/rollback |

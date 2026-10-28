@@ -129,6 +129,24 @@ Admission SHALL закрываться по SIGTERM (Windows — эквивал�
 - **WHEN** ОС доставляет SIGTERM (Windows — `CTRL_BREAK_EVENT`), через секунду второй такой же сигнал, и пока процесс жив приходят новые run и export
 - **THEN** новые получают HTTP 503 `service_unavailable` и через 1 с, и через 25 с; view — HTTP 200 без error trailer и `succeeded`; export через 30 с — HTTP 499 `cancelled` и `cancelled/cancelled`; все процессы дерева исчезают в окне 30–35 с от сигнала, код выхода 0; в логе нет `http.unhandled` и traceback
 
+## Requirement: reaper и retention purge по расписанию
+Таймер развёртывания SHALL запускать `sqlplus maintenance reap` и `sqlplus maintenance purge` (`docs/API.md` «Maintenance CLI»). Reap SHALL переводить в `aborted/deadline_reaper` только `running` runs с `deadline_at` раньше времени `assist` минус `reaper_grace_ms` и SHALL NOT трогать terminal rows (`docs/EXEC_PIPELINE.md` §11.3). Purge SHALL выполнять пакеты admin purge для `run` и `session`, каждый своей transaction, и SHALL заканчивать entity, когда строк не осталось, пакет ничего не удалил или пройдено `--max-batches` пакетов; running runs и immutable history SHALL сохраняться (`docs/DATA_MODEL.md` Retention). Строка entity SHALL печататься сразу после её пакетов; отсутствие политики SHALL давать exit 1 без удаления по этой entity.
+
+### Scenario: reap прерывает только просроченные running
+- **GIVEN** running run с `deadline_at` сутки назад, running run с `deadline_at` через 23 ч и старый succeeded run
+- **WHEN** выполняют `sqlplus maintenance reap` дважды
+- **THEN** первый раз печатает `1`: просроченный — `aborted/deadline_reaper` с `finished_at`, второй running и succeeded не изменились; второй раз печатает `0`
+
+### Scenario: purge пакетами до конца, с пределом и при чужой блокировке
+- **GIVEN** три terminal runs старше 180 дней, свежий terminal run, старый running run, истёкшая больше 30 дней и активная session
+- **WHEN** выполняют purge с `--batch-size 2`; отдельно — с `--batch-size 1 --max-batches 2` дважды; отдельно — пока другая transaction держит `FOR UPDATE` одну eligible строку
+- **THEN** первый удаляет три runs за 2 пакета и одну session, свежий и running остаются; с пределом первый запуск удаляет 2 и печатает `has_more=true`, второй — последний; при блокировке второй пакет ничего не удаляет, цикл кончается на нём с `has_more=true`, заблокированная строка остаётся
+
+### Scenario: dry-run, отсутствие политики и ошибки CLI
+- **GIVEN** три старых terminal runs; отдельно — удалённая политика `session`; отдельно — недоступная `assist`
+- **WHEN** выполняют purge с `--dry-run --batch-size 2`, затем purge без политики, затем reap и purge без базы, затем purge с `--batch-size` или `--max-batches` вне `1..10000` или не каноническими цифрами
+- **THEN** dry-run печатает `matched=2`, `deleted=0` за один пакет и ничего не удаляет; без политики строка `run` уже в stdout, затем одна строка о политике `session` и exit 1; без базы — одна строка о недоступности без DSN, host и user, exit 1; неверное число — exit 2 и одна строка без значения; `10000` для обоих принимается
+
 ## Requirement: чистая установка по DEPLOY.md ≤ 30 минут
 Часы `M-INSTALL` SHALL включать только императивные шаги `DEPLOY.md` после prerequisites §8.1. Стоп SHALL требовать `GET /health/ready` HTTP 200, UI login bootstrap-admin и процесс api способом `DEPLOY.md` (`docs/ACCEPTANCE.md` §8).
 
