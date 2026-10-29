@@ -88,11 +88,16 @@ def test_every_file_the_archives_copy_is_lf_in_every_checkout() -> None:
     paths = {path for _info, path in entries}
     assert {"api/pyproject.toml", "web/index.html", f"web/public/{NOTICES}"} <= paths
     for info, path in entries:
-        index, _worktree, attributes = info.split(None, 2)
+        index, worktree, attributes = info.split(None, 2)
         if index == "i/-text":
             continue  # binary: git never converts it
         assert index in ("i/lf", "i/none"), path
         assert "eol=lf" in attributes.split(), path
+        # A copy checked out CRLF before the rule existed stays CRLF, and
+        # `git status` calls it clean while the archives take its bytes.
+        assert worktree in ("w/lf", "w/none"), (
+            f"{path} is {worktree} here: delete it and check it out again"
+        )
 
 
 def test_the_wheel_holds_the_package_its_migrations_and_the_notices(

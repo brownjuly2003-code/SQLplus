@@ -101,7 +101,11 @@
   версии uv и npm записаны для разбора расхождений, блокирует только контракт.
 - Release build — job `artifacts` на чистом checkout: две сборки,
   `record` по первой, `verify` по второй, манифест — artifact
-  `delivery-provenance`. Красный job = release blocked.
+  `delivery-provenance`. Красный job = release blocked. `ci_local.py`
+  выполняет job без истории: `git init` и commit `ci_local` скопированного
+  дерева. Дерево там чистое, повторяемость и notices проверяются, но commit в
+  манифесте такого прогона синтетический; манифест с настоящим commit даёт
+  только job на свежем clone.
 - Повторяемость (Windows): две сборки рабочего дерева дали те же wheel, sdist
   и 27 файлов `web/dist`. hatchling пишет фиксированные timestamps и права,
   rolldown — hash содержимого в именах. Байты зависят от line endings
@@ -111,13 +115,20 @@
   против 786). `.gitattributes` закрепляет `eol=lf` у них и у файлов notices;
   после этого сборка из LF-копии дерева (как checkout на Linux) совпала со
   сборкой рабочего дерева Windows, а тест держит `eol=lf` у всего, что архивы
-  копируют. `hatchling==1.33.0` закреплён в `[build-system]`: backend пишет
-  архивы, другая версия может их изменить.
+  копируют, и LF рабочей копии. Копия, выписанная в CRLF до правила, так и
+  остаётся CRLF: `git status` её не видит, `git checkout --` неизменённый
+  файл не переписывает (проверено на пробном repo), архивы берут её байты.
+  Так было в worktree этого среза (`core.autocrlf=true` из системного
+  gitconfig), помогли удаление и `git checkout --`; в основном дереве эти
+  файлы уже LF. `hatchling==1.33.0` закреплён в `[build-system]`: backend
+  пишет архивы, другая версия может их изменить.
 - Wheel до среза уже нёс `env.py`, `script.py.mako` и все три revision, но не
   notices. Sdist нёс 158 файлов, весь `api/tests`; теперь
   `only-include = ["src/sqlplus", "uv.lock"]`, hatchling добавляет
   `pyproject.toml`, `PKG-INFO`, notices и корневой `.gitignore` — файл без
-  секретов, точный состав держит тест.
+  секретов, точный состав держит тест. В обоих архивах теперь по 67 файлов:
+  те же 62 файла пакета и по 5 служебных — у wheel `.dist-info` с notices, у
+  sdist `pyproject.toml`, `PKG-INFO`, `uv.lock`, notices и `.gitignore`.
 - `prepend_sys_path = %(here)s/src` в `api/alembic.ini` прятал сломанный
   wheel: alembic брал миграции из `api/src` и при non-editable install.
   Удалён: `script_location = sqlplus:alembic` всегда разрешается в
@@ -174,6 +185,7 @@
 | wheel без `*.mako` | `test_the_wheel_holds_the_package_its_migrations_and_the_notices` |
 | `prepend_sys_path` возвращён | `test_a_non_editable_install_finds_the_migrations_through_alembic_ini` |
 | `*.mako`, `/web/index.html` или `/api/pyproject.toml` без `eol=lf` | `test_every_file_the_archives_copy_is_lf_in_every_checkout` |
+| CRLF-копия `web/index.html` в рабочем дереве (до правки теста проходила) | тот же, `w/crlf` |
 
 ## Прогоны
 
@@ -194,7 +206,7 @@ Windows 11, Python 3.13, uv 0.8.23, Node 24.21.0 и npm 11.19.0 из `.tools`;
   `test_specs_coverage.py` и `test_s0b_env.py::test_gitattributes_forces_lf` —
   45 passed за 140 с. Затем добавлены тест OFL и правило пробелов в конце
   строк: `test_notices.py` — 12 passed за 27 с, notices перегенерированы.
-  Мутаций 31, все убиты; у выборочных (dev group, helpers,
+  Мутаций 32, все убиты; у выборочных (dev group, helpers,
   `prepend_sys_path`, CR) причина — assertion теста, а не падение
   инструмента. Мутация «CRLF остаётся» после правила пробелов сначала выжила:
   `rstrip` снимает и `\r` перед `\n`; её убил текст с одиночными CR в
@@ -216,6 +228,20 @@ Windows 11, Python 3.13, uv 0.8.23, Node 24.21.0 и npm 11.19.0 из `.tools`;
 - Повторяемость web: две сборки (7 и 7 с) — 27/27 равны; LF-копия со своим
   `npm ci` (610 с) до правила `eol=lf` отличалась только `index.html`, после
   — 27/27 равны.
+- Шаги `delivery.yml` по очереди на чистом дереве `bf669df` (Windows,
+  `.tmp/delivery_local.py`): `npm run build` — 292 с; `uv build` — 99 с;
+  `provenance: RECORDED bf669dfe9151 clean api=2 web=27`; сборка с
+  инвентарём — 83 с; второй `uv build` — 89 с;
+  `provenance: PASS bf669dfe9151 api=2 web=27`; notices web — PASS 77, api по
+  окружению `uv sync --frozen --no-dev --no-editable` — PASS 28; тесты среза —
+  28 passed за 199 с; после прогона дерево чистое. В манифесте: hatchling
+  1.33.0, Python 3.13.7, uv 0.8.23, Node 24.21.0, npm 11.19.0, win32-AMD64.
+- Затем тест `eol=lf` стал проверять и рабочую копию (`.tmp/mutate_wcopy.py`):
+  с CRLF-копией `web/index.html` прежний тест — 1 passed, новый — failed,
+  `web/index.html is w/crlf here`; после восстановления — 1 passed. Здесь
+  `git status` показал ` M` (у файла новый размер); у копии из старого
+  checkout он молчит (пробный repo). `test_s14a_wheel.py` целиком — 4 passed
+  за 204 с.
 - `uv lock --check --offline` — exit 0, `api/uv.lock` прежний.
 - Prettier 3 (`--end-of-line auto`, CRLF рабочего дерева): `vite.config.ts` —
   чисто, `bundle-inventory.mjs` переформатирован (два переноса строк).
@@ -230,16 +256,15 @@ Windows 11, Python 3.13, uv 0.8.23, Node 24.21.0 и npm 11.19.0 из `.tools`;
   `--event pull_request`). Он впервые сверит тексты лицензий API с
   Linux-wheels и повторяемость на Linux; Node там — последний 24.x образа, не
   точно 24.21.0.
-- Байты, равные Linux-сборке, даёт checkout с LF по `.gitattributes`. В
-  основном дереве `.gitignore`, `api/src/sqlplus/alembic/script.py.mako` и
-  `web/index.html` остаются CRLF до нового checkout этих файлов: сборка там
-  повторяема, но не равна Linux.
 - Файла лицензии нет у pglast 8.4 (wheel) и react-remove-scroll-bar 2.3.8;
   при передаче третьим лицам текст GPL и copyright MIT прикладывают отдельно.
 - Текст tzdata сверяется только на Windows (marker `sys_platform == 'win32'`).
 - Зависимости hatchling (packaging, pathspec, pluggy, trove-classifiers) не
   закреплены; манифест не подписан, attestation нет. Сборка на одной ОС против
   сборки на другой не сравнивалась.
+- Где делать release build с настоящим commit в манифесте и где хранить
+  манифест: GitHub Actions не будет (решение 2026-10-28), а `ci_local.py`
+  коммитит копию дерева заново — решает S14a4.
 - S14a4 (`docs/DEPLOY.md`): установка собирает wheel на хосте; сверить такую
   сборку с манифестом release build — `provenance.py verify`.
 - Лицензии native libraries внутри psycopg-binary не видны; юридической
