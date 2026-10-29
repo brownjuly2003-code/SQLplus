@@ -166,10 +166,10 @@ SQLplus — **metadata-driven data application над PostgreSQL** для ком
 ## 10. Среда, деплой, эксплуатация
 - **Разработка**: Windows — PostgreSQL 16.15 службой (EDB); базы `assist` и `northwind` в одном кластере; Python 3.13 через `uv`; Node 24 LTS (baseline не меняется до RC). Без Docker и WSL.
 - **Чистые прогоны**: iMac — Postgres.app 16, те же скрипты.
-- **Прод**: `uv build` + статика frontend; systemd; compose — альтернатива. Alembic upgrade/downgrade репетируются.
+- **Прод**: checkout тега, `uv sync --frozen --no-dev` в `api/.venv` и `npm run build` в `web/dist`; `sqlplus serve` за nginx как единственным ingress (TLS, лимит частоты login), systemd-юниты и таймеры maintenance — `deploy/`, процедура — `docs/DEPLOY.md`. Wheel и sdist (`uv build`) — проверяемые артефакты поставки с notices и provenance, установка по ним в v1 не описана. Compose отклонён владельцем 2026-10-28. Alembic upgrade/downgrade репетируются на копии (`docs/DEPLOY.md` §6).
 - **Graceful shutdown**: на SIGTERM новые запуски отклоняются (503), активные получают до `drain_timeout` (30 с), затем `cancel` → `status=cancelled`; экспорты — так же.
 - **Наблюдаемость и SLO**: `/health/live`, `/health/ready` (пул `assist`, миграции применены); метрики запусков по `status`/`error_class`/подключению; алерты: доля `timeout` > 10 % за 15 мин, очередь > `queue_timeout`, `assist` недоступен; runbook в `docs/OPS.md`. RPO для `assist` — 24 ч (`pg_dump` ночью + экспорт ревизий в Git), RTO — 2 ч (репетируется в S14).
-- **Retention**: `run` — 180 дней, `session` — 30 дней после истечения, IP/user-agent — вместе с сессией; purge-задача; доступ к журналу — только admin.
+- **Retention**: `run` — 180 дней, `session` — 30 дней после истечения; колонки `session.ip` и `session.user_agent` в v1 не заполняются (найдено в S14a3b), а заполненные удалялись бы вместе с сессией; purge-задача; доступ к журналу — только admin.
 - **CSV**: UTF-8 с опциональным BOM, `numeric` как текст без экспоненты, timestamps в ISO 8601 с указанием TZ, arrays/`bytea` как текстовое PG-представление, защита от formula injection (префикс `'` для `=`, `+`, `-`, `@`), маскирование по disclosure policy; финальная completeness экспорта доступна по `GET /runs/{trace_id}` (стрим не может сообщить её заранее).
 
 ## 11. Границы v1 и v2
