@@ -18,7 +18,10 @@ SQLplus v1 устанавливает и эксплуатирует владел
 пользователи работают через браузер. Сборка, wheel или образ третьим лицам
 не передаются. Браузер получает только web bundle; его runtime-зависимости
 (122 из 522 по флагам `dev` npm lock) — MIT, ISC, Apache-2.0, BSD-3-Clause,
-0BSD, Unlicense и OFL-1.1 у шрифта. Передача сборки третьим лицам — другая
+0BSD, Unlicense и OFL-1.1 у шрифта. По инвентарю production-сборки (S14a3c)
+код, стили или файлы в `web/dist` дают 77 пакетов, среди них vite, rolldown и
+tailwindcss из dev-зависимостей: MIT, ISC, Apache-2.0, BSD-3-Clause, 0BSD и
+OFL-1.1. Передача сборки третьим лицам — другая
 модель поставки и новое решение по политике, прежде всего по GPL-3.0-or-later
 у pglast.
 
@@ -62,15 +65,42 @@ Apache-2.0. Запись привязана к версии: после обно
 выполняется `ci_local.py` перед push; `fresh-audit` применяет её к свежему
 web SBOM.
 
+## Notices поставки
+
+Срез S14a3c, 2026-10-28 — [s14a-supply.md](../s14a-supply.md).
+
+- `web/public/THIRD-PARTY-NOTICES.txt` — 77 пакетов, чьи код, стили или файлы
+  production-сборка кладёт в `web/dist`, с файлами лицензий этих npm-пакетов.
+  Vite копирует его в корень `dist`, `sqlplus serve` отдаёт
+  `/THIRD-PARTY-NOTICES.txt`.
+- Текст OFL-1.1 идёт рядом со шрифтом: сборка кладёт LICENSE пакета
+  `@fontsource-variable/golos-text` в `assets/golos-text-OFL-<hash>.txt`, к
+  его woff2.
+- `api/THIRD-PARTY-NOTICES.txt` — 28 пакетов runtime closure `uv.lock` без
+  dev group с файлами лицензий из их dist-info; лежит в `.dist-info/licenses/`
+  wheel и в sdist.
+- Файлы пишет и сверяет `tools/notices.py`: `web --check` по инвентарю сборки
+  и `api --check` по установке `--no-dev --no-editable` — job `artifacts`
+  workflow `delivery.yml`; `locks` — сверка с lock-файлами в корневых тестах.
+  Версия и лицензия — из снимка `security/s12-supply/` и записей `reviewed`,
+  то есть те, что прошли политику.
+
 ## Не закрыто
 
-- Notices поставки: файл third-party notices для web bundle и зависимостей
-  API, текст OFL рядом со шрифтом — упаковка S14a.
-- Тексты лицензий из дистрибутивов прочитаны только у 7 пакетов `reviewed`;
-  у остальных допуск идёт по SPDX metadata upstream.
+- Файла лицензии нет в дистрибутиве у двух поставляемых пакетов: wheel
+  pglast 8.4 (GPL-3.0-or-later) и npm-пакет react-remove-scroll-bar 2.3.8
+  (MIT); notices называют их без текста. При передаче третьим лицам текст GPL
+  и copyright MIT прикладывают отдельно.
+- Тексты лицензий собраны у всех поставляемых пакетов, но с SPDX-выражением
+  сверены только у 7 пакетов `reviewed`; допуск остальных идёт по metadata
+  upstream.
+- Тексты API сверены с dist-info установки на Windows; на Linux их сверяет
+  job `delivery`, прогон в ubuntu-контейнере ещё не выполнен. tzdata (marker
+  `sys_platform == 'win32'`) вне Windows не ставится, его текст сверяется
+  только на Windows.
 - Лицензии native libraries внутри psycopg-binary (libpq и её зависимости)
-  в SBOM не видны; для модели v1 они условий не добавляют, при передаче
-  третьим лицам их проверяют.
+  в SBOM и notices не видны; для модели v1 они условий не добавляют, при
+  передаче третьим лицам их проверяют.
 - Юридическая проверка не проводилась.
 
 ## Формат политики

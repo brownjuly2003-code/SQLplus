@@ -3,6 +3,8 @@ name = "sqlplus"
 version = "0.1.0"
 description = "SQLplus API process"
 requires-python = ">=3.13,<3.14"
+# tools/notices.py writes it; it lands in .dist-info/licenses/ of the wheel.
+license-files = ["THIRD-PARTY-NOTICES.txt"]
 dependencies = [
     "alembic==1.20.0",
     "argon2-cffi==25.1.0",
@@ -28,8 +30,17 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling"]
+# Pinned: the backend writes the archives, so a newer one may change them.
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sqlplus"]
+
+[tool.hatch.build.targets.sdist]
+# Only what the wheel is built from, plus the lock; hatchling adds
+# pyproject.toml, PKG-INFO, the licence file and the VCS ignore file.
+only-include = ["src/sqlplus", "uv.lock"]
 
 [tool.uv]
 package = true

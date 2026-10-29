@@ -79,7 +79,11 @@ React 19.2.8, TypeScript 6.0.3 strict, Tailwind 4.3.3, shadcn/ui,
 TanStack Router 1.170.35 и Query 5.102.8, AG Grid Community/React 36.1.0.
 Golos Text и шрифт иконок AG Grid поставляются локально; лицензия AG Grid —
 `src/assets/LICENSE.ag-grid.txt`. Встроенный data-font заменён локальным WOFF2,
-поэтому CSP не требует `data:` для шрифтов.
+поэтому CSP не требует `data:` для шрифтов. Сборка кладёт текст OFL-1.1 Golos
+Text к его woff2 (`assets/golos-text-OFL-<hash>.txt`), а
+`public/THIRD-PARTY-NOTICES.txt` — notices пакетов bundle — в корень `dist`;
+после смены lock его переписывает `tools/notices.py web`
+([s14a-supply.md](../s14a-supply.md)).
 
 Preview проверяет всю форму до запросов: неверная подпись или отказ предварительного Save сохраняют capture и доступ к полю с фокусом. После успешного предварительного Save старый capture очищается и возвращается только после trailer, EOF и GET draft; ожидающий или неуспешный Preview его не подтверждает. Обычный presentation-only Save сохраняет capture. Регрессии порядка Save/Preview проверяет `tests/authoring-columns.spec.ts` в браузере на реальном API.
 

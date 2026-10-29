@@ -139,6 +139,25 @@ uv sync --directory api --frozen --no-build --no-install-project
 
 The same check with `--locked` is what the repository gate runs.
 
+## Build
+
+From the repository root:
+
+```
+uv build --directory api
+```
+
+The wheel holds `src/sqlplus` — with `alembic/env.py`, `script.py.mako` and
+every revision — and `THIRD-PARTY-NOTICES.txt` in `.dist-info/licenses/`; the
+sdist holds the same sources, `uv.lock` and the notices. `alembic -c
+api/alembic.ini` runs the migrations of the installed package
+(`script_location = sqlplus:alembic`): editable in `api/.venv`, the wheel after
+`uv sync --frozen --no-dev --no-editable`. `tests/test_s14a_wheel.py` checks
+both archives and that install; after a lock change regenerate the notices
+with `python tools/notices.py api --site-packages <site-packages of that
+install>`. A release build is recorded and verified by `tools/provenance.py`
+([s14a-supply.md](../s14a-supply.md)).
+
 ## Migrations
 
 Alembic revision `0001` is a frozen copy of the executable SQL that

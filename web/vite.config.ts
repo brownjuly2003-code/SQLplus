@@ -1,10 +1,30 @@
+import { readFileSync } from 'node:fs'
 import { fileURLToPath, URL } from 'node:url'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
+
+// Golos Text is under OFL-1.1, which wants its copyright and licence with every
+// copy of the font: the package's own LICENSE goes into assets/ next to the
+// woff2 files, with a content hash in its name like every file there.
+function fontLicence(): Plugin {
+  const source = 'node_modules/@fontsource-variable/golos-text/LICENSE'
+  return {
+    name: 'sqlplus:font-licence',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        name: 'golos-text-OFL.txt',
+        originalFileName: source,
+        source: readFileSync(new URL(`./${source}`, import.meta.url)),
+      })
+    },
+  }
+}
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), fontLicence()],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
