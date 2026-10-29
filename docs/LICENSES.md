@@ -61,9 +61,9 @@ Apache-2.0. Запись привязана к версии: после обно
 
 Применение: `python tools/supply_check.py --snapshot docs/security/s12-supply --license-policy docs/security/s12-licenses/policy.json`
 — `PASS web=522 api=40 license-policy=PASS`. Job `verify` workflow
-`supply-snapshot.yml` (ubuntu) применяет политику к сохранённому снимку и
-выполняется `ci_local.py` перед push; `fresh-audit` применяет её к свежему
-web SBOM.
+`supply-snapshot.yml` применяет политику к сохранённому снимку,
+`fresh-audit` — к свежему web SBOM. Оба job — на ubuntu и выполняются
+`ci_local.py` перед push (`fresh-audit` переведён с Windows в S14b2).
 
 ## Notices поставки
 

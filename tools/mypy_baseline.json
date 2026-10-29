@@ -1,0 +1,104 @@
+{
+  "errors": {
+    "api/src/sqlplus/alembic/env.py": {
+      "arg-type": 4
+    },
+    "api/src/sqlplus/app.py": {
+      "arg-type": 3,
+      "method-assign": 1
+    },
+    "api/src/sqlplus/asyncutil.py": {
+      "arg-type": 1,
+      "var-annotated": 1
+    },
+    "api/src/sqlplus/cli.py": {
+      "attr-defined": 2
+    },
+    "api/src/sqlplus/execution/admission.py": {
+      "attr-defined": 2
+    },
+    "api/src/sqlplus/execution/runs.py": {
+      "arg-type": 3,
+      "index": 2,
+      "return-value": 1
+    },
+    "api/src/sqlplus/execution/stream.py": {
+      "arg-type": 15,
+      "attr-defined": 3,
+      "misc": 10
+    },
+    "api/src/sqlplus/execution/target.py": {
+      "arg-type": 8,
+      "call-overload": 2
+    },
+    "api/src/sqlplus/execution/watch.py": {
+      "attr-defined": 4
+    },
+    "api/src/sqlplus/keys.py": {
+      "attr-defined": 1
+    },
+    "api/src/sqlplus/presentation.py": {
+      "assignment": 1,
+      "var-annotated": 1
+    },
+    "api/src/sqlplus/report_access.py": {
+      "arg-type": 1,
+      "call-overload": 2,
+      "index": 26
+    },
+    "api/src/sqlplus/report_preview.py": {
+      "arg-type": 1,
+      "index": 2
+    },
+    "api/src/sqlplus/report_seal.py": {
+      "assignment": 1,
+      "attr-defined": 1
+    },
+    "api/src/sqlplus/routes/admin.py": {
+      "arg-type": 3,
+      "assignment": 1,
+      "call-overload": 3,
+      "misc": 1
+    },
+    "api/src/sqlplus/routes/admin_extensions.py": {
+      "arg-type": 3,
+      "misc": 1
+    },
+    "api/src/sqlplus/routes/admin_runs.py": {
+      "arg-type": 4,
+      "misc": 1
+    },
+    "api/src/sqlplus/routes/authoring.py": {
+      "arg-type": 3,
+      "assignment": 4,
+      "attr-defined": 17
+    },
+    "api/src/sqlplus/routes/base.py": {
+      "misc": 1
+    },
+    "api/src/sqlplus/routes/catalog.py": {
+      "arg-type": 5,
+      "assignment": 1
+    },
+    "api/src/sqlplus/routes/extensions.py": {
+      "arg-type": 2,
+      "misc": 1
+    },
+    "api/src/sqlplus/routes/run.py": {
+      "arg-type": 5,
+      "attr-defined": 1
+    },
+    "api/src/sqlplus/sqlcheck.py": {
+      "union-attr": 1
+    },
+    "api/src/sqlplus/targets.py": {
+      "arg-type": 31,
+      "attr-defined": 1,
+      "index": 10,
+      "operator": 1,
+      "return-value": 1,
+      "var-annotated": 1
+    }
+  },
+  "mypy": "2.4.1"
+}

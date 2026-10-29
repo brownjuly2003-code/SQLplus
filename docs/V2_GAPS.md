@@ -29,7 +29,7 @@ v2), `SECURITY.md` §9 (границы v1 и явные риски), `plan.md` X
 |---|---|---|
 | Передача сборки третьим лицам | Модель поставки v1 — установка владельцем на своей инфраструктуре; при ней GPL-3.0-or-later у pglast и LGPL-3.0-only у psycopg условий не добавляют (`LICENSES.md`). | Новое решение по GPL и notices, проверка лицензий native libraries внутри psycopg-binary; без него передача wheel или образа не разрешена (`SECURITY.md` §9). |
 | Compose и контейнеры | Отклонено решением владельца 2026-10-28: Docker не входит в prerequisites `M-INSTALL` (`ACCEPTANCE.md` §8.1, `ARCHITECTURE.md` §0.5) и не используется на Windows. Поставка — systemd-юниты, пример nginx и прямой запуск `sqlplus serve`. | Образ и compose-файл с той же раздачей shell и тем же профилем заголовков, отдельный `M-INSTALL` для контейнерной установки. |
-| CI на GitHub Actions | Решение владельца 2026-10-28: бюджета на Actions нет, CI — `ci_local.py` по `.github/workflows`, в свежем контейнере ubuntu 24.04 на iMac. | Те же workflow на GitHub, когда Actions доступен; job `fresh-audit` (`windows-latest`) локально не выполняется. |
+| CI на GitHub Actions | Решение владельца 2026-10-28: бюджета на Actions нет, CI — `ci_local.py` по `.github/workflows`, в свежем контейнере ubuntu 24.04 на iMac. | Те же workflow на GitHub, когда Actions доступен. |
 
 ## Остаточные риски v1
 

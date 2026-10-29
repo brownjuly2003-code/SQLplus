@@ -69,11 +69,13 @@ jobs:
   fresh-audit:
     name: Fresh advisory audit and SBOM
     needs: verify
-    runs-on: windows-latest
+    # S14b2: on Linux, so ci_local.py runs it too; nothing here needs Windows
+    # (s14b-ci.md). The steps keep the exit codes of the PowerShell ones.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
       run:
-        shell: powershell
+        shell: bash
     env:
       PYTHONUTF8: '1'
       PYTHONIOENCODING: utf-8
@@ -91,30 +93,16 @@ jobs:
         run: python -m pip install --disable-pip-version-check pip-audit==2.10.1
       - name: Prepare all-platform Python inventory
         run: |
-          New-Item -ItemType Directory -Path .tmp/fresh-supply -Force | Out-Null
+          mkdir -p .tmp/fresh-supply
           python tools/supply_pins.py --lock api/uv.lock --output .tmp/fresh-supply/python-all-pins.txt
+      # The redirect writes npm's UTF-8 bytes as they are; an advisory still
+      # leaves the report and fails the step with npm's exit code.
       - name: Audit npm lock
         working-directory: web
-        run: |
-          $utf8 = New-Object System.Text.UTF8Encoding($false)
-          [Console]::OutputEncoding = $utf8
-          [Console]::InputEncoding = $utf8
-          $OutputEncoding = $utf8
-          $report = & npm.cmd audit --package-lock-only --json
-          $auditExit = $LASTEXITCODE
-          [IO.File]::WriteAllText((Join-Path $env:GITHUB_WORKSPACE '.tmp/fresh-supply/npm-audit.json'), ($report -join "`n"), $utf8)
-          exit $auditExit
+        run: npm audit --package-lock-only --json > ../.tmp/fresh-supply/npm-audit.json
       - name: Generate npm SBOM without installing dependencies
         working-directory: web
-        run: |
-          $utf8 = New-Object System.Text.UTF8Encoding($false)
-          [Console]::OutputEncoding = $utf8
-          [Console]::InputEncoding = $utf8
-          $OutputEncoding = $utf8
-          $report = & npm.cmd sbom --package-lock-only --sbom-format cyclonedx
-          $sbomExit = $LASTEXITCODE
-          [IO.File]::WriteAllText((Join-Path $env:GITHUB_WORKSPACE '.tmp/fresh-supply/web.cdx.json'), ($report -join "`n"), $utf8)
-          exit $sbomExit
+        run: npm sbom --package-lock-only --sbom-format cyclonedx > ../.tmp/fresh-supply/web.cdx.json
       - name: Audit every locked Python version and generate SBOM
         run: >-
           pip-audit -r .tmp/fresh-supply/python-all-pins.txt --no-deps --disable-pip --strict
@@ -122,8 +110,8 @@ jobs:
           --format cyclonedx-json --output .tmp/fresh-supply/api.cdx.json
       - name: Verify fresh audit inventory against locks
         run: |
-          Copy-Item docs/security/s12-supply/verification.json .tmp/fresh-supply/verification.json
-          Copy-Item docs/security/s12-supply/python-licenses.json .tmp/fresh-supply/python-licenses.json
+          cp docs/security/s12-supply/verification.json .tmp/fresh-supply/verification.json
+          cp docs/security/s12-supply/python-licenses.json .tmp/fresh-supply/python-licenses.json
           python tools/supply_check.py --snapshot .tmp/fresh-supply --license-policy docs/security/s12-licenses/policy.json
       - name: Retain successful fresh audit
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
