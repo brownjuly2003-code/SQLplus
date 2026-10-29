@@ -6,7 +6,9 @@
 [Unit]
 Description=SQLplus reaper pass
 Wants=network-online.target
-After=network-online.target
+# Ordering only (assist may be remote): with a local PostgreSQL a pass waits
+# for the cluster at boot, and a host shutdown stops it before the cluster.
+After=network-online.target postgresql.service
 
 [Service]
 Type=oneshot

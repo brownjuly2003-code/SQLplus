@@ -39,6 +39,12 @@ CERT_KEY = "/etc/ssl/sqlplus/privkey.pem"
 SERVICES = ("sqlplus.service", "sqlplus-reap.service", "sqlplus-purge.service")
 TIMERS = ("sqlplus-reap.timer", "sqlplus-purge.timer")
 REAP_PERIOD_S = 5 * 60
+# The cap of `sqlplus serve` over the longest stop the code allows: room for
+# what no timeout bounds (event loop teardown, executor threads, exit).
+STOP_MARGIN_S = 16
+# Ordering only: on Ubuntu each cluster unit is Before= this aggregator.
+LOCAL_POSTGRESQL = "postgresql.service"
+DEPENDENCIES = ("Wants", "Requires", "Requisite", "BindsTo", "PartOf", "Upholds")
 
 # psycopg 3.3.5: `AsyncConnection.cancel_safe(*, timeout=30.0)`. The pin is
 # checked below, so an upgrade asks for this number again.
@@ -184,11 +190,25 @@ def _module_values(name: str, seed: dict[str, object] | None = None) -> dict:
     return values
 
 
-def _function(module: ast.Module, name: str) -> ast.FunctionDef:
+def _function(module: ast.AST, name: str) -> ast.FunctionDef | ast.AsyncFunctionDef:
     for node in ast.walk(module):
-        if isinstance(node, ast.FunctionDef) and node.name == name:
+        if (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == name
+        ):
             return node
     raise AssertionError(f"no function {name}")
+
+
+def _class(module: ast.Module, name: str) -> ast.ClassDef:
+    for node in ast.walk(module):
+        if isinstance(node, ast.ClassDef) and node.name == name:
+            return node
+    raise AssertionError(f"no class {name}")
+
+
+def _keywords(call: ast.Call) -> dict[str | None, ast.expr]:
+    return {keyword.arg: keyword.value for keyword in call.keywords}
 
 
 def _config() -> dict:
@@ -236,29 +256,131 @@ def _shown(value: object) -> str:
     return str(value)
 
 
-def _drain_window_s() -> float:
-    """SIGTERM to exit of `sqlplus serve`: drain grace, cancel wait, uvicorn."""
+def _position(node: ast.AST) -> tuple[int, int]:
+    return node.lineno, node.col_offset
+
+
+def _awaited(function: ast.AST) -> list[str]:
+    """What every `await` of a function waits for (a callee), in source order."""
+    waits = sorted(
+        (node for node in ast.walk(function) if isinstance(node, ast.Await)),
+        key=_position,
+    )
+    return [
+        ast.unparse(node.value.func if isinstance(node.value, ast.Call) else node.value)
+        for node in waits
+    ]
+
+
+def _argument(call: ast.Call, method: ast.AsyncFunctionDef, name: str) -> float:
+    """What a call of a method passes for a parameter: position, keyword, default."""
+    keywords = _keywords(call)
+    if name in keywords:
+        return _value(keywords[name], {})
+    parameters = [arg.arg for arg in method.args.posonlyargs + method.args.args]
+    assert parameters[0] == "self", method.name
+    index = parameters.index(name)
+    # A bound call: `self` is not among the call's arguments.
+    if index - 1 < len(call.args):
+        return _value(call.args[index - 1], {})
+    defaults = method.args.defaults
+    return _value(defaults[index - (len(parameters) - len(defaults))], {})
+
+
+def _timeout_bounds(function: ast.AST) -> list[str]:
+    """The `asyncio.timeout(...)` blocks of a function, in source order."""
+    bounds = [
+        item.context_expr
+        for node in ast.walk(function)
+        if isinstance(node, ast.AsyncWith)
+        for item in node.items
+        if isinstance(item.context_expr, ast.Call)
+        and ast.unparse(item.context_expr.func) == "asyncio.timeout"
+    ]
+    return [ast.unparse(call.args[0]) for call in sorted(bounds, key=_position)]
+
+
+def _close_timeout_s(function: ast.AST, callee: str) -> float:
+    calls = [
+        node
+        for node in ast.walk(function)
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == callee
+    ]
+    assert len(calls) == 1, callee
+    return _value(_keywords(calls[0])["timeout"], {})
+
+
+def _stop_parts_s() -> dict[str, float]:
+    """SIGTERM to exit of `sqlplus serve`, part by part, from the sources.
+
+    The signal starts a drain: the runs get the grace, the rest are cancelled
+    and waited for, then uvicorn closes its connections. Once uvicorn is done
+    the lifespan teardown drains again, closes the target pools and then the
+    assist pool. Every part is a timeout of the code; what no timeout bounds
+    is the margin's.
+    """
     cli = _tree("cli.py")
-    grace = None
-    for node in ast.walk(cli):
-        if isinstance(node, ast.ClassDef) and node.name == "DrainingServer":
-            init = _function(node, "__init__")
-            names = [arg.arg for arg in init.args.kwonlyargs]
-            grace = _value(init.args.kw_defaults[names.index("grace_seconds")], {})
-    assert grace is not None
+    init = _function(_class(cli, "DrainingServer"), "__init__")
+    kwonly = [arg.arg for arg in init.args.kwonlyargs]
+    grace = _value(init.args.kw_defaults[kwonly.index("grace_seconds")], {})
     graceful = None
     for node in ast.walk(_function(cli, "run_serve")):
         if not isinstance(node, ast.Call):
             continue
-        keywords = {keyword.arg: keyword.value for keyword in node.keywords}
+        keywords = _keywords(node)
         if isinstance(node.func, ast.Name) and node.func.id == "DrainingServer":
             if "grace_seconds" in keywords:
                 grace = _value(keywords["grace_seconds"], {})
         if isinstance(node.func, ast.Attribute) and node.func.attr == "Config":
             graceful = _value(keywords["timeout_graceful_shutdown"], {})
     assert graceful is not None
-    watch = _module_values("execution/watch.py")
-    return grace + watch["_CANCEL_WAIT_SECONDS"] + graceful
+    # drain(x) waits x for the runs, cancels the rest and waits once more.
+    supervisor = _class(_tree("execution/watch.py"), "RunSupervisor")
+    drain = _function(supervisor, "drain")
+    assert _timeout_bounds(drain) == ["grace_seconds", "_CANCEL_WAIT_SECONDS"]
+    cancel_wait = _module_values("execution/watch.py")["_CANCEL_WAIT_SECONDS"]
+    # The lifespan teardown awaits these three and nothing else.
+    lifespan = _function(_tree("app.py"), "lifespan")
+    finals = [
+        node
+        for node in ast.walk(lifespan)
+        if isinstance(node, ast.Try) and node.finalbody
+    ]
+    assert len(finals) == 1
+    teardown = ast.Module(body=finals[0].finalbody, type_ignores=[])
+    assert _awaited(teardown) == [
+        "app.state.run_supervisor.drain",
+        "target_pools.close",
+        "pool.close",
+    ]
+    drains = [
+        node
+        for node in ast.walk(teardown)
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func) == "app.state.run_supervisor.drain"
+    ]
+    lifespan_grace = _argument(drains[0], drain, "grace_seconds")
+    # The registry closes every target pool at once: one pool's wait, not a sum.
+    registry = _class(_tree("targets.py"), "TargetPoolRegistry")
+    close = _function(registry, "close")
+    assert _awaited(close) == ["asyncio.gather"]
+    gathers = [
+        node
+        for node in ast.walk(close)
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "asyncio.gather"
+    ]
+    assert [type(arg) for arg in gathers[0].args] == [ast.Starred]
+    target_close = _close_timeout_s(
+        _function(registry, "_schedule_close_locked"), "entry.pool.close"
+    )
+    return {
+        "drain grace": grace,
+        "cancel wait": cancel_wait,
+        "uvicorn graceful shutdown": graceful,
+        "lifespan drain": lifespan_grace + cancel_wait,
+        "target pools close": target_close,
+        "assist pool close": _close_timeout_s(teardown, "pool.close"),
+    }
 
 
 def _upstream_silence_s() -> float:
@@ -491,6 +613,18 @@ def _unit(name: str) -> dict[str, list[tuple[str, str]]]:
     return sections
 
 
+def _paragraph_comment(name: str, key: str) -> str:
+    """The comment of the paragraph (lines between blank ones) setting key."""
+    paragraphs = _lf_text(UNITS / name).split("\n\n")
+    found = [
+        lines
+        for lines in (paragraph.split("\n") for paragraph in paragraphs)
+        if any(line.startswith(f"{key}=") for line in lines)
+    ]
+    assert len(found) == 1, f"{name}: {key}"
+    return _normalized(" ".join(line[1:] for line in found[0] if line.startswith("#")))
+
+
 def _get(unit: dict, section: str, key: str) -> str:
     values = [value for name, value in unit.get(section, []) if name == key]
     assert len(values) == 1, f"[{section}] {key}: {len(values)} settings"
@@ -551,13 +685,39 @@ def test_uvicorn_trusts_forwarded_headers_from_loopback_only() -> None:
     assert not keywords & {"proxy_headers", "forwarded_allow_ips"}
 
 
-def test_service_stops_by_sigterm_and_kills_only_after_the_drain() -> None:
+def test_service_stops_by_sigterm_and_kills_only_after_the_whole_stop() -> None:
     unit = _unit("sqlplus.service")
     assert _get(unit, "Service", "KillSignal") == "SIGTERM"
     assert _get(unit, "Service", "KillMode") == "mixed"
+    parts = _stop_parts_s()
+    total = sum(parts.values())
     stop = _span_s(_get(unit, "Service", "TimeoutStopSec"))
-    assert stop == 45
-    assert stop > _drain_window_s()
+    # The cap is the code's longest stop plus the margin, exactly: a changed
+    # timeout asks for this number again. 90 s is systemd's default cap.
+    assert stop == total + STOP_MARGIN_S
+    assert stop <= 90
+    comment = _paragraph_comment("sqlplus.service", "TimeoutStopSec")
+    for label, seconds in parts.items():
+        assert f"{label} {_shown(seconds)} s" in comment, label
+    assert f"worst case {_shown(total)} s" in comment
+    assert f"margin of {STOP_MARGIN_S} s" in comment
+    assert "safety cap" in comment and "reaper" in comment
+
+
+@pytest.mark.parametrize("name", SERVICES)
+def test_units_start_after_a_local_postgresql_and_stop_before_it(name: str) -> None:
+    unit = _unit(name)
+    # The reverse order at shutdown keeps assist up while the drain writes
+    # the terminal run states; at boot a catch-up pass waits for the cluster.
+    assert LOCAL_POSTGRESQL in _get(unit, "Unit", "After").split(), name
+    # Ordering only: assist may be remote, and a local cluster's restart must
+    # not stop the API with it.
+    for section in unit.values():
+        for setting, value in section:
+            if setting in DEPENDENCIES:
+                assert "postgresql" not in value, f"{name}: {setting}"
+            # The units keep the generic name; one cluster's unit is a drop-in.
+            assert "postgresql@" not in value, f"{name}: {setting}"
 
 
 @pytest.mark.parametrize("name", SERVICES)

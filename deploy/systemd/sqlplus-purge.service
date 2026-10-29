@@ -4,7 +4,10 @@
 [Unit]
 Description=SQLplus retention purge
 Wants=network-online.target
-After=network-online.target
+# Ordering only (assist may be remote): with a local PostgreSQL the catch-up
+# pass of the Persistent= timer at boot waits for the cluster, and a host
+# shutdown stops a pass before the cluster.
+After=network-online.target postgresql.service
 
 [Service]
 Type=oneshot

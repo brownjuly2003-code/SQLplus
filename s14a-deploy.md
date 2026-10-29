@@ -4,7 +4,8 @@
 остальной чек-лист — [s14a-shutdown.md](s14a-shutdown.md). До среза у
 `sqlplus serve` (S14a3a) и команд `sqlplus maintenance` (S14a2) не было
 юнитов, а у обязательного ограничения частоты входа (`docs/SECURITY.md` §5.1)
-— примера ingress.
+— примера ingress. Доработка 2026-10-29 поверх `1c09bc0`
+(`s14a3b-followup.md`): две находки ревью Codex этого коммита.
 
 - [x] `deploy/sqlplus.env.example`: все семь `*_VAR` из `config.py` и
   семейство `SQLPLUS_TARGET_PASSWORD_<NAME>`. У каждой переменной —
@@ -17,9 +18,12 @@
   `location = /api/v1/auth/login` с HTTP 429, журнал с `$uri`, ответ без
   буферизации, `proxy_read_timeout 180s`, тело до 2 МБ в памяти,
   `X-Forwarded-*` задаёт nginx; файлов и своих заголовков нет.
-- [x] `tests/test_s14a_deploy.py` — 27 тестов на системном Python; числа и
+- [x] `tests/test_s14a_deploy.py` — 30 тестов на системном Python; числа и
   имена сверяются с исходниками API через `ast`, без `import sqlplus`.
 - [x] `.gitattributes`: `/deploy/** text eol=lf`.
+- [x] Ревью Codex `1c09bc0`: `After=postgresql.service` у трёх юнитов
+  (только порядок); вся остановка `sqlplus serve` — 44 с по частям из
+  исходников, `TimeoutStopSec=60` с запасом 16 с.
 - [x] `.github/workflows/deploy-check.yml`: тот же тест, `nginx -t` с
   одноразовым сертификатом, `systemd-analyze verify` юнитов.
 - [x] Docs: `api/README.md` (HSTS по `SQLPLUS_PUBLIC_ORIGIN`),
@@ -84,15 +88,42 @@
 - Только `127.0.0.1:8000`: ingress один — nginx с TLS. Тест сверяет адрес
   `ExecStart` с `proxy_pass` nginx.
 - `KillSignal=SIGTERM` и `KillMode=mixed`: сигнал получает главный процесс, он
-  drain'ит. Окно тест считает из исходников: grace 30 с (`cli.py`) + ожидание
-  отмены 4 с (`_CANCEL_WAIT_SECONDS`) + `timeout_graceful_shutdown` 4 с =
-  38 с. `TimeoutStopSec=45` больше окна; SIGKILL всей группе — только после
-  него, runs после kill закрывает reaper. Реальный M-SHUTDOWN уходил за
-  30,6–31,4 с (s14a-web-shell.md).
+  drain'ит; SIGKILL всей группе — только после `TimeoutStopSec`.
+- Самую долгую остановку тест собирает из исходников по частям, и те же
+  части с секундами названы в комментарии юнита (ревью Codex: 38 с первого
+  варианта не считали teardown lifespan). До выхода uvicorn: grace drain
+  30 с (`DrainingServer`), ожидание отмены 4 с (`_CANCEL_WAIT_SECONDS`),
+  `timeout_graceful_shutdown` 4 с. После — `finally` lifespan в `app.py`:
+  `drain(0)` отменяет оставшееся и ждёт ещё 4 с, пулы целей 1 с
+  (`TargetPoolRegistry.close` закрывает все сразу через `gather`, у каждого
+  `pool.close(timeout=1.0)`), пул `assist` 1 с. Итого 44 с. Тест требует,
+  чтобы `finally` ждал ровно эти три вызова, а `RunSupervisor.drain` —
+  ровно два `asyncio.timeout` (grace и ожидание отмены): новое ожидание вне
+  счёта валит тест.
+- `TimeoutStopSec=60` = 44 с + запас 16 с на то, что таймаут кода не
+  ограничивает: тик uvicorn и `sleep(0.1)` в его shutdown, teardown
+  `asyncio.run` (отмена оставшихся задач, `shutdown_default_executor` с
+  потоками `getaddrinfo`), выход интерпретатора. Это предохранитель
+  процесса, не окно drain: run, чья отмена дольше ожидания, остаётся
+  `running`, его закрывает reaper (`docs/EXEC_PIPELINE.md` §9.2, §11.3) —
+  как и run после SIGKILL. Тест требует точного равенства сумме с запасом
+  (изменённый таймаут кода заставит пересчитать число) и не больше 90 с,
+  default systemd. Реальный M-SHUTDOWN уходил за 30,6–31,4 с
+  (s14a-web-shell.md): 44 с — только когда отмена не укладывается.
 - `Restart=on-failure`, `RestartSec=5s`, не больше пяти стартов за 60 с:
   ошибка настройки не крутится бесконечно, юнит становится failed.
-- `After=network.target`, без `postgresql.service`: пул `assist` открывается
-  лениво, `/health/ready` отвечает 503, пока базы нет.
+- `After=network.target postgresql.service` — только порядок, без `Wants=`
+  и `Requires=`: `assist` может быть на другом хосте, а рестарт локального
+  кластера не должен останавливать API (ревью Codex). Выключая хост, systemd
+  останавливает юниты в обратном порядке `After=`: `sqlplus` — раньше
+  кластера, и drain ещё пишет терминальные статусы runs в `assist`. На
+  Ubuntu `postgresql.service` — агрегатор (oneshot `/bin/true`), а каждый
+  `postgresql@.service` стоит `Before=` него, так что порядок доходит до
+  кластера. Кластер, запущенный мимо агрегатора, — drop-in с
+  `After=postgresql@16-main.service` (DEPLOY.md); юниты держат общее имя, тест
+  запрещает `postgresql@` в директивах. С удалённой `assist` юнита нет, и
+  `After=` ничего не делает: пул открывается лениво, `/health/ready` отвечает
+  503, пока базы нет.
 - Hardening по тому, что нужно процессу: он не пишет на диск (читает venv,
   сборку, настройки и CA-файлы), говорит с PostgreSQL по Unix-socket и TCP и с
   nginx по loopback. Отсюда `ProtectSystem=strict` без `ReadWritePaths`,
@@ -125,10 +156,11 @@
   SQLPLUS_TARGET_SSLROOTCERT`: CLI проверяет все настройки при старте, а
   maintenance не отдаёт shell и не открывает target-соединений — пересборка
   `web/dist` или замена CA-файла не роняет reaper.
-- `Wants=`/`After=network-online.target` без `postgresql.service`: с
-  удалённой `assist` такого юнита нет. С локальным PostgreSQL догон purge
-  сразу после загрузки может упасть, пока база стартует; следующий — через
-  сутки.
+- `Wants=`/`After=network-online.target` и `After=postgresql.service` (только
+  порядок, как у сервиса): с локальным PostgreSQL догон purge после загрузки
+  (`Persistent=true`) ждёт кластер, а выключение хоста останавливает идущий
+  проход раньше кластера. Первый вариант порядка не задавал, и догон мог
+  упасть, пока база стартует (ревью Codex).
 
 ### nginx
 
@@ -214,6 +246,10 @@
   (uvicorn подставит его из заголовка nginx), не из заголовка.
 - Отдельного текста о частоте входа в UI нет: 429 — общее «Не удалось
   выполнить действие.».
+- `docs/EXEC_PIPELINE.md` §9.2 и спека M-SHUTDOWN обещают выход не позднее
+  35 с от сигнала. Это верно, пока отмены укладываются в ожидание; худший
+  случай по таймаутам кода — 44 с: teardown lifespan ждёт отмену второй раз
+  и закрывает пулы уже после выхода uvicorn.
 
 ## Мутации
 
@@ -231,7 +267,8 @@
 | файл `deploy/nginx/server.key`; лишний юнит | `test_deploy_files_pass_the_secret_scan`, `test_unit_directory_holds_…` |
 | `.gitattributes`: `deploy/` без `eol=lf` | `test_deploy_files_keep_lf_on_a_windows_checkout` |
 | `Type=simple`, `0.0.0.0`, `Restart=always`, `default.target`, `Environment=`, комментарий после значения, строка с `\` | `test_service_runs_serve_on_loopback_only` |
-| SIGINT, `KillMode=control-group`, `TimeoutStopSec` 30 и 90; grace 40 с, graceful 12 с, cancel wait 12 с | `test_service_stops_by_sigterm_and_kills_only_after_the_drain` |
+| SIGINT, `KillMode=control-group`, `TimeoutStopSec` 30 (первый проход), 45, 61 и 90; grace 40 с, graceful 12 с, cancel wait 12 с; lifespan `drain(5)`, `drain()`, `drain(grace_seconds=2)`, закрытие пула цели 3 с, пула `assist` 3 с и без `timeout`, лишний `await` в `finally`, пулы целей по одному, граница отмены ×2, grace без `asyncio.timeout`; в комментарии юнита — другая секунда части (lifespan drain, uvicorn), выпавшая часть, «worst case 38 s», запас 7 с, нет reaper, нет «safety cap» | `test_service_stops_by_sigterm_and_kills_only_after_the_whole_stop` |
+| нет `postgresql.service` в `After=` (у каждого из трёх юнитов), `Before=` вместо `After=`, `Requires=`, `Wants=`, `BindsTo=`, `PartOf=`, `Requisite=` на него, `postgresql@16-main.service` вместо общего имени | `test_units_start_after_a_local_postgresql_and_stop_before_it` |
 | `User=root`, `EnvironmentFile=-`, нет `ProtectSystem`, `ProtectHome=read-only`, `ReadWritePaths`, директива дважды | `test_services_share_user_env_file_and_hardening` |
 | reap `Type=simple`, reap сохраняет CA; purge с `[Install]`, `Restart`, без `TimeoutStartSec` | `test_maintenance_units_need_neither_web_build_nor_target_ca` |
 | reap 10 мин, reap запускает purge | `test_reap_unit_is_one_pass_shorter_than_its_period` |
@@ -267,6 +304,11 @@
   базе: это восемь проверенных строк allowlist в старых файлах.
 - `ci_local.py --repo <worktree> --list`: `deploy-check/examples` — 8 шагов,
   runner native; ruff 0.15.22 format и check — чисто.
+- Доработка A (2026-10-29, Windows, те же Python и pytest): новые тесты на
+  юнитах `1c09bc0` — RED, 4 failed и 26 passed за 3,48 с (`45 == 44 + 16`;
+  `postgresql.service` нет в `After=` трёх юнитов); после правки юнитов —
+  30 passed за 1,39 с. Мутации A — 30 (S8 и S9 переписаны под 60 с, O1–O10,
+  B1–B11, C1–C7), все убиты, 104 с.
 
 ## Открыто
 
@@ -275,7 +317,10 @@
   `systemd-analyze verify` systemd 255 без предупреждений по пяти юнитам.
 - Только реальный хост (M-INSTALL, S14a5): старт под hardening — вход
   (argon2), run к цели по TLS, экспорт; `systemctl stop` при активном run за
-  ≤ 45 с; проходы reap и purge; седьмой быстрый вход — 429, строка access log
+  ≤ 35 с, если отмена укладывается (предел юнита — 60 с); `systemctl
+  poweroff` с локальным кластером: терминальные статусы runs записаны, в
+  журнале `sqlplus` остановлен раньше `postgresql@16-main`; проходы reap и
+  purge; седьмой быстрый вход — 429, строка access log
   без query; `SQLPLUS_TARGET_SSLROOTCERT=system` с OpenSSL из
   `psycopg[binary]` на хранилище Ubuntu; HSTS в браузере по TLS;
   `systemd-run -p EnvironmentFile=` для CLI.
@@ -293,9 +338,10 @@
   `real_ip_header`, иначе лимит ляжет на адрес балансировщика; офис за NAT
   делит 10 входов в минуту; IPv6 — после ключа зоны по /64; адрес клиента в
   access log живёт по logrotate пакета nginx (Ubuntu — 14 дней); ответы
-  самого nginx (429, 502, 504) — без профиля заголовков API; с локальным
-  PostgreSQL — drop-in `After=postgresql.service` для таймеров, если догон
-  purge нужен сразу после загрузки.
+  самого nginx (429, 502, 504) — без профиля заголовков API; кластер,
+  запущенный мимо `postgresql.service` (`systemctl enable
+  postgresql@16-main` при выключенном агрегаторе), — drop-in
+  `After=postgresql@16-main.service` для каждого юнита `sqlplus`.
 - `MemoryDenyWriteExecute=`, `ProcSubset=pid`, HTTP/2 — после реального
   прогона входа, потоков и отмены под ними.
 - Находки выше — оркестратору: запись `session.ip`/`user_agent` или правка

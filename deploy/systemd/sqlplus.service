@@ -5,9 +5,14 @@
 
 [Unit]
 Description=SQLplus API and web shell
-# The assist pool opens lazily: the process starts before PostgreSQL does,
-# and /health/ready answers 503 until the database does.
-After=network.target
+# Ordering only, no Wants= or Requires=: assist may run on another host. With
+# a local PostgreSQL a host shutdown stops this unit first (systemd stops in
+# the reverse After= order), so the drain still writes the terminal run
+# states into assist. On Ubuntu every postgresql@.service cluster is
+# Before=postgresql.service; a cluster started outside that unit needs a
+# drop-in naming its own (docs/DEPLOY.md). The assist pool opens lazily, so a
+# remote database that comes up later only keeps /health/ready at 503.
+After=network.target postgresql.service
 # A setting that fails validation exits at once: give up after five starts.
 StartLimitIntervalSec=60
 StartLimitBurst=5
@@ -20,13 +25,19 @@ Group=sqlplus
 EnvironmentFile=/etc/sqlplus/sqlplus.env
 # Loopback only: nginx is the one ingress and terminates TLS.
 ExecStart=/opt/sqlplus/api/.venv/bin/sqlplus serve --host 127.0.0.1 --port 8000
-# SIGTERM to the main process only: it drains runs for 30 s, cancels the
-# rest (4 s more) and lets uvicorn close connections (4 s more). Only after
-# 45 s does SIGKILL reach what is left in the unit; the reaper settles the
-# runs a kill leaves behind.
+# SIGTERM to the main process only. Its longest stop, part by part, each a
+# timeout of the code (tests/test_s14a_deploy.py reads them): drain grace
+# 30 s, cancel wait 4 s, uvicorn graceful shutdown 4 s, then the lifespan
+# teardown: lifespan drain 4 s (drain(0) cancels what is left and waits
+# again), target pools close 1 s (all pools at once), assist pool close 1 s;
+# worst case 44 s. TimeoutStopSec adds a margin of 16 s for what no timeout
+# bounds (event loop teardown, resolver threads, interpreter exit). It is the
+# process safety cap, not a drain window: a run whose cancel outlasts the
+# cancel wait stays running and the reaper settles it, as it settles a run a
+# SIGKILL leaves behind (docs/EXEC_PIPELINE.md 9.2, 11.3).
 KillSignal=SIGTERM
 KillMode=mixed
-TimeoutStopSec=45
+TimeoutStopSec=60
 Restart=on-failure
 RestartSec=5s
 
