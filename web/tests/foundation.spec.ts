@@ -160,6 +160,31 @@ test('unknown login and wrong password have the same accessible error', async ({
   await expect(page).toHaveURL('/login')
 })
 
+test('a login refused by the ingress rate limit says to wait', async ({
+  page,
+}) => {
+  // deploy/nginx/sqlplus.conf answers HTTP 429 with its own HTML body,
+  // before the API: no envelope, no trace id.
+  await page.route('**/api/v1/auth/login', (route) =>
+    route.fulfill({
+      status: 429,
+      contentType: 'text/html',
+      body: '<html><body>429 Too Many Requests</body></html>',
+    }),
+  )
+  await page.goto('/login')
+  await page.getByLabel('Логин', { exact: true }).fill('acc_viewer')
+  await page.getByLabel('Пароль', { exact: true }).fill('incorrect-password')
+  await page.getByRole('button', { name: 'Войти', exact: true }).click()
+  const alert = page.getByRole('alert')
+  await expect(alert).toHaveText(
+    'Слишком много попыток входа с этого адреса. Подождите минуту и повторите.',
+  )
+  await expect(alert).toHaveAttribute('data-message-key', 'auth.rate_limited')
+  await expect(alert).toBeFocused()
+  await expect(page).toHaveURL('/login')
+})
+
 for (const destination of [
   'https://outside.invalid/',
   '//outside.invalid/',

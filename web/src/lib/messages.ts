@@ -26,6 +26,8 @@ const messages: Record<string, string> = {
   'auth.password_mismatch': 'Пароли не совпадают.',
   'auth.reset_token_invalid':
     'Ссылка недействительна или срок её действия истёк.',
+  'auth.rate_limited':
+    'Слишком много попыток входа с этого адреса. Подождите минуту и повторите.',
   'request.invalid': 'Запрос содержит неверные данные.',
   'connection.tls_required':
     'Для удалённого сервера выберите режим SSL verify-full: только он проверяет сертификат и имя сервера.',
@@ -135,6 +137,8 @@ export function messageFor(error: unknown, login = false) {
         ? `run.${error.envelope.error_class}`
         : 'common.error'
   if (login && error.status === 401) key = 'auth.invalid'
+  // Only the ingress limits the rate (deploy/nginx/sqlplus.conf), and only login.
+  else if (login && error.status === 429) key = 'auth.rate_limited'
   else if (
     error.envelope.error_class === 'invalid_request' &&
     detail === undefined

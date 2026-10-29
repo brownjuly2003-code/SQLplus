@@ -167,6 +167,7 @@ driver или provider message. `details.message_key` из API выбирает 
 | `route.forbidden` | «Недостаточно прав для этого раздела.» |
 | `route.not_found` | «Страница не найдена.» |
 | `auth.invalid` | «Неверный логин или пароль. После пяти неудачных попыток вход блокируется на 15 минут.» |
+| `auth.rate_limited` | «Слишком много попыток входа с этого адреса. Подождите минуту и повторите.» (HTTP 429 от nginx на login, `deploy/nginx/sqlplus.conf`) |
 | `catalog.empty` | «Доступных отчётов нет.» |
 | `catalog.no_matches` | «По вашему запросу ничего не найдено.» |
 | `catalog.schema_drift` | «Схема источника изменилась.» |
@@ -274,7 +275,7 @@ provider status/body не показываются.
 
 | Экран | loading | empty | truncated | timeout | denied | invalid parameter | schema drift | queue full | прочая error |
 |---|---|---|---|---|---|---|---|---|---|
-| Login | `common.loading` | — | — | — | — | `request.invalid` | — | — | `auth.invalid`, `service.unavailable` |
+| Login | `common.loading` | — | — | — | — | `request.invalid` | — | — | `auth.invalid`, `auth.rate_limited`, `service.unavailable` |
 | Catalog | `common.loading` | `catalog.empty` / `catalog.no_matches` | — | — | — | `request.invalid` | badge `catalog.schema_drift` | — | `common.error` |
 | Report | `common.loading` | `run.empty` | `run.truncated` | `run.timeout` | `run.denied` | `run.invalid_parameter` | `run.schema_drift` | `run.queue_timeout` | соответствующий `run.*`, затем `common.error` |
 | Author editor | `common.loading` | `draft.empty_columns` | `run.truncated` в Preview | `run.timeout` | `run.denied` | `run.invalid_parameter` | —: Preview захватывает новый fingerprint | `run.queue_timeout` | `draft.conflict`, `run.draft_conflict`, остальные `run.*`, `common.error` |
