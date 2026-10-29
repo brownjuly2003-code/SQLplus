@@ -1475,8 +1475,8 @@ Backup assist DB без соответствующего key остаётся н
 Команды для таймера развёртывания (systemd timer или cron). Вывод и ошибки —
 по правилам операторского CLI («Users»): недоступная `assist` — одна строка
 `sqlplus: maintenance <command>: the assist database is unavailable`, другая
-ошибка driver — `sqlplus: maintenance <command> failed`, неверное или
-неканоническое число — exit 2.
+ошибка driver — `sqlplus: maintenance <command> failed`, неверный аргумент
+(неканоническое число, не origin) — exit 2.
 
 - `sqlplus maintenance reap` — один проход reaper (`EXEC_PIPELINE.md` §11.3):
   cutoff — время `assist` минус `reaper_grace_ms`, каждый `running` run с
@@ -1496,6 +1496,49 @@ Backup assist DB без соответствующего key остаётся н
   `deleted`, `has_more`. Нет политики entity — строки уже обработанных
   entity остаются в stdout, затем одна строка `sqlplus: maintenance purge:
   no retention policy for <entity>` и exit 1.
+- `sqlplus maintenance metrics [--window-minutes N]` — счётчики runs для
+  журнала таймера (`docs/OPS.md`). N — 1..1440 каноническими цифрами, по
+  умолчанию 15. `to` — время `assist`, окно — `from <= finished_at < to`,
+  `from = to − N минут`; все строки читает одна transaction REPEATABLE READ
+  READ ONLY. Строки canonical JSON: первая — `metric=window` с
+  `window_minutes`, `from`, `to`, `finished`, `running`, `overdue`; затем
+  `metric=finished` на каждую группу terminal runs окна (`from`, `to`,
+  `connection_id`, `kind`, `status`, `error_class`, `count`); затем
+  `metric=running` на каждую группу running runs (`at`, `connection_id`,
+  `kind`, `count`, `overdue`). `overdue` — running с `deadline_at` раньше
+  `to` минус `reaper_grace_ms`: их прервёт следующий `reap`. Группы
+  упорядочены по числу `connection_id`, затем побайтно по `kind`, `status`,
+  `error_class`; `null` идёт последним. `connection_id` — десятичная
+  строка, `null` у run без подключения. Других полей нет: ни параметров, ни
+  SQL, ни имён подключений, ни логинов.
+- `sqlplus maintenance alerts [--api-url ORIGIN]` — алерты
+  `ARCHITECTURE.md` §10 для таймера; exit status — сигнал для `OnFailure=`
+  unit (`docs/OPS.md`). ORIGIN — `http`/`https` origin без userinfo, path,
+  query и fragment, порт 1..65535 каноническими цифрами; по умолчанию
+  `http://127.0.0.1:8000`, адрес `sqlplus serve` по умолчанию. Команда
+  делает `GET <ORIGIN>/health/ready` без proxy и redirect с timeout
+  готовности плюс 2 с и сама проверяет `assist`: своё соединение с
+  `connect_timeout` и `statement_timeout`, равными timeout готовности, и
+  revision, как `/health/ready`. Три строки canonical JSON по порядку, у
+  каждой `alert` и `state` (`ok`, `firing` или `unknown`):
+  - `assist_unavailable` с `checks`: `api` — `ok` только у HTTP 200 с
+    телом ready не больше 4096 bytes, `not_ready` у другого ответа,
+    `unavailable` без ответа; `assist` и `migrations` — в состояниях
+    `/health/ready`. `firing`, если хотя бы один check не `ok`; тело ответа
+    api не печатается.
+  - `queue_timeout` — `count` runs `failed/queue_timeout` с `finished_at`
+    за 15 минут до времени `assist` (`from`, `to`); `firing` при
+    `count > 0`.
+  - `timeout_share` — `timeouts` (`error_class=timeout`) из `runs` terminal
+    runs того же окна, `threshold_percent=10`; `firing` при
+    `timeouts × 100 > runs × 10`. `aborted/deadline_reaper` — не timeout,
+    пустое окно — `ok`.
+
+  Если `assist` недоступна или её revision не равна head, `queue_timeout` и
+  `timeout_share` — `unknown` с `null` в `from`, `to` и счётчиках.
+  Недоступная `assist` — не ошибка команды, а состояние в строках. Все
+  `ok` — exit 0; иначе после строк одна stderr-строка
+  `sqlplus: maintenance alerts: not ok: <алерты через ", ">` и exit 1.
 
 ## Git-format export/import
 

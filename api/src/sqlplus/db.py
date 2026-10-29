@@ -91,7 +91,8 @@ async def assist_connection(pool: AsyncConnectionPool | None) -> AsyncIterator[A
         raise service_unavailable() from None
 
 
-def _classify_revisions(rows: list[Any], head: str) -> str:
+def classify_revisions(rows: list[Any], head: str) -> str:
+    """The migrations state of read `alembic_version` rows (also the CLI alerts)."""
     if not rows:
         return MIGRATIONS_MISSING
     versions = {row[0] for row in rows}
@@ -121,7 +122,7 @@ async def probe_ready(
                     if getattr(exc, "sqlstate", None) == "42P01":
                         return ASSIST_OK, MIGRATIONS_MISSING
                     raise
-                return ASSIST_OK, _classify_revisions(list(rows), head)
+                return ASSIST_OK, classify_revisions(list(rows), head)
     except Exception:
         return ASSIST_UNAVAILABLE, MIGRATIONS_UNKNOWN
 

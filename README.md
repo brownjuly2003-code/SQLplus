@@ -17,6 +17,7 @@ Metadata-driven интерфейс аналитических отчётов н�
 | `docs/SECURITY.md` | Threat model, security-инварианты и негативные тесты |
 | `docs/SCREENS.md` | Семь экранов, состояния, URL, API и критерии UX/UI |
 | `docs/EXTENSIONS.md` | Реестр расширений, прокси NL и поведение без внешнего сервиса |
+| `docs/OPS.md` | Эксплуатация: алерты и метрики запусков по таймеру, runbooks — пул исчерпан, `assist` недоступен, ключ секретов скомпрометирован, цель недоступна |
 | `docs/CONTRACTS_INDEX.md` | 19 таблиц/189 полей, DTO и enums, 51 endpoint → исполнение/security/UI/приёмка; R1 — `docs/reviews/REVIEW_astra_R1.md` |
 | `docs/EVIDENCE.md` | Evidence gate S1c: 17 находок пяти проб, изменения контрактов, kill-criteria и решение GO |
 | `docs/specs/` | Durable specs: 14 capability-файлов, requirement со scenario в формате GIVEN/WHEN/THEN (текущий счёт — `myflow_new specs check`); на них ссылаются задачи фаз 1–3; слайс кода дополняет спеку до кода |

@@ -160,6 +160,44 @@ Admission SHALL закрываться по SIGTERM (Windows — эквивал�
 - **WHEN** подряд без пауз отправляют семь `POST /api/v1/auth/login`
 - **THEN** первые шесть доходят до API (HTTP 401 `unauthenticated` или 200); седьмой получает HTTP 429 от nginx, не доходя до API, и UI показывает «Не удалось выполнить действие.»; запись access log содержит путь без query string и статус 429
 
+## Requirement: метрики запусков и алерты по таймеру
+Таймер развёртывания SHALL запускать `sqlplus maintenance alerts`; метрики SHALL читаться командой `sqlplus maintenance metrics` (`docs/API.md` «Maintenance CLI», runbooks — `docs/OPS.md`). Обе команды SHALL работать вне процесса api и SHALL печатать только id, закрытые enum, счётчики и время, но не параметры, SQL, логины, имена подключений, DSN и секреты. Окно SHALL отсчитываться по часам `assist`, быть полуоткрытым по `finished_at` и SHALL NOT быть шире суток; metrics SHALL читать все строки одним snapshot. Алерты `docs/ARCHITECTURE.md` §10: `assist_unavailable` SHALL срабатывать, если api не ответил ready на `GET /health/ready` или собственная проверка CLI не нашла `assist` на head миграций; `queue_timeout` — при хотя бы одном `failed/queue_timeout` за 15 минут; `timeout_share` — когда `timeout` больше 10 % terminal runs за 15 минут. Без журнала на head run-алерты SHALL быть `unknown`. Алерт не в `ok` SHALL давать exit 1.
+
+### Scenario: metrics считает runs по подключению, kind, status и классу ошибки
+- **GIVEN** terminal runs двух подключений 5–9, 20 и 120 минут назад (succeeded, timeout, queue_timeout и cancelled без подключения), running run внутри deadline и running run, просроченный на двое суток
+- **WHEN** выполняют `sqlplus maintenance metrics`, затем с `--window-minutes 30`
+- **THEN** строка `window` даёт `finished=5`, `running=2`, `overdue=1`, затем по строке на группу, id подключения строкой, группа без подключения последней; окно 30 минут добавляет run 20-минутной давности; в выводе нет параметров, SQL, логина и имени подключения
+
+### Scenario: полуоткрытое окно, один snapshot и overdue по grace reaper
+- **GIVEN** четыре timeout runs за микросекунду до начала окна, в начале, за микросекунду до конца и в конце; отдельно — running run, который другая transaction завершает между запросами metrics; отдельно — grace reaper в час и running runs с deadline 2 ч назад, 30 минут назад и через час
+- **WHEN** считают окно; выполняют metrics; выполняют metrics, затем `sqlplus maintenance reap`
+- **THEN** в окне два run: начало включено, конец нет; metrics печатает `finished=0`, `running=1` — состояние на начало snapshot, хотя в базе run уже `failed`; `running=3`, `overdue=1`, и reap печатает `1`
+
+### Scenario: алерты в норме, queue_timeout и доля timeout
+- **GIVEN** api отвечает ready, журнал пуст; затем `failed/queue_timeout` 16 и 14 минут назад; отдельно — 10 минут назад timeouts среди terminal runs: 1 из 10, 1 из 9, 2 из 19 и 1 timeout с 8 succeeded и 1 `aborted/deadline_reaper`, плюс пять timeouts 16 минут назад и пять running
+- **WHEN** выполняют `sqlplus maintenance alerts`
+- **THEN** пустой журнал — три `ok` и exit 0 после одного `GET /health/ready`; run 16 минут назад даёт `count=0`, 14 минут назад — `firing`, exit 1 и stderr `not ok: queue_timeout`; ровно 10 % и 1 из 10 с reaped — `ok`, 1 из 9 и 2 из 19 — `firing`; timeouts вне окна и running в долю не входят
+
+### Scenario: assist_unavailable при api не ready, остановленном или зависшем
+- **GIVEN** api отвечает 503, 200 с телом `/health/live`, чужим телом, не JSON, 503 с телом ready или телом больше 4096 байт; отдельно — порт закрыт или принимает соединение без ответа; отдельно — настоящий `sqlplus serve`, дерево процессов которого убито
+- **WHEN** выполняют alerts с `--api-url` этого api
+- **THEN** `checks.api` — `not_ready` или `unavailable`, `assist_unavailable` — `firing`, exit 1; `queue_timeout` и `timeout_share` по-прежнему считаются по журналу; молчащий api ждут не дольше timeout готовности плюс 2 с; тело ответа api в вывод не попадает
+
+### Scenario: assist_unavailable без assist, вне head и при зависшей проверке revision
+- **GIVEN** DSN на закрытый порт; отдельно — `alembic_version` удалена, пуста или с чужой revision; отдельно — другая transaction держит `ACCESS EXCLUSIVE` на `alembic_version`, timeout готовности 1 с
+- **WHEN** выполняют alerts
+- **THEN** `checks` — `assist=unavailable, migrations=unknown`; `migrations=missing`; `migrations=mismatch`; run-алерты `unknown` с `from` и `to` null; exit 1, stderr перечисляет все алерты не в `ok`; зависшая проверка кончается меньше чем за 6 с; DSN, host и user в вывод не попадают
+
+### Scenario: ready 503, пока пул assist исчерпан
+- **GIVEN** api ready; все 8 соединений пула `assist` процесса заняты
+- **WHEN** запрашивают `GET /health/ready`, затем возвращают соединения и запрашивают снова
+- **THEN** через timeout готовности — 503 `health.not_ready` с `checks` `assist=unavailable, migrations=unknown`; после возврата — 200 ready
+
+### Scenario: аргументы, metrics без assist и планы запросов
+- **GIVEN** `--window-minutes` `0`, `+2`, ` 2`, `2_0`, `02`, `1441`, `x` или пустое; `--api-url` без схемы, `ftp`, с path, query, fragment, userinfo, портом 0, 65536, `08000`, `+80`, переводом строки или пробелом; недоступная `assist`
+- **WHEN** выполняют metrics и alerts; строят EXPLAIN запросов окна и running с `enable_seqscan=off`
+- **THEN** неверный аргумент — exit 2 и одна строка без значения; `1440`, `http://localhost` и `https://[::1]:8443` принимаются, `--api-url` по умолчанию — адрес `sqlplus serve`; metrics без assist — exit 1 и одна строка о недоступности без DSN; окно — Index Cond `finished_at >=` и `<` по `run_retention_idx`, running — индекс по `status = 'running'`, Seq Scan нет
+
 ## Requirement: чистая установка по DEPLOY.md ≤ 30 минут
 Часы `M-INSTALL` SHALL включать только императивные шаги `DEPLOY.md` после prerequisites §8.1. Стоп SHALL требовать `GET /health/ready` HTTP 200, UI login bootstrap-admin и процесс api способом `DEPLOY.md` (`docs/ACCEPTANCE.md` §8).
 

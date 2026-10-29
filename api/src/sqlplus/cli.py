@@ -18,7 +18,7 @@ import re
 import sys
 import tempfile
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import FrameType
 from typing import NoReturn
@@ -30,7 +30,7 @@ from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 from starlette.types import ASGIApp
 
-from sqlplus import reset_tokens, revision_git
+from sqlplus import observability, reset_tokens, revision_git
 from sqlplus import secrets as secret_store
 from sqlplus.app import create_app
 from sqlplus.clock import rfc3339, utc_now
@@ -41,7 +41,7 @@ from sqlplus.config import (
     SettingsError,
     load_settings,
 )
-from sqlplus.db import silence_psycopg_loggers
+from sqlplus.db import application_head_revision, silence_psycopg_loggers
 from sqlplus.execution.runs import reap_runs
 from sqlplus.jcs import canonicalize
 from sqlplus.keys import decode_master_key, parse_key_version
@@ -93,6 +93,9 @@ MAX_PASSWORD_STDIN_BYTES = 4 * MAX_PASSWORD_CHARS + 2
 POLICY_MESSAGE = "admin create: the password must be 15..1024 characters"
 LOGIN_EXISTS_MESSAGE = "admin create: the login already exists"
 ENV_NAME_RE = re.compile(r"[A-Z_][A-Z0-9_]{0,127}")
+# Where `sqlplus serve` listens by default; `maintenance alerts` asks there.
+SERVE_HOST = "127.0.0.1"
+SERVE_PORT = 8000
 INTERRUPTED_EXIT = 130
 ROTATE = "secrets rotate"
 ROTATE_OPEN_FAILED = (
@@ -149,8 +152,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = SafeArgumentParser(prog="sqlplus")
     sub = parser.add_subparsers(dest="command", required=True)
     serve_p = sub.add_parser("serve", help="Run the HTTP API")
-    serve_p.add_argument("--host", default="127.0.0.1")
-    serve_p.add_argument("--port", type=int, default=8000)
+    serve_p.add_argument("--host", default=SERVE_HOST)
+    serve_p.add_argument("--port", type=int, default=SERVE_PORT)
 
     admin_p = sub.add_parser("admin", help="Security operations on users")
     admin_sub = admin_p.add_subparsers(dest="admin_command", required=True)
@@ -222,6 +225,26 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Count the first batch of each entity, delete nothing",
     )
+    metrics_p = maintenance_sub.add_parser(
+        "metrics", help="Count runs by connection, kind, status and error class"
+    )
+    metrics_p.add_argument(
+        "--window-minutes",
+        dest="window_minutes",
+        type=_window_minutes,
+        default=15,
+        help="Terminal runs finished in the last N minutes, 1..1440",
+    )
+    alerts_p = maintenance_sub.add_parser(
+        "alerts", help="Evaluate the alerts; exit 1 unless every one is ok"
+    )
+    alerts_p.add_argument(
+        "--api-url",
+        dest="api_url",
+        type=_api_origin,
+        default=f"http://{SERVE_HOST}:{SERVE_PORT}",
+        help="Origin where sqlplus serve listens, without a path",
+    )
     return parser
 
 
@@ -230,6 +253,23 @@ def _purge_count(value: str) -> int:
     if re.fullmatch(r"[1-9][0-9]{0,4}", value) is None or int(value) > 10_000:
         raise argparse.ArgumentTypeError("invalid count")
     return int(value)
+
+
+def _window_minutes(value: str) -> int:
+    """1..1440 in canonical digits: a metrics query spans at most a day."""
+    if (
+        re.fullmatch(r"[1-9][0-9]{0,3}", value) is None
+        or int(value) > observability.MAX_WINDOW_MINUTES
+    ):
+        raise argparse.ArgumentTypeError("invalid window")
+    return int(value)
+
+
+def _api_origin(value: str) -> observability.ApiOrigin:
+    try:
+        return observability.parse_api_origin(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("invalid origin") from None
 
 
 class DrainingServer(uvicorn.Server):
@@ -724,6 +764,44 @@ def _maintenance_purge(args: argparse.Namespace) -> int:
     return 0
 
 
+def _maintenance_metrics(args: argparse.Namespace) -> int:
+    """Run counts of one snapshot for the journal of a timer (docs/OPS.md).
+
+    Canonical JSON lines: the window, then terminal runs finished in it by
+    connection, kind, status and error class, then running runs by
+    connection and kind. Ids, enums, counts and times only.
+    """
+    settings = load_settings()
+    with _connect(settings, "maintenance metrics") as conn:
+        lines = observability.metrics(conn, timedelta(minutes=args.window_minutes))
+    for line in lines:
+        print(canonicalize(line), flush=True)
+    return 0
+
+
+def _maintenance_alerts(args: argparse.Namespace) -> int:
+    """The alerts of ARCHITECTURE §10, one canonical JSON line each.
+
+    Out of process, so `assist_unavailable` fires while the api is down too.
+    Exit 1 with one stderr line naming every alert that is not ok: the timer
+    unit hands the failure to the operator's notifier (docs/OPS.md).
+    """
+    settings = load_settings()
+    silence_psycopg_loggers()
+    lines = observability.evaluate_alerts(
+        _conninfo(settings),
+        head=application_head_revision(),
+        origin=args.api_url,
+        timeout_s=settings.ready_timeout_s,
+    )
+    for line in lines:
+        print(canonicalize(line), flush=True)
+    failing = [str(line["alert"]) for line in lines if line["state"] != "ok"]
+    if failing:
+        raise CliError(f"maintenance alerts: not ok: {', '.join(failing)}")
+    return 0
+
+
 _COMMANDS = {
     ("admin", "create"): _admin_create,
     ("admin", "reset-link"): _admin_reset_link,
@@ -733,6 +811,8 @@ _COMMANDS = {
     ("revisions", "import"): _revisions_import,
     ("maintenance", "reap"): _maintenance_reap,
     ("maintenance", "purge"): _maintenance_purge,
+    ("maintenance", "metrics"): _maintenance_metrics,
+    ("maintenance", "alerts"): _maintenance_alerts,
 }
 
 

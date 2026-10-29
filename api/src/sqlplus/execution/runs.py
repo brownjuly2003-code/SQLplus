@@ -18,6 +18,9 @@ from psycopg.types.json import Jsonb
 from sqlplus.execution.budget import EffectiveBudget, InvalidRequest
 
 _HASH_RE = re.compile(r"^[0-9a-f]{64}$")
+# EXEC_PIPELINE §11.3 `reaper_grace_ms`: a running run past deadline_at plus
+# this grace has no live watcher left to finish it.
+REAPER_GRACE = timedelta(milliseconds=5_000)
 _FAILED_CLASSES = frozenset(
     {
         "invalid_parameter",
@@ -236,7 +239,7 @@ def reap_runs(
         now_row = connection.execute("SELECT clock_timestamp()").fetchone()
         if now_row is None or not isinstance(now_row[0], datetime):
             raise AssistUnavailable()
-        cutoff = now_row[0] - timedelta(milliseconds=5_000)
+        cutoff = now_row[0] - REAPER_GRACE
     rows = connection.execute(_REAPER_SQL, (cutoff,)).fetchall()
     connection.commit()
     return [UUID(str(row[0])) for row in rows]

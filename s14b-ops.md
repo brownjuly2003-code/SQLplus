@@ -1,0 +1,502 @@
+# S14b1 — метрики запусков, алерты и runbooks
+
+Срез 2026-10-28 поверх `6a8e14d`, без MyFlow. Контракт —
+`docs/ARCHITECTURE.md` §10 и `plan.md` S14b. Нужны метрики запусков по
+`status`, `error_class` и подключению. Алерты: доля `timeout` больше 10 % за
+15 минут, очередь дольше `queue_timeout`, недоступная `assist`. Runbooks —
+в `docs/OPS.md`. До среза ни метрик, ни алертов не было. В журнале процесса
+api были только события `http.access` и смены состояния ready.
+
+- [x] `sqlplus maintenance metrics [--window-minutes N]` — счётчики runs
+  одного snapshot, строки canonical JSON.
+- [x] `sqlplus maintenance alerts [--api-url ORIGIN]` — три алерта §10, по
+  строке на алерт, exit 1, если хотя бы один не `ok`.
+- [x] `/health/ready` сверен с тестами (`test_health_ready.py`,
+  `test_ready_probe.py`): он проверяет пул `assist` и revision. Новый тест
+  подтверждает, что исчерпанный пул даёт 503. Продукт не менялся.
+- [x] `api/tests/test_ops_s14b.py` — 56 тестов, считая параметры.
+- [x] Docs: `docs/OPS.md` (новый), `docs/API.md` «Maintenance CLI»,
+  `docs/specs/operations.md`, строка `docs/OPS.md` в таблице `README.md`.
+- [ ] Юниты `sqlplus-alerts.*`, `sqlplus-metrics.*` и уведомитель —
+  оркестратор, в `deploy/systemd/` (раздел «Юниты»).
+- [ ] Репетиция RPO 24 ч / RTO 2 ч с замером и ручное воспроизведение
+  каждого алерта — оркестратор на iMac (раздел «Открыто»).
+
+## Решение
+
+- **Вне процесса api.** Алерты считает CLI, который запускает таймер.
+  Сигнал — exit status, уведомитель оператора подключается через
+  `OnFailure=`. Поэтому `assist_unavailable` срабатывает и при лежащем api.
+- **Без admin endpoint.** Он работал бы в процессе api и молчал бы как раз
+  тогда, когда api лежит. Кроме того, ACL, OpenAPI и `API.md` получили бы
+  новую поверхность ради данных, которые CLI и так читает из `assist`.
+- **Без новых зависимостей.** Используются http.client, psycopg и
+  `sqlplus.jcs`; `prometheus_client` не нужен.
+- **Отказ очереди — строка `run`.** Путь в коде: `create_run_async` →
+  `open_run_stream` → `finish_run_async` с `failed/queue_timeout`. Тест S13
+  `test_two_slots_run_two_queue_two_and_time_out_the_fifth` видит эту строку
+  через настоящий `sqlplus serve` и `GET /runs/{trace_id}`. Менять журнал не
+  пришлось.
+- **Отказы без run.** Ни один из них в алерт не входит, это записано в
+  `OPS.md`:
+  - отказ очереди у admin test, grant audit и describe подключения —
+    только HTTP 503;
+  - 503 при drain;
+  - 503 при недоступной `assist`.
+- **Окно метрик.** Время — по часам `assist` (`clock_timestamp()`). Окно
+  полуоткрыто по `finished_at`, длина 1..1440 минут.
+- **Один snapshot.** Все строки метрик читает одна transaction REPEATABLE
+  READ READ ONLY, поэтому итоги строки `window` — суммы групп.
+- **Группы и порядок.** Группы — по `connection_id`, `kind`, `status` и
+  `error_class`. Сортировка `COLLATE "C"` даёт один порядок на любом
+  кластере. Ids выводятся строками, как в API.
+- **`overdue` по cutoff reaper.** Grace reaper стал константой
+  `REAPER_GRACE` в `runs.py`, и `reap_runs` берёт её же. Поэтому `overdue` —
+  ровно то, что прервёт следующий `reap`.
+- **`assist_unavailable` из двух проверок.**
+  - Ответ api на `GET /health/ready`. http.client не берёт proxy из
+    окружения и не идёт по redirect. `ok` — только HTTP 200 с телом ready
+    не больше 4096 bytes.
+  - Собственная проверка CLI. Её `connect_timeout` и `statement_timeout`
+    равны timeout готовности; revision классифицирует `classify_revisions`
+    из `db.py`, тот же, что у `probe_ready`.
+- **Сигнатура исчерпанного пула.** `api=not_ready` при `assist=ok` и
+  `migrations=ok` значит, что пул `assist` процесса api исчерпан или сломан.
+  По этой паре `OPS.md` ведёт в runbook «Пул исчерпан».
+- **`unknown` вне head.** Run-алерты считаются, только если `assist` на
+  head; иначе они `unknown`, потому что схема вне head может не совпасть с
+  запросом.
+- **Порог `queue_timeout` — `count > 0` за 15 минут.** §10 говорит «очередь
+  > `queue_timeout`», а каждый такой run ждал дольше.
+- **Порог `timeout_share`.** Считается целыми числами:
+  `timeouts × 100 > runs × 10`, так что ровно 10 % не срабатывает.
+  Знаменатель — все terminal runs окна. `aborted/deadline_reaper` — не
+  timeout. Пустое окно — `ok`.
+- **Стоимость запросов.** Окно читается по range Index Cond на
+  `run_retention_idx`, running — по индексу на `status = 'running'`; EXPLAIN
+  ниже. У `metrics` нет своего `statement_timeout`: запросы читают только
+  окно, а предел даёт `TimeoutStartSec=` юнита.
+- **Период таймера.** Таймер раз в 5 минут при окне в 15, так что событие
+  видно примерно в трёх запусках подряд. Дедупликация уведомлений — дело
+  уведомителя.
+
+## Юниты для оркестратора
+
+Пути, `User=`, `Group=` и `EnvironmentFile=` — те же, что у
+`sqlplus.service` из `deploy/systemd/`. Юнит алертов SHALL NOT зависеть от
+`sqlplus.service` (`Requires=`, `BindsTo=`, `After=`): он нужен как раз
+тогда, когда api лежит. Имена юнитов и функция `svc` в `docs/OPS.md`
+(статический `User=`, venv в `<каталог установки>/api/.venv`) должны
+совпасть с тем, что положено в `deploy/`.
+
+`sqlplus-alerts.service`:
+
+```ini
+[Unit]
+Description=SQLplus alerts (ARCHITECTURE §10)
+OnFailure=sqlplus-notify@%n.service
+
+[Service]
+Type=oneshot
+User=<как у sqlplus.service>
+Group=<как у sqlplus.service>
+EnvironmentFile=<как у sqlplus.service>
+WorkingDirectory=<каталог установки>
+ExecStart=<каталог установки>/api/.venv/bin/sqlplus maintenance alerts
+TimeoutStartSec=60
+```
+
+Флаг `--api-url` нужен, только если `sqlplus.service` слушает не
+`127.0.0.1:8000`. Самый долгий проход: api получает timeout готовности
+плюс 2 с, затем connect, проверка revision и запрос окна, каждый в пределах
+timeout готовности; при 3 с по умолчанию это около 15 с.
+
+`sqlplus-alerts.timer` — без `Persistent=`: пропущенный проход догонять
+незачем, следующий оценит текущее состояние.
+
+```ini
+[Unit]
+Description=SQLplus alerts every 5 minutes
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
+```
+
+`sqlplus-notify@.service` — пример уведомителя; оператор заменяет
+`systemd-cat` своей почтой или webhook. В выводе `systemctl status` —
+последние строки алертов, а в них только enum и счётчики.
+
+```ini
+[Unit]
+Description=SQLplus: notify the operator that %i failed
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'systemctl status --no-pager --lines=12 %i | systemd-cat -t sqlplus-alert -p crit'
+```
+
+`sqlplus-metrics.service` и `sqlplus-metrics.timer` — по желанию, для
+истории в журнале. Окна соседних запусков смещены на дрожание старта
+таймера: это диагностика, а не учёт.
+
+```ini
+[Service]
+Type=oneshot
+User=<как у sqlplus.service>
+Group=<как у sqlplus.service>
+EnvironmentFile=<как у sqlplus.service>
+WorkingDirectory=<каталог установки>
+ExecStart=<каталог установки>/api/.venv/bin/sqlplus maintenance metrics --window-minutes 15
+TimeoutStartSec=120
+
+[Timer]
+OnCalendar=*:0/15
+AccuracySec=1s
+```
+
+Строки для `docs/DEPLOY.md`:
+
+- `sudo systemctl enable --now sqlplus-alerts.timer sqlplus-metrics.timer`
+- `systemctl list-timers 'sqlplus-*'`
+- Проверка уведомителя после установки: `sudo systemctl stop
+  sqlplus.service`, затем `sudo systemctl start sqlplus-alerts.service` —
+  команда вернёт ошибку, это ожидаемо. Затем `journalctl -t sqlplus-alert -n
+  20` должен показать запись уведомителя. В конце `sudo systemctl start
+  sqlplus.service`.
+
+## Мутации
+
+`observability.py`, `cli.py` и `runs.py`, по одной мутации. Файл каждый раз
+восстанавливался. Прогон `test_ops_s14b.py` на Windows:
+
+| мутация | её убивает |
+|---|---|
+| `finished_at >=` → `>` | `test_the_window_is_half_open_on_finished_at` |
+| `finished_at <` → `<=` | `test_the_window_is_half_open_on_finished_at` |
+| в окне нет `status <> 'running'` | `test_metrics_and_alert_queries_use_the_run_indexes` |
+| в running нет `status = 'running'` | `test_metrics_count_runs_by_connection_kind_status_and_class` |
+| доля: `>` → `>=` | `test_timeout_share_…[1-9-0-ok]` |
+| `deadline_reaper` считается timeout | `test_timeout_share_…[1-8-1-ok]` |
+| queue срабатывает при `> 1` | `test_queue_alert_fires_on_a_rejection_within_15_minutes` |
+| окно алертов 15 → 30 минут | `test_alerts_are_ok_on_a_ready_api_and_a_quiet_journal` |
+| ответ api не входит в `assist_unavailable` | `test_assist_alert_fires_when_nothing_listens_or_the_api_hangs` |
+| любое тело HTTP 200 — ready | `test_assist_alert_reads_health_ready_of_the_api[live-body]` |
+| статус ответа ready не проверяется | `…[ready-body-503]` |
+| размер тела ready не проверяется | `…[oversized]`; в пакетном прогоне упёрся в timeout 400 с, отдельный прогон убил за 11 с |
+| timeout запроса к api ×10 | `test_assist_alert_fires_when_nothing_listens_or_the_api_hangs` |
+| у проверки CLI нет `statement_timeout` | `test_alerts_bound_a_hung_revision_check_by_the_ready_timeout` |
+| нет `alembic_version` → `unavailable` | `test_alerts_off_the_migration_head_…[DROP TABLE alembic_version-missing]` |
+| run-алерты считаются вне head | `test_alerts_off_the_migration_head_…[DROP TABLE alembic_version-missing]` |
+| `overdue` без grace reaper | `test_overdue_running_runs_are_what_the_next_reap_aborts` |
+| `connection_id` числом | `test_metrics_count_runs_by_connection_kind_status_and_class` |
+| без REPEATABLE READ | сначала выжила; убил добавленный `test_metrics_lines_are_one_snapshot` |
+| `match` вместо `fullmatch` для origin | `test_api_url_is_an_http_origin[http://127.0.0.1:8000/]` |
+| `MAX_WINDOW_MINUTES` 1440 → 14400 | `test_window_minutes_are_canonical_digits_up_to_1440[1441]` |
+| окно не каноническими цифрами | `test_window_minutes_are_canonical_digits_up_to_1440[0]` |
+| exit 0 при горящем алерте | `test_queue_alert_fires_on_a_rejection_within_15_minutes` |
+| другой `--api-url` по умолчанию | `test_default_api_url_is_where_sqlplus_serve_listens` |
+
+Причина зависания пакетного прогона мутации «размер тела» не найдена;
+вероятнее всего, это нагрузка параллельных агентов на хосте.
+
+## Прогоны
+
+- **RED на `6a8e14d`.** Файл тестов на месте, кода S14b1 нет: 50 failed и
+  1 passed. Проходит `test_ready_reports_an_exhausted_assist_pool_as_unavailable`:
+  он подтверждает контракт `/health/ready`, а не новую функцию. Пять
+  случаев добавлены при мутациях: `ready-body-503`, `oversized`, зависшая
+  revision, overdue и reap, один snapshot. На HEAD они тоже красные:
+  команд там нет.
+- **GREEN на Windows.** `test_ops_s14b.py` на итоговом дереве: 56 passed
+  за 255 с. Значение `--api-url` с паролем в userinfo заменено на userinfo
+  без пароля: иначе понадобилась бы новая запись allowlist `secret_scan`.
+- **Смежные тесты.**
+  - `test_maintenance_s14a.py`, `test_ready_probe.py`,
+    `test_health_ready.py`, `test_endpoint_stubs.py`, `test_openapi_diff.py`:
+    139 passed за 120 с.
+  - Тесты reaper (`-k "reap or reaper"` в `test_admin_runs_s10.py`,
+    `test_execution_s3b1.py`, `test_run_s3b5.py`): 3 passed.
+  - Корневые `tests/test_specs_coverage.py`, `tests/test_api_index.py`,
+    `tests/test_secret_scan.py`: 129 passed и 1 skipped за 416 с.
+- **Линтер.** `ruff` 0.15.22: format и check чистые.
+- **Secret scan.**
+  `python tools/secret_scan.py --allowlist docs/security/s12-secrets/allowlist.json`
+  даёт `PASS files=548 allowlisted=10`. Без `--allowlist` скан красный уже
+  на HEAD: 8 reviewed sentinels прежних срезов.
+- **EXPLAIN на локальном PostgreSQL 16.15 (Windows).** Throwaway-база,
+  1 100 040 runs: 1M за 90 дней, 100k за последние сутки и 40 running.
+  Insert занял 160 с, затем `VACUUM ANALYZE`.
+
+  | запрос | план | строк | время |
+  |---|---|---|---|
+  | окно 15 минут | Index Scan по `run_retention_idx`, Index Cond `finished_at >= … AND finished_at < …` | 945 | 0,85 мс |
+  | окно 1440 минут | Bitmap Index Scan по `run_retention_idx` с тем же range, Parallel Bitmap Heap Scan | 110 900 | 341 мс |
+  | running | Index Scan по `run_status_started_idx`, `status = 'running'` | 40 | 0,13 мс |
+
+  Seq Scan нет ни в одном плане. Весь `metrics()` вместе с connect на
+  нагруженной машине: 16–192 мс на окне 15 минут, 281–1029 мс на окне
+  1440 минут. База удалена по выходе.
+
+## Открыто
+
+### Юниты и проверки на Linux
+
+- Положить юниты из раздела «Юниты» в `deploy/systemd/` и строки в
+  `docs/DEPLOY.md`; сверить имена с `docs/OPS.md`.
+- Цепочку `OnFailure=` проверить на первом Linux-развёртывании, по
+  проверке уведомителя из того же раздела: на iMac systemd нет.
+- `ci_local.py --runner linux` (DoD S14b) и весь API-набор на iMac.
+- Браузерные проверки не нужны: UI не менялся.
+
+### Репетиция RPO 24 ч / RTO 2 ч на iMac
+
+Условия:
+
+- Дерево — `~/sqlplus_e2e/repo` сразу после прогона
+  `imac_e2e.sh --api-pytest` по дереву со S14b1: venv там уже собран.
+- Пока идут репетиция и проверка алертов, `imac_e2e.sh` не запускать. Его
+  `remote.sh` убивает процессы этого дерева и останавливает PG16, если
+  запустил его сам.
+- Только отдельная база `assist_s14b_drill` кластера 5433. Общую `assist`
+  и порт 5432 не трогать.
+- Пароли `postgres`, `assist_app` и `northwind_ro` берутся из `~/.pgpass`,
+  в argv, env и вывод они не попадают. Cookie и CSRF лежат в `$D/auth.h`
+  с правами 600.
+- Все шаги идут в одной сессии bash: функции и переменные шага 1 нужны
+  дальше.
+
+**Шаг 1. Подготовка, вне замера.**
+
+```sh
+export PATH="$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+cd ~/sqlplus_e2e/repo
+BIN=/Applications/Postgres.app/Contents/Versions/16/bin
+PGD="$HOME/Library/Application Support/Postgres/var-16-sqlplus"
+SQ=$PWD/api/.venv/bin/sqlplus AL=$PWD/api/.venv/bin/alembic PY=$PWD/api/.venv/bin/python
+export PGHOST=localhost PGPORT=5433
+API=http://127.0.0.1:8765
+D=$HOME/s14b_drill; umask 077; mkdir -p "$D"
+STARTED=0
+"$BIN/pg_ctl" -D "$PGD" status >/dev/null || { "$BIN/pg_ctl" -D "$PGD" -l "$PGD/server.log" -w start && STARTED=1; }
+"$BIN/psql" -X -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE assist_s14b_drill OWNER assist_app ENCODING 'UTF8' LOCALE_PROVIDER icu ICU_LOCALE 'und' LOCALE 'C' TEMPLATE template0;"
+# Печатает assist_app; иначе в ~/.pgpass нет строки assist_app для этой базы.
+"$BIN/psql" -X -w -U assist_app -d assist_s14b_drill -Atc 'SELECT current_user'
+"$PY" - "$D/env.sh" <<'EOF'
+import secrets, sys
+with open(sys.argv[1], "w") as f:
+    f.write("export SQLPLUS_DATABASE_URL='postgresql://assist_app@localhost:5433/assist_s14b_drill'\n")
+    f.write(f"export SQLPLUS_SECRET_KEY='{secrets.token_urlsafe(32)}'\n")
+    f.write("export SQLPLUS_SECRET_KEY_VERSION=1\n")
+    f.write(f"export DRILL_PW='{secrets.token_urlsafe(18)}'\n")
+EOF
+. "$D/env.sh"
+"$AL" -c api/alembic.ini upgrade head
+serve() {
+  "$SQ" serve --port 8765 >> "$D/serve.log" 2>&1 &
+  SERVE=$!
+  for _ in $(seq 60); do curl -fs -o /dev/null "$API/health/ready" && return 0; sleep 1; done
+  echo "api not ready in 60 s"; return 1
+}
+login() {  # Cookie и X-CSRF-Token сессии drill.admin -> $D/auth.h
+  "$PY" - "$D/auth.h" <<'EOF'
+import http.client, json, os, sys
+c = http.client.HTTPConnection("127.0.0.1", 8765, timeout=30)
+body = json.dumps({"login": "drill.admin", "password": os.environ["DRILL_PW"]})
+c.request("POST", "/api/v1/auth/login", body, {"Content-Type": "application/json"})
+r = c.getresponse()
+session = json.loads(r.read())
+if r.status != 200:
+    sys.exit(f"login: HTTP {r.status}")
+cookie = next(v.split(";", 1)[0] for k, v in r.getheaders()
+              if k.lower() == "set-cookie" and v.startswith("__Host-sqlplus_session="))
+with open(sys.argv[1], "w") as f:
+    f.write(f"Cookie: {cookie}\nX-CSRF-Token: {session['csrf_token']}\n")
+EOF
+}
+serve
+printf '%s\n' "$DRILL_PW" | "$SQ" admin create --login drill.admin --display-name "Drill admin" --password-stdin
+login
+# Пароль northwind_ro из ~/.pgpass сразу в тело запроса, мимо argv и вывода.
+"$PY" - "$D/conn.json" <<'EOF'
+import json, os, sys
+def fields(line):
+    out, cur, escaped = [], "", False
+    for ch in line:
+        if escaped:
+            cur, escaped = cur + ch, False
+        elif ch == "\\":
+            escaped = True
+        elif ch == ":":
+            out, cur = out + [cur], ""
+        else:
+            cur += ch
+    return out + [cur]
+for line in open(os.path.expanduser("~/.pgpass"), encoding="utf-8"):
+    f = fields(line.rstrip("\n"))
+    if (len(f) == 5 and f[3] == "northwind_ro" and f[0] in ("localhost", "*")
+            and f[1] in ("5433", "*") and f[2] in ("northwind", "*")):
+        break
+else:
+    sys.exit("no ~/.pgpass entry for northwind_ro on localhost:5433")
+with open(sys.argv[1], "w") as out:
+    json.dump({"name": "drill-northwind", "host": "localhost", "port": 5433,
+               "dbname": "northwind", "username": "northwind_ro",
+               "secret_provider": "local_aead", "secret": {"password": f[4]}}, out)
+EOF
+curl -sS -o "$D/conn-out.json" -w '%{http_code}\n' -H @"$D/auth.h" -H 'Content-Type: application/json' --data @"$D/conn.json" "$API/api/v1/admin/connections"   # 201
+rm "$D/conn.json"
+CONN=$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["connection_id"])' "$D/conn-out.json")
+```
+
+**Шаг 2. Журнал реального размера, вне замера, около 3 минут.** Без него
+restore меряет почти пустую базу. Строки сдвинуты на час назад, чтобы не
+задеть окно алертов.
+
+```sh
+"$BIN/psql" -X -U postgres -d assist_s14b_drill -v ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO run (trace_id, user_id, connection_id, kind, params_hash, budget,
+    status, completeness, started_at, deadline_at, finished_at, duration_ms, error_class)
+SELECT gen_random_uuid(), u.id, c.id, 'ext', repeat('a', 64), '{}'::jsonb, s.status,
+    CASE WHEN s.status = 'succeeded' THEN 'complete' END,
+    t.started, t.started + interval '20 seconds', t.started + interval '1 second', 1000,
+    s.error_class
+FROM generate_series(1, 1000000) AS g
+CROSS JOIN (SELECT id FROM app_user WHERE login = 'drill.admin') AS u
+CROSS JOIN (SELECT id FROM connection WHERE name = 'drill-northwind') AS c
+CROSS JOIN LATERAL (SELECT now() - g * interval '90 days' / 1000000 - interval '1 hour' AS started) AS t
+CROSS JOIN LATERAL (SELECT
+    CASE WHEN g % 100 < 85 THEN 'succeeded' WHEN g % 100 < 98 THEN 'failed'
+         WHEN g % 100 < 99 THEN 'cancelled' ELSE 'aborted' END AS status,
+    CASE WHEN g % 100 < 85 THEN NULL WHEN g % 100 < 95 THEN 'timeout'
+         WHEN g % 100 < 98 THEN 'queue_timeout' WHEN g % 100 < 99 THEN 'cancelled'
+         ELSE 'deadline_reaper' END AS error_class) AS s;
+VACUUM ANALYZE run;
+SQL
+```
+
+**Шаг 3. Ночной dump, изменение после него и авария.**
+
+```sh
+date -u +%FT%TZ | tee "$D/t_dump"
+time "$BIN/pg_dump" -U postgres -d assist_s14b_drill --format=custom --file="$D/assist.dump"
+ls -l "$D/assist.dump"
+printf '%s\n' "$DRILL_PW" | "$SQ" admin create --login drill.after --display-name "After dump" --password-stdin
+kill -TERM $SERVE; wait $SERVE
+"$BIN/psql" -X -U postgres -d postgres -v ON_ERROR_STOP=1 -c "ALTER DATABASE assist_s14b_drill RENAME TO assist_s14b_drill_lost;"
+date -u +%FT%TZ | tee "$D/t_disaster"   # старт часов RTO
+```
+
+**Шаг 4. Восстановление** по `docs/OPS.md` «`assist` недоступен» → «База
+потеряна».
+
+```sh
+"$BIN/psql" -X -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE assist_s14b_drill OWNER assist_app ENCODING 'UTF8' LOCALE_PROVIDER icu ICU_LOCALE 'und' LOCALE 'C' TEMPLATE template0;"
+time "$BIN/pg_restore" -U postgres -d assist_s14b_drill --exit-on-error "$D/assist.dump"
+"$AL" -c api/alembic.ini upgrade head
+serve
+"$SQ" sessions revoke-all
+login
+# "ok":true — секреты подключения открылись тем же ключом.
+curl -sS -X POST -H @"$D/auth.h" "$API/api/v1/admin/connections/$CONN/test"; echo
+date -u +%FT%TZ | tee "$D/t_restored"   # стоп часов RTO
+"$BIN/psql" -X -U postgres -d assist_s14b_drill -Atc "SELECT login FROM app_user ORDER BY id"   # drill.admin есть, drill.after нет
+"$BIN/psql" -X -U postgres -d assist_s14b_drill -Atc "SELECT count(*) FROM run"                # 1000000
+"$SQ" maintenance alerts --api-url "$API"; echo "exit=$?"                                        # exit=0
+```
+
+**Шаг 5. Записать в HANDOFF:**
+
+- RTO = `t_restored − t_disaster`, должно быть ≤ 2 ч;
+- время `pg_dump` и `pg_restore`, размер dump;
+- RPO репетиции = `t_disaster − t_dump`; потерян `drill.after`.
+
+RPO 24 ч держится, только если dump снимается каждые сутки и его сбой
+виден. Если в `deploy/` есть таймер ночного dump, ему нужен тот же
+`OnFailure=`; если таймера нет, RPO держит внешний backup оператора.
+Ревизии, запечатанные после dump, возвращает экспорт в Git
+(`revisions export`, затем `revisions import`), это часть RPO из §10.
+
+### Каждый алерт вручную, один раз (iMac)
+
+**Шаг 6.** Та же сессия после шага 4: api слушает `$API`, база
+`assist_s14b_drill` восстановлена. `A` — один проход алертов:
+
+```sh
+A() { "$SQ" maintenance alerts --api-url "$API"; echo "exit=$?"; }
+A   # три ok, exit=0
+```
+
+**`assist_unavailable`, api остановлен.** `kill -TERM $SERVE; wait $SERVE;
+A` даёт `checks.api=unavailable` и exit=1. Затем `serve; A` — exit=0.
+
+**`assist_unavailable`, `assist` недоступна для CLI.** Кластер не
+останавливать: на нём чужие базы. На порту 5999 ничего не слушает.
+
+```sh
+SQLPLUS_DATABASE_URL='postgresql://assist_app@localhost:5999/assist_s14b_drill' SQLPLUS_READY_TIMEOUT_S=1 "$SQ" maintenance alerts --api-url "$API"; echo "exit=$?"
+```
+
+Ожидается: `api=ok`, `assist=unavailable`, `migrations=unknown`, оба
+run-алерта `unknown`, exit=1. В выводе нет host, порта и user.
+
+**`assist_unavailable`, зависшая проверка revision.**
+
+```sh
+printf 'BEGIN;\nLOCK TABLE alembic_version IN ACCESS EXCLUSIVE MODE;\nSELECT pg_sleep(30);\nCOMMIT;\n' | "$BIN/psql" -X -U postgres -d assist_s14b_drill >/dev/null &
+LOCKER=$!; sleep 2; time A
+wait $LOCKER; A
+```
+
+Первый проход за 6–8 с: `api=not_ready` (проверка api ждёт тот же lock и
+отвечает 503), `assist=unavailable`, `migrations=unknown`, run-алерты
+`unknown`, exit=1. Второй — exit=0.
+
+**`queue_timeout`.** Строка с теми же `status` и `error_class`, что
+оставляет настоящий отказ очереди (её видит тест S13 в API-наборе). Kind
+`ext`, чтобы не нужны были revision и `sql_hash`.
+
+```sh
+"$BIN/psql" -X -U postgres -d assist_s14b_drill -v ON_ERROR_STOP=1 -c "INSERT INTO run (trace_id, user_id, kind, params_hash, budget, status, started_at, deadline_at, finished_at, duration_ms, error_class) SELECT gen_random_uuid(), id, 'ext', repeat('a', 64), '{}'::jsonb, 'failed', now() - interval '1 second', now() + interval '1 day', now(), 1000, 'queue_timeout' FROM app_user WHERE login = 'drill.admin';"
+A   # queue_timeout firing, count=1, exit=1
+"$BIN/psql" -X -U postgres -d assist_s14b_drill -c "DELETE FROM run WHERE error_class = 'queue_timeout' AND finished_at > now() - interval '15 minutes';"
+A   # exit=0
+```
+
+Без DELETE тот же проход через 15 минут тоже даёт exit=0: окно пустеет само.
+
+**`timeout_share`.** Сначала 2 timeout из 12 runs (16,7 %), затем ещё 8
+succeeded: 2 из 20, ровно 10 %.
+
+```sh
+ins() { "$BIN/psql" -X -U postgres -d assist_s14b_drill -v ON_ERROR_STOP=1 -c "INSERT INTO run (trace_id, user_id, kind, params_hash, budget, status, completeness, started_at, deadline_at, finished_at, duration_ms, error_class) SELECT gen_random_uuid(), u.id, 'ext', repeat('a', 64), '{}'::jsonb, CASE WHEN g <= $1 THEN 'failed' ELSE 'succeeded' END, CASE WHEN g <= $1 THEN NULL ELSE 'complete' END, now() - interval '1 second', now() + interval '1 day', now(), 1000, CASE WHEN g <= $1 THEN 'timeout' END FROM generate_series(1, $2) AS g CROSS JOIN (SELECT id FROM app_user WHERE login = 'drill.admin') AS u;"; }
+ins 2 12; A   # timeout_share firing, timeouts=2, runs=12, exit=1
+ins 0 8;  A   # timeouts=2, runs=20: ok, exit=0
+```
+
+### Уборка
+
+**Шаг 7.** После шага 6:
+
+```sh
+kill -TERM $SERVE; wait $SERVE
+"$BIN/psql" -X -U postgres -d postgres -c "DROP DATABASE assist_s14b_drill WITH (FORCE);" -c "DROP DATABASE assist_s14b_drill_lost WITH (FORCE);"
+[ "$STARTED" = 1 ] && "$BIN/pg_ctl" -D "$PGD" -m fast -w stop
+rm -rf "$D"
+```
+
+### Решения владельца
+
+- Алерт `target_unavailable` (`failed/connection` по подключению). В §10
+  его нет; runbook «Цель недоступна» пока опирается на `metrics` и
+  `timeout_share`.
+- Минимальная выборка для `timeout_share`. Сейчас один timeout из одного
+  run — 100 % и `firing`; ночью это может разбудить из-за одного отчёта.
+  Вариант: считать долю от 20 runs.
+- Порог очереди: сейчас `count > 0` за 15 минут. Вариант — N отказов.
+- Повтор уведомлений: таймер раз в 5 минут повторяет `firing`, пока окно
+  не опустеет. Нужен ли повтор или только смена состояния, решает
+  уведомитель.
