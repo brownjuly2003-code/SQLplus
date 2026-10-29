@@ -1,0 +1,13 @@
+# Starts sqlplus-backup.service once a day. Enable with
+# `systemctl enable --now sqlplus-backup.timer`.
+
+[Unit]
+Description=SQLplus pg_dump of assist, daily
+
+[Timer]
+OnCalendar=daily
+# A night missed while the host was off is dumped right after the next boot.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

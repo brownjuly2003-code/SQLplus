@@ -20,7 +20,7 @@
   `location = /api/v1/auth/login` с HTTP 429, журнал с `$uri`, ответ без
   буферизации, `proxy_read_timeout 180s`, тело до 2 МБ в памяти,
   `X-Forwarded-*` задаёт nginx; файлов и своих заголовков нет.
-- [x] `tests/test_s14a_deploy.py` — 30 тестов на системном Python; числа и
+- [x] `tests/test_s14a_deploy.py` — 42 теста на системном Python; числа и
   имена сверяются с исходниками API через `ast`, без `import sqlplus`.
 - [x] `.gitattributes`: `/deploy/** text eol=lf`.
 - [x] Ревью Codex `1c09bc0`: `After=postgresql.service` у трёх юнитов
@@ -30,11 +30,20 @@
   в `DIR/<slug>/<revision id>.json` путём `revisions export`, повторный запуск
   выгружает 0; 18 тестов в `api/tests/test_cli_revisions_export_all_s14a3b.py`;
   `docs/API.md`, `api/README.md`, `docs/specs/operations.md`.
+- [x] `sqlplus-revisions.{service,timer}` (C): раз в сутки export-all в
+  `/var/lib/sqlplus/revisions` и commit в локальный Git-репозиторий, только
+  если что-то изменилось, без push. `sqlplus-backup.{service,timer}`: раз в
+  сутки `pg_dump --format=custom` в `/var/lib/sqlplus/backups`, хранятся 14
+  последних дампов. Тест гоняет шаги git и sh юнитов на машине теста.
 - [x] `.github/workflows/deploy-check.yml`: тот же тест, `nginx -t` с
-  одноразовым сертификатом, `systemd-analyze verify` юнитов.
+  одноразовым сертификатом, `systemd-analyze verify` юнитов; `git` и
+  `postgresql-client` ставятся до тестов.
 - [x] Docs: `api/README.md` (HSTS по `SQLPLUS_PUBLIC_ORIGIN`),
   `docs/SECURITY.md` §5.1 (пример обязательного control),
   `docs/specs/operations.md` (требование и два сценария).
+- [ ] Мутации доработки C (58: юнит revisions, юнит backup, их таймеры,
+  workflow) — не прогнаны: сессия оркестратора закрылась раньше (см.
+  «Прогоны»).
 - [ ] Прогон `deploy-check` — оркестратор, `ci_local.py --runner linux`.
 - [ ] `docs/DEPLOY.md` — S14a4, по раскладке ниже.
 
@@ -51,7 +60,10 @@
 | сборка web | `/opt/sqlplus/web/dist` (`npm ci`, `npm run build` в `web/`) |
 | пользователь | системный `sqlplus` с группой `sqlplus`, shell `/usr/sbin/nologin`, home `/nonexistent` |
 | настройки | `/etc/sqlplus/sqlplus.env` из примера, 0640 root:sqlplus; каталог `/etc/sqlplus` 0750 root:sqlplus |
-| юниты | `/etc/systemd/system/`: `sqlplus.service`, `sqlplus-reap.{service,timer}`, `sqlplus-purge.{service,timer}` |
+| юниты | `/etc/systemd/system/`: `sqlplus.service`, `sqlplus-reap.{service,timer}`, `sqlplus-purge.{service,timer}`, `sqlplus-revisions.{service,timer}`, `sqlplus-backup.{service,timer}` |
+| пакеты сервера | `git`; `postgresql-client` (`/usr/bin/pg_dump`), major не ниже сервера `assist` |
+| ревизии в Git | `/var/lib/sqlplus/revisions` (`StateDirectory=`, 0700 `sqlplus`; `/var/lib/sqlplus` — root 0755): локальный репозиторий, ветка `main`, `<slug>/<revision id>.json` |
+| дампы `assist` | `/var/lib/sqlplus/backups/assist-<UTC>Z.dump`, 0600 `sqlplus`, 14 последних (`StateDirectory=`, 0700) |
 | процесс | `127.0.0.1:8000`; журнал — journald |
 | nginx | `/etc/nginx/conf.d/sqlplus.conf`; `/etc/nginx/sites-enabled/default` удалён |
 | TLS | `/etc/ssl/sqlplus/fullchain.pem`, ключ `/etc/ssl/sqlplus/privkey.pem` |
@@ -168,6 +180,67 @@
   проход раньше кластера. Первый вариант порядка не задавал, и догон мог
   упасть, пока база стартует (ревью Codex).
 
+### Таймеры revisions и backup
+
+- Как maintenance: `Type=oneshot`, тот же пользователь, env-файл и
+  hardening, `After=network-online.target postgresql.service` только
+  порядком, `TimeoutStartSec=1h`, без `[Install]` и `Restart`; таймеры
+  `OnCalendar=daily`, `Persistent=true`. Несколько `ExecStart=` у oneshot
+  идут по очереди, первый сбой останавливает юнит.
+- Каждый пишет только в свой `StateDirectory=` (`sqlplus/revisions`,
+  `sqlplus/backups`) и в нём работает (`WorkingDirectory=`): systemd создаёт
+  каталог до старта для `sqlplus` с `StateDirectoryMode=0700` и открывает
+  его на запись под `ProtectSystem=strict`; `/var/lib/sqlplus` — root 0755.
+  Тест hardening пускает `StateDirectory` только этим двум юнитам.
+- `UnsetEnvironment=`: у revisions — всё, кроме обязательных
+  `SQLPLUS_DATABASE_URL` и `SQLPLUS_SECRET_KEY` (CLI проверяет их при старте)
+  и `SQLPLUS_READY_TIMEOUT_S` (connect timeout `_connect`); у backup — всё,
+  кроме URL: ключа в окружении `pg_dump` нет. Семейство
+  `SQLPLUS_TARGET_PASSWORD_<NAME>` по имени не снять — оно остаётся в
+  окружении git и `pg_dump`, которые его не читают.
+- revisions, четыре шага: `git -c init.defaultBranch=main init --quiet`
+  (повтор не трогает существующий репозиторий); `sqlplus revisions export-all
+  --output-dir /var/lib/sqlplus/revisions`; `git add --all -- .
+  ":(exclude)*/.*.tmp"` — временный файл оборванной записи
+  (`.<имя>.<random>.tmp` из `mkstemp` в `_write_revision_file`, шаблон тест
+  берёт из `cli.py`) в индекс не попадает; `sh -c 'git diff --cached --quiet
+  || git … commit'` — commit только при изменениях, пустых нет.
+- Автор — `-c user.name=SQLplus -c user.email=sqlplus@localhost` в самой
+  команде: home у `sqlplus` — `/nonexistent`. `GIT_CONFIG_NOSYSTEM=1` и
+  `GIT_CONFIG_GLOBAL=/dev/null`: системный и пользовательский config git
+  (хуки, подпись, `core.*`) не действуют. safe.directory не нужен:
+  репозиторий принадлежит `sqlplus`, git работает от него же. root получит
+  «dubious ownership» — смотреть репозиторий как `sudo -u sqlplus git -C
+  /var/lib/sqlplus/revisions log`.
+- `-c gc.autoDetach=false`: commit запускает авто-gc, отсоединённый
+  процесс systemd убил бы с концом oneshot; так gc идёт внутри юнита.
+- Push, remote и credentials — оператора: тест запрещает `push`, `fetch`,
+  `pull`, `remote`, `clone`, `submodule` в командах юнита.
+- backup: `pg_dump --no-password --format=custom --file=.assist.dump.partial
+  --dbname=${SQLPLUS_DATABASE_URL}`. `${…}` в скобках systemd подставляет
+  одним аргументом при любом содержимом, `$NAME` без скобок делит по
+  пробелам — тест его запрещает. `--no-password` — отказ вместо ожидания
+  пароля. Пароля в URL нет (peer или `PGPASSFILE`, как в env-примере):
+  командную строку видит любой пользователь хоста. custom — сжатый формат
+  для `pg_restore` с выбором объектов и `--jobs`.
+- Имя получает только полный дамп: `mv -- .assist.dump.partial
+  "assist-$(date -u +%Y%m%dT%H%M%SZ).dump"` (в юните `$$` и `%%` —
+  экранирование systemd). Оборванный дамп остаётся `.partial`, следующая
+  ночь его перезапишет. 0600 — от `UMask=0077`.
+- Хранятся 14 последних по имени: `set -- assist-*Z.dump; while [ "$#" -gt
+  14 ]; do rm -- "$1"; shift; done` — glob отсортирован, UTC-имена идут по
+  времени. Не по возрасту: остановившийся backup не удалит последний
+  хороший дамп. Файлы под другим именем (ручной дамп, `.partial`) ротация не
+  трогает. Тест выполняет переименование и ротацию в `sh` этой машины с
+  TZ на 14 ч впереди UTC.
+- RPO 24 ч (`plan.md` S14b) — при ежедневном успехе; копия дампов вне хоста
+  и ключ отдельно от них — оператор (DEPLOY.md).
+- `git` и `postgresql-client` — пакеты сервера: `systemd-analyze verify`
+  ищет `/usr/bin/git`, `/usr/bin/pg_dump` и `/bin/sh` на диске, поэтому
+  `deploy-check.yml` ставит их до тестов. Тест сверяет набор запускаемых
+  юнитами бинарников с этим списком; шаги с git и sh вне CI без этих
+  инструментов пропускаются, в CI (`CI` задан) — падают.
+
 ### nginx
 
 - http-include в `conf.d`. `sites-enabled/default` удаляется: он
@@ -229,9 +302,11 @@
   `timeout-minutes: 15`, `runs-on: ubuntu-24.04`, `shell: bash` (`-o
   pipefail` для `| tee`).
 - Шаги: проверка Ubuntu 24.04 (на macOS-хосте ci_local без `--runner linux`
-  шаг падает с подсказкой, а не проходит пустым), тест, установка `nginx`,
-  `openssl`, `systemd` без запуска сервисов (`policy-rc.d` → 101), `nginx -t`
-  с одноразовым EC-сертификатом на путях примера, `systemd-analyze verify
+  шаг падает с подсказкой, а не проходит пустым), установка `nginx`,
+  `openssl`, `systemd`, `git`, `postgresql-client` без запуска сервисов
+  (`policy-rc.d` → 101) — раньше теста, он гоняет шаги git и sh юнитов;
+  тест, `nginx -t` с одноразовым EC-сертификатом на путях примера,
+  `systemd-analyze verify
   --man=no --recursive-errors=no` с пользователем `sqlplus`, заглушкой
   `ExecStart` и env-файлом на местах раскладки. Красный шаг — по коду выхода
   и по `[warn]`…`[emerg]` в выводе `nginx -t` или имени юнита в выводе
@@ -351,6 +426,13 @@
 все мутации сам. Список переименован; скрипт теперь сначала гоняет чистый
 код и без зелёного baseline мутации не запускает.
 
+Доработка C: таблицы нет. 58 мутаций подготовлены — юнит revisions (28:
+шаги git, commit только при изменении, исключение временных файлов,
+`StateDirectory`, unset, порядок, hardening), юнит backup (22: флаги
+`pg_dump`, один аргумент URL, имя по UTC, 14 последних, unset), таймеры
+(5), workflow (3: пакеты и порядок установки) — и не прогнаны: общий прогон
+остановлен в конце сессии раньше, чем до них дошла очередь.
+
 ## Прогоны
 
 - Windows, системный Python 3.13.7, pytest 9.1.1. RED (тест до `deploy/` и
@@ -380,12 +462,29 @@
   прогон файла шёл от 7 до 289 с (таймингов в тестах нет). Итог вместе с
   одиночным экспортом (`tests/test_cli_revision_git_s4b.py`, общий upsert) —
   20 passed за 27,64 с.
+- Доработка C (Windows, те же Python и pytest; git и sh — Git for Windows):
+  новые тесты на юнитах и workflow `370da0c` — RED, 15 failed и 27 passed за
+  6,39 с; с двумя таймерами — 42 passed за 3,79 с. Прогон мутаций (216: 158
+  прежних, 58 новых) остановлен в конце сессии на N40, через 32 мин: в
+  выводе 80 прежних (S11–S32, A1–A18, N1–N40), все убиты своими тестами;
+  с N21 в процессе прогона падали и
+  два теста с подпроцессами git и sh (машину грузили другие сессии; причина
+  не выяснена, после остановки оба зелёные). Итог после остановки:
+  `python -m pytest -q tests/test_s14a_deploy.py tests/test_specs_coverage.py
+  tests/test_api_index.py` — 59 passed за 63,52 с (та же нагрузка); ruff
+  0.15.22 format и check — чисто; secret scan `--allowlist` — PASS,
+  files=561, allowlisted=9 (девятая — sentinel URL теста export-all, то же
+  значение, что уже в allowlist); `ci_local.py --list` — `deploy-check/examples`
+  8 шагов, установка пакетов до тестов.
 
 ## Открыто
 
+- Мутации доработки C (58) и их таблица в «Мутации»: на ветке их нет.
 - Прогон `deploy-check`: `ci_local.py --repo D:/SQLplus --runner linux`.
   Только он подтверждает `nginx -t` nginx 1.24 из Ubuntu 24.04 на примере и
-  `systemd-analyze verify` systemd 255 без предупреждений по пяти юнитам.
+  `systemd-analyze verify` systemd 255 без предупреждений по девяти файлам
+  юнитов (с `/usr/bin/git` и `/usr/bin/pg_dump` из пакетов Ubuntu), а шаги
+  git и sh юнитов — с git 2.43 и dash.
 - Только реальный хост (M-INSTALL, S14a5): старт под hardening — вход
   (argon2), run к цели по TLS, экспорт; `systemctl stop` при активном run за
   ≤ 35 с, если отмена укладывается (предел юнита — 60 с); `systemctl
@@ -394,7 +493,10 @@
   purge; седьмой быстрый вход — 429, строка access log
   без query; `SQLPLUS_TARGET_SSLROOTCERT=system` с OpenSSL из
   `psycopg[binary]` на хранилище Ubuntu; HSTS в браузере по TLS;
-  `systemd-run -p EnvironmentFile=` для CLI.
+  `systemd-run -p EnvironmentFile=` для CLI; первые запуски revisions и
+  backup — `StateDirectory`, `git init` и commit под hardening, `pg_dump` от
+  `sqlplus` через socket и peer, `pg_restore --list` дампа; какой `pg_dump`
+  выберет `/usr/bin/pg_dump` (pg_wrapper) для удалённого `assist` 17 или 18.
 - `docs/DEPLOY.md` (S14a4) по раскладке: Python 3.13 вне `/home` и `/root`;
   `useradd --system --user-group --no-create-home --home-dir /nonexistent
   --shell /usr/sbin/nologin sqlplus`; права `/etc/sqlplus`; ключ и его копия
@@ -405,6 +507,16 @@
   сертификат и ключ (0600 root) по путям примера; одно имя в `server_name` и
   `SQLPLUS_PUBLIC_ORIGIN`; рестарт после пересборки web и `uv sync`;
   `secrets rotate` при остановленном сервисе.
+- Там же о revisions и backup: пакеты `git` и `postgresql-client` (major
+  `pg_dump` не ниже сервера `assist`; для 17 и 18 — клиент из PGDG);
+  `enable --now` ещё двух таймеров; репозиторий ревизий смотреть и пушить
+  как `sudo -u sqlplus git -C /var/lib/sqlplus/revisions …`, remote и его
+  credentials — оператора, юнит не пушит; дампы
+  `/var/lib/sqlplus/backups/assist-<UTC>Z.dump` копировать вне хоста, ключ
+  хранить отдельно от них; восстановление — `pg_restore` в пустую базу;
+  ручной дамп в этот каталог — не под именем `assist-*Z.dump`, иначе он
+  войдёт в 14; URL `assist` без пароля; большой `assist` — drop-in с
+  `TimeoutStartSec=` больше часа.
 - Там же ограничения примера: за балансировщиком — `set_real_ip_from` и
   `real_ip_header`, иначе лимит ляжет на адрес балансировщика; офис за NAT
   делит 10 входов в минуту; IPv6 — после ключа зоны по /64; адрес клиента в
@@ -423,5 +535,12 @@
   пропускает; на Linux это обычные каталоги, export-all на Windows с ними не
   проверялся.
 - Полный набор API-тестов с командой — на iMac (оркестратор).
+- reap и purge снимают только `SQLPLUS_WEB_ROOT` и
+  `SQLPLUS_TARGET_SSLROOTCERT`, revisions — ещё origin и версию ключа;
+  выровнять maintenance — отдельное решение, в доработку не входило.
+- export-all ничего не расшифровывает, но `load_settings` требует
+  `SQLPLUS_SECRET_KEY` у любой команды CLI, поэтому ключ остаётся в
+  окружении revisions. Убрать его — правка `load_settings` под команды без
+  секретов.
 - Находки выше — оркестратору: запись `session.ip`/`user_agent` или правка
   ARCHITECTURE.md; текст UI для 429.

@@ -1,0 +1,63 @@
+# Nightly dump of assist (plan.md S14b, RPO 24 h): `pg_dump --format=custom`
+# into /var/lib/sqlplus/backups, then only the newest 14 dumps are kept.
+# Started daily by sqlplus-backup.timer. A dump carries the connection secrets
+# encrypted with the master key but not the key: back the key up apart
+# (docs/DEPLOY.md).
+
+[Unit]
+Description=SQLplus nightly pg_dump of assist
+Wants=network-online.target
+# Ordering only (assist may be remote): with a local PostgreSQL the catch-up
+# dump of the Persistent= timer at boot waits for the cluster, and a host
+# shutdown stops a dump before the cluster.
+After=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+User=sqlplus
+Group=sqlplus
+EnvironmentFile=/etc/sqlplus/sqlplus.env
+# pg_dump reads none of the settings: only the database URL is passed on, and
+# the master key stays out of the dump's environment.
+UnsetEnvironment=SQLPLUS_SECRET_KEY SQLPLUS_SECRET_KEY_VERSION SQLPLUS_PUBLIC_ORIGIN SQLPLUS_READY_TIMEOUT_S SQLPLUS_TARGET_SSLROOTCERT SQLPLUS_WEB_ROOT
+StateDirectory=sqlplus/backups
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/sqlplus/backups
+# ${SQLPLUS_DATABASE_URL} in braces is one argument, whatever it holds. It
+# must carry no password (peer authentication, or PGPASSFILE in the env
+# file): every local user can read a command line. --no-password: fail
+# rather than wait for a prompt. The dump gets its name only when complete;
+# the umask makes it 0600.
+ExecStart=/usr/bin/pg_dump --no-password --format=custom --file=.assist.dump.partial --dbname=${SQLPLUS_DATABASE_URL}
+ExecStart=/bin/sh -c 'mv -- .assist.dump.partial "assist-$$(date -u +%%Y%%m%%dT%%H%%M%%SZ).dump"'
+# Keep the newest 14 complete dumps (their UTC names sort by time); never
+# delete by age, so a backup that stopped keeps its last good dumps.
+ExecStart=/bin/sh -c 'set -- assist-*Z.dump; while [ "$$#" -gt 14 ]; do rm -- "$$1"; shift; done'
+TimeoutStartSec=1h
+
+# Hardening as in sqlplus.service (s14a-deploy.md); the state directory is
+# the one writable path.
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077

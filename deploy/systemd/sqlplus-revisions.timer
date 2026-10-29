@@ -1,0 +1,13 @@
+# Starts sqlplus-revisions.service once a day. Enable with
+# `systemctl enable --now sqlplus-revisions.timer`.
+
+[Unit]
+Description=SQLplus revisions export, daily
+
+[Timer]
+OnCalendar=daily
+# A day missed while the host was off is exported right after the next boot.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

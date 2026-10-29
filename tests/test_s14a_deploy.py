@@ -9,13 +9,18 @@ deployment does. `nginx -t` and `systemd-analyze verify` run in
 from __future__ import annotations
 
 import ast
+import fnmatch
 import importlib.util
 import json
 import operator
+import os
 import re
 import shlex
+import shutil
+import subprocess
 from dataclasses import dataclass
-from pathlib import Path
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -36,9 +41,24 @@ SERVICE_USER = "sqlplus"
 CERT = "/etc/ssl/sqlplus/fullchain.pem"
 CERT_KEY = "/etc/ssl/sqlplus/privkey.pem"
 
-SERVICES = ("sqlplus.service", "sqlplus-reap.service", "sqlplus-purge.service")
-TIMERS = ("sqlplus-reap.timer", "sqlplus-purge.timer")
+MAINTENANCE = ("sqlplus-reap.service", "sqlplus-purge.service")
+# The units that keep files, each in its own state directory.
+STATE_ROOT = "/var/lib"
+STATE = {
+    "sqlplus-revisions.service": "sqlplus/revisions",
+    "sqlplus-backup.service": "sqlplus/backups",
+}
+SERVICES = ("sqlplus.service", *MAINTENANCE, *STATE)
+TIMERS = tuple(name.replace(".service", ".timer") for name in SERVICES[1:])
 REAP_PERIOD_S = 5 * 60
+KEEP_DUMPS = 14
+# Every binary a unit starts but sqlplus, with its Ubuntu package (None: the
+# base system): systemd-analyze verify looks for each on disk.
+TOOLS = {
+    "/usr/bin/git": "git",
+    "/usr/bin/pg_dump": "postgresql-client",
+    "/bin/sh": None,
+}
 # The cap of `sqlplus serve` over the longest stop the code allows: room for
 # what no timeout bounds (event loop teardown, executor threads, exit).
 STOP_MARGIN_S = 16
@@ -77,7 +97,8 @@ HARDENING = {
     "UMask": "0077",
     "LimitCORE": "0",
 }
-# The process writes no file: nothing may open a writable path for it.
+# Only the units of STATE write, each into its state directory: nothing else
+# may open a writable path.
 WRITABLE = {
     "ReadWritePaths",
     "ReadWriteDirectories",
@@ -447,6 +468,69 @@ def _purge_defaults() -> dict[str, str]:
     return defaults
 
 
+def _cli_commands() -> set[tuple]:
+    """The (command, subcommand) keys of `_COMMANDS` in cli.py."""
+    table = _assignments(_tree("cli.py"))["_COMMANDS"]
+    assert isinstance(table, ast.Dict)
+    return {
+        tuple(_value(item, {}) for item in key.elts)
+        for key in table.keys
+        if isinstance(key, ast.Tuple)
+    }
+
+
+def _subcommand_options(name: str) -> dict[str, dict[str, object]]:
+    """The options cli.py gives one subcommand parser, with their keywords."""
+    tree = _tree("cli.py")
+    parsers = [
+        node.targets[0].id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and isinstance(node.targets[0], ast.Name)
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Attribute)
+        and node.value.func.attr == "add_parser"
+        and node.value.args
+        and _value(node.value.args[0], {}) == name
+    ]
+    assert len(parsers) == 1, name
+    return {
+        str(_value(node.args[0], {})): {
+            key: _value(value, {}) for key, value in _keywords(node).items()
+        }
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "add_argument"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == parsers[0]
+    }
+
+
+def _temporary_name(file_name: str) -> str:
+    """The temporary sibling `_write_revision_file` writes first (mkstemp)."""
+    calls = [
+        node
+        for node in ast.walk(_function(_tree("cli.py"), "_write_revision_file"))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "mkstemp"
+    ]
+    assert len(calls) == 1
+    keywords = _keywords(calls[0])
+    # Beside the file, so in its slug directory, named after it.
+    assert ast.unparse(keywords["dir"]) == "path.parent"
+    prefix = keywords["prefix"]
+    assert isinstance(prefix, ast.JoinedStr)
+    fields = [part for part in prefix.values if isinstance(part, ast.FormattedValue)]
+    assert [ast.unparse(part.value) for part in fields] == ["path.name"]
+    parts = [
+        str(part.value) if isinstance(part, ast.Constant) else file_name
+        for part in prefix.values
+    ]
+    return "".join(parts) + "k3j4h5g6" + str(_value(keywords["suffix"], {}))
+
+
 # --- sqlplus.env.example ----------------------------------------------------
 
 _ENV_ASSIGNMENT = re.compile(r"(?P<key>[A-Za-z_][A-Za-z0-9_]*)=(?P<value>.*)")
@@ -561,7 +645,7 @@ def test_deploy_files_pass_the_secret_scan() -> None:
     scan = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(scan)
     files = [path for path in DEPLOY.rglob("*") if path.is_file()] + [WORKFLOW]
-    assert len(files) == 8
+    assert len(files) == 12
     for path in files:
         relative = path.relative_to(ROOT).as_posix()
         assert not scan.secret_file(relative), relative
@@ -635,6 +719,59 @@ def _keys(unit: dict, section: str) -> set[str]:
     return {name for name, _ in unit.get(section, [])}
 
 
+def _all(unit: dict, section: str, key: str) -> list[str]:
+    return [value for name, value in unit.get(section, []) if name == key]
+
+
+_BRACED = re.compile(r"\$\{[A-Z_][A-Z0-9_]*\}")
+
+
+def _commands(name: str) -> list[list[str]]:
+    """The ExecStart lines of a unit as systemd runs them, `%%` and `$$` undone."""
+    commands = []
+    for line in _all(_unit(name), "Service", "ExecStart"):
+        # A lone % is a specifier and a backslash an escape; none is meant.
+        assert "\\" not in line and "%" not in line.replace("%%", ""), name
+        words = shlex.split(line.replace("%%", "%"))
+        for word in words:
+            # $NAME outside braces is split at whitespace: only ${NAME} or $$.
+            assert "$" not in _BRACED.sub("", word.replace("$$", "")), word
+        commands.append([word.replace("$$", "$") for word in words])
+    return commands
+
+
+def _unit_environment(name: str) -> dict[str, str]:
+    items = [
+        item.partition("=")
+        for line in _all(_unit(name), "Service", "Environment")
+        for item in shlex.split(line)
+    ]
+    return {key: value for key, _, value in items}
+
+
+def _local(argv: list[str]) -> list[str]:
+    """A unit command on this machine: the same tool, found on PATH."""
+    tool = shutil.which(PurePosixPath(argv[0]).name)
+    assert tool is not None, argv[0]
+    return [tool, *argv[1:]]
+
+
+def _needs(*tools: str) -> pytest.MarkDecorator:
+    """Skip without the tools, but not in CI: deploy-check.yml installs them."""
+    missing = [tool for tool in tools if shutil.which(tool) is None]
+    return pytest.mark.skipif(
+        bool(missing) and not os.environ.get("CI"), reason=f"needs {missing}"
+    )
+
+
+def _run(argv: list[str], cwd: Path, env: dict[str, str]) -> str:
+    done = subprocess.run(
+        argv, cwd=cwd, env=env, capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, (argv, done.stdout, done.stderr)
+    return done.stdout
+
+
 def _span_s(value: str) -> int:
     """A systemd time span in s, min or h; a bare number is seconds."""
     match = re.fullmatch(r"([0-9]+)(s|min|h)?", value)
@@ -651,7 +788,7 @@ def _serve_address() -> tuple[str, str]:
     return options["--host"], options["--port"]
 
 
-def test_unit_directory_holds_the_three_services_and_two_timers() -> None:
+def test_unit_directory_holds_the_services_and_their_timers() -> None:
     assert sorted(path.name for path in UNITS.iterdir()) == sorted(SERVICES + TIMERS)
 
 
@@ -732,10 +869,19 @@ def test_services_share_user_env_file_and_hardening(name: str) -> None:
     }
     for key, value in shared.items():
         assert _get(unit, "Service", key) == value, f"{name}: {key}"
-    assert not _keys(unit, "Service") & WRITABLE, name
+    writable = _keys(unit, "Service") & WRITABLE
+    if name not in STATE:
+        assert not writable, name
+        return
+    # Created for the user on start, writable under ProtectSystem=strict,
+    # closed to every other user.
+    assert writable == {"StateDirectory"}, name
+    assert _get(unit, "Service", "StateDirectory") == STATE[name]
+    assert _get(unit, "Service", "StateDirectoryMode") == "0700"
+    assert _get(unit, "Service", "WorkingDirectory") == f"{STATE_ROOT}/{STATE[name]}"
 
 
-@pytest.mark.parametrize("name", SERVICES[1:])
+@pytest.mark.parametrize("name", MAINTENANCE)
 def test_maintenance_units_need_neither_web_build_nor_target_ca(name: str) -> None:
     unit = _unit(name)
     names = _config()["names"]
@@ -775,6 +921,169 @@ def test_timers_run_reap_every_5_minutes_and_purge_daily_with_catch_up() -> None
         assert _get(unit, "Install", "WantedBy") == "timers.target", name
         assert "Unit" not in _keys(unit, "Timer"), name
         assert (UNITS / name.replace(".timer", ".service")).is_file(), name
+
+
+@pytest.mark.parametrize("name", [name.replace(".service", ".timer") for name in STATE])
+def test_timers_export_revisions_and_dump_assist_daily_with_catch_up(name: str) -> None:
+    unit = _unit(name)
+    assert _get(unit, "Timer", "OnCalendar") == "daily"
+    # A day the host was off is caught up at the next boot: RPO 24 h.
+    assert _get(unit, "Timer", "Persistent") == "true"
+    assert _get(unit, "Install", "WantedBy") == "timers.target"
+    assert "Unit" not in _keys(unit, "Timer")
+    assert (UNITS / name.replace(".timer", ".service")).is_file()
+
+
+def test_revisions_and_backup_units_unset_what_they_do_not_use() -> None:
+    config = _config()
+    names = config["names"]
+    revisions = _unit("sqlplus-revisions.service")
+    # The CLI loads its settings: the required ones and its connect timeout
+    # stay, nothing else.
+    assert set(_get(revisions, "Service", "UnsetEnvironment").split()) == (
+        config["variables"] - config["required"] - {names["READY_TIMEOUT_VAR"]}
+    )
+    backup = _unit("sqlplus-backup.service")
+    # pg_dump gets the database URL and no other setting, the key least of all.
+    assert set(_get(backup, "Service", "UnsetEnvironment").split()) == (
+        config["variables"] - {names["DATABASE_URL_VAR"]}
+    )
+    for name in STATE:
+        unit = _unit(name)
+        assert _get(unit, "Service", "Type") == "oneshot", name
+        # Started by its timer only, never restarted in between.
+        assert "Install" not in unit, name
+        assert "Restart" not in _keys(unit, "Service"), name
+        assert _span_s(_get(unit, "Service", "TimeoutStartSec")) > 0, name
+
+
+def test_revisions_unit_exports_into_its_repository_and_never_pushes() -> None:
+    name = "sqlplus-revisions.service"
+    directory = f"{STATE_ROOT}/{STATE[name]}"
+    init, export, add, commit = _commands(name)
+    # git init keeps an existing repository; the branch name is fixed.
+    assert init == ["/usr/bin/git", "-c", "init.defaultBranch=main", "init", "--quiet"]
+    # The command and its one option as cli.py defines them.
+    assert ("revisions", "export-all") in _cli_commands()
+    assert _subcommand_options("export-all") == {
+        "--output-dir": {"dest": "output_dir", "required": True}
+    }
+    assert export == [SQLPLUS, "revisions", "export-all", "--output-dir", directory]
+    # Everything the export wrote, never the temporary file of a cut write.
+    assert add[:5] == ["/usr/bin/git", "add", "--all", "--", "."]
+    assert len(add) == 6
+    magic, _, pattern = add[5].partition(")")
+    assert magic == ":(exclude"
+    assert fnmatch.fnmatchcase(f"Orders-2/{_temporary_name('7.json')}", pattern)
+    assert not fnmatch.fnmatchcase("Orders-2/7.json", pattern)
+    assert commit[:2] == ["/bin/sh", "-c"] and len(commit) == 3
+    assert commit[2].startswith("git diff --cached --quiet || git ")
+    # Garbage collection in the foreground: nothing outlives the oneshot.
+    assert " -c gc.autoDetach=false commit " in commit[2]
+    # No remote: a push and its credentials are the operator's.
+    words = {part for argv in _commands(name) for word in argv for part in word.split()}
+    assert not words & {"push", "fetch", "pull", "remote", "clone", "submodule"}
+    # Owned by sqlplus, so no safe.directory; no host or user git config.
+    assert _unit_environment(name) == {
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+    }
+
+
+@_needs("git", "sh")
+def test_revisions_unit_commits_each_change_once_and_no_temporary_file(
+    tmp_path: Path,
+) -> None:
+    name = "sqlplus-revisions.service"
+    # The unit's git steps on this machine; the files below are the export.
+    steps = [_local(argv) for argv in _commands(name) if argv[0] != SQLPLUS]
+    env = {key: value for key, value in os.environ.items() if key[:4] != "GIT_"}
+    env.update(_unit_environment(name), HOME=str(tmp_path / "nonexistent"))
+    repository = tmp_path / "revisions"
+    repository.mkdir()
+    git = _local(["git"])
+
+    def run_unit() -> int:
+        for argv in steps:
+            _run(argv, repository, env)
+        return int(_run([*git, "rev-list", "--all", "--count"], repository, env))
+
+    # Nothing exported yet: no commit, and no failure either.
+    assert run_unit() == 0
+    for path, body in (("sales_daily/1.json", b"1"), ("Orders-2/2.json", b"2")):
+        (repository / path).parent.mkdir(exist_ok=True)
+        (repository / path).write_bytes(body)
+    stale = f"sales_daily/{_temporary_name('3.json')}"
+    (repository / stale).write_bytes(b"{")
+    assert run_unit() == 1
+    assert _run([*git, "ls-files"], repository, env).split() == [
+        "Orders-2/2.json",
+        "sales_daily/1.json",
+    ]
+    last = _run([*git, "log", "-1", "--format=%an <%ae>|%s"], repository, env)
+    assert last == "SQLplus <sqlplus@localhost>|Export sealed revisions\n"
+    head = _run([*git, "symbolic-ref", "HEAD"], repository, env)
+    assert head == "refs/heads/main\n"
+    # Nothing new: no empty commit.
+    assert run_unit() == 1
+    (repository / "sales_daily" / "3.json").write_bytes(b"3")
+    assert run_unit() == 2
+    status = _run([*git, "status", "--porcelain"], repository, env)
+    assert status == f"?? {stale}\n"
+
+
+def test_backup_unit_dumps_assist_in_custom_format_into_its_directory() -> None:
+    names = _config()["names"]
+    dump, rename, keep = _commands("sqlplus-backup.service")
+    # The URL in braces is one argument whatever it holds; no prompt.
+    assert dump == [
+        "/usr/bin/pg_dump",
+        "--no-password",
+        "--format=custom",
+        "--file=.assist.dump.partial",
+        f"--dbname=${{{names['DATABASE_URL_VAR']}}}",
+    ]
+    for argv in (rename, keep):
+        assert argv[:2] == ["/bin/sh", "-c"] and len(argv) == 3
+    # Only a dump pg_dump completed gets a name the rotation counts.
+    assert rename[2].startswith("mv -- .assist.dump.partial ")
+    assert f'[ "$#" -gt {KEEP_DUMPS} ]' in keep[2]
+
+
+@_needs("sh")
+def test_backup_unit_names_a_complete_dump_by_utc_time_and_keeps_the_newest_14(
+    tmp_path: Path,
+) -> None:
+    dump, rename, keep = _commands("sqlplus-backup.service")
+    partial = next(word for word in dump if word.startswith("--file="))
+    partial = partial.removeprefix("--file=")
+    old = [f"assist-202609{day:02d}T013000Z.dump" for day in range(1, 17)]
+    others = ["assist-manual.dump", "assist-20260917T013000Z.dump.partial", "notes"]
+    for name in old + others:
+        (tmp_path / name).write_bytes(b"old")
+    (tmp_path / partial).write_bytes(b"new")
+    # Local time 14 h ahead of UTC: the name must not follow it.
+    env = {**os.environ, "TZ": "XXX-14"}
+    before = datetime.now(UTC).replace(microsecond=0)
+    for argv in (rename, keep):
+        _run(_local(argv), tmp_path, env)
+    after = datetime.now(UTC)
+    dumps = sorted(path.name for path in tmp_path.glob("assist-*Z.dump"))
+    new = sorted(set(dumps) - set(old))
+    assert len(new) == 1 and (tmp_path / new[0]).read_bytes() == b"new"
+    stamp = datetime.strptime(new[0], "assist-%Y%m%dT%H%M%SZ.dump")
+    assert before <= stamp.replace(tzinfo=UTC) <= after
+    # The newest 14 by name: the three oldest went, nothing else did.
+    assert dumps == sorted([*old, *new])[-KEEP_DUMPS:]
+    assert not (tmp_path / partial).exists()
+    assert all((tmp_path / name).read_bytes() == b"old" for name in others)
+    # Below the bound nothing goes: a backup that stopped keeps its dumps.
+    few = tmp_path / "few"
+    few.mkdir()
+    for name in old[:3]:
+        (few / name).write_bytes(b"old")
+    _run(_local(keep), few, env)
+    assert sorted(path.name for path in few.iterdir()) == old[:3]
 
 
 # --- nginx ------------------------------------------------------------------
@@ -1069,3 +1378,19 @@ def test_workflow_runs_the_checks_on_ubuntu_with_pinned_actions() -> None:
         assert any(line.startswith(command) for line in lines), command
     for option in (f"-keyout {CERT_KEY}", f"-out {CERT}"):
         assert option in text, option
+    # One apt run, before the tests: it brings every tool a unit starts, which
+    # verify looks for and the tests run.
+    installs = [
+        number
+        for number, line in enumerate(lines)
+        if line.startswith("sudo env DEBIAN_FRONTEND=noninteractive apt-get install ")
+    ]
+    assert len(installs) == 1
+    packages = set(lines[installs[0]].split())
+    assert {package for package in TOOLS.values() if package} <= packages
+    assert installs[0] < lines.index("python -m pytest -q tests/test_s14a_deploy.py")
+
+
+def test_units_start_sqlplus_and_the_installed_tools_only() -> None:
+    started = {argv[0] for name in SERVICES for argv in _commands(name)}
+    assert started == {SQLPLUS, *TOOLS}

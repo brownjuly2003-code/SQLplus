@@ -42,16 +42,18 @@ jobs:
             echo "::error::deploy-check needs Ubuntu 24.04, found '${os:-unknown}' (ci_local.py: --runner linux)"
             exit 1
           fi
-      - name: Install test runner
-        run: python -m pip install --disable-pip-version-check pytest==9.1.1
-      - name: Test the examples against the API sources
-        run: python -m pytest -q tests/test_s14a_deploy.py
-      - name: Install nginx and systemd without starting a service
+      # Before the tests: they run the git and sh steps of the units, and
+      # systemd-analyze verify looks for every binary a unit starts.
+      - name: Install nginx, systemd, git and pg_dump without starting a service
         run: |
           printf '#!/bin/sh\nexit 101\n' | sudo tee /usr/sbin/policy-rc.d > /dev/null
           sudo chmod 0755 /usr/sbin/policy-rc.d
           sudo apt-get update -q
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends nginx openssl systemd
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends nginx openssl systemd git postgresql-client
+      - name: Install test runner
+        run: python -m pip install --disable-pip-version-check pytest==9.1.1
+      - name: Test the examples against the API sources
+        run: python -m pytest -q tests/test_s14a_deploy.py
       - name: nginx -t on the example with a throwaway certificate
         run: |
           sudo rm -f /etc/nginx/sites-enabled/default

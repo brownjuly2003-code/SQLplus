@@ -1,0 +1,63 @@
+# Git export of the sealed revisions (plan.md S14a): `sqlplus revisions
+# export-all` writes the new ones into a local Git repository, which gets a
+# commit only when something changed. Started daily by sqlplus-revisions.timer.
+# No push: a remote and its credentials are the operator's (docs/DEPLOY.md).
+
+[Unit]
+Description=SQLplus revisions export into a local Git repository
+Wants=network-online.target
+# Ordering only (assist may be remote), as for the maintenance units: at boot
+# the catch-up pass waits for a local cluster, at shutdown it stops first.
+After=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+User=sqlplus
+Group=sqlplus
+EnvironmentFile=/etc/sqlplus/sqlplus.env
+# The CLI loads its settings, so the required ones and the connect timeout
+# stay; the export needs no web build, target CA, origin or key version.
+UnsetEnvironment=SQLPLUS_WEB_ROOT SQLPLUS_TARGET_SSLROOTCERT SQLPLUS_PUBLIC_ORIGIN SQLPLUS_SECRET_KEY_VERSION
+# The repository is its work tree, owned by sqlplus, so git needs no
+# safe.directory; no system or user git configuration applies.
+StateDirectory=sqlplus/revisions
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/sqlplus/revisions
+Environment=GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+# git init keeps an existing repository. The export writes
+# <slug>/<revision id>.json and skips what it recorded before; a write cut
+# short can leave its temporary .<file name>.<random>.tmp, never added. The
+# commit runs garbage collection in the foreground: nothing is left running
+# when the unit ends.
+ExecStart=/usr/bin/git -c init.defaultBranch=main init --quiet
+ExecStart=/opt/sqlplus/api/.venv/bin/sqlplus revisions export-all --output-dir /var/lib/sqlplus/revisions
+ExecStart=/usr/bin/git add --all -- . ":(exclude)*/.*.tmp"
+ExecStart=/bin/sh -c 'git diff --cached --quiet || git -c user.name=SQLplus -c user.email=sqlplus@localhost -c gc.autoDetach=false commit --quiet --message "Export sealed revisions"'
+TimeoutStartSec=1h
+
+# Hardening as in sqlplus.service (s14a-deploy.md); the state directory is
+# the one writable path.
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
