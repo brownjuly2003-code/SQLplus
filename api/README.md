@@ -433,12 +433,19 @@ encodable as UTF-8). No password, hash, token, key or DSN is ever printed.
   before starting the API, and back up the new key: an `assist` backup is
   useless without the matching key. Rotating the master key also
   invalidates outstanding reset links.
+- `sqlplus revisions export-all --output-dir DIR` — writes every sealed
+  revision as `DIR/<slug>/<revision_id>.json` the way `revisions export`
+  writes one (docs/API.md «Git-format export/import»); `DIR` must exist. A
+  revision already recorded in `git_export` at that path, with its file in
+  place, is skipped, so a repeat exports only new revisions. Prints one
+  canonical JSON line `{"exported":N,"skipped":M}`.
 
 ```
 printf '%s\n' "$PASSWORD" | uv run --directory api --frozen sqlplus admin create --login admin --display-name "Admin" --password-stdin
 uv run --directory api --frozen sqlplus admin reset-link --login admin --expires-in-seconds 900
 uv run --directory api --frozen sqlplus sessions revoke-all
 SQLPLUS_NEW_KEY="$NEW_KEY" uv run --directory api --frozen sqlplus secrets rotate --new-key-version 2 --new-key-env SQLPLUS_NEW_KEY
+uv run --directory api --frozen sqlplus revisions export-all --output-dir /var/lib/sqlplus/revisions
 ```
 
 The app does not serve `/openapi.json`, `/docs` or `/redoc`. Compare the

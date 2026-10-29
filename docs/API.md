@@ -1545,6 +1545,7 @@ Backup assist DB без соответствующего key остаётся н
 Git-format в v1 является только admin CLI, HTTP endpoints для него нет:
 
 - `sqlplus revisions export --slug <slug> --revision-id <id> --output <path>`;
+- `sqlplus revisions export-all --output-dir <dir>`;
 - `sqlplus revisions import --input <path> --connection-id <id> --owner-id <id>`.
 
 Canonical UTF-8 file содержит report metadata, одну immutable revision и
@@ -1554,6 +1555,18 @@ auth. Export записывает файл через temporary sibling и atomi
 успешной записи CLI делает upsert `git_export(revision_id, exported_at, path)`
 и тем самым хранит последний export path ревизии. Ошибка upsert завершает
 команду ненулевым code, а повтор той же команды безопасно обновляет запись.
+
+`export-all` выгружает каждую sealed revision тем же путём в
+`<dir>/<slug>/<revision_id>.json` (каталог `<dir>` должен существовать) и
+делает commit после upsert каждого файла. Slug — одно имя файла без точки
+(`report_slug_shape_ck`; уникален без учёта регистра, `report_slug_ci_uq`),
+CLI проверяет его ещё раз до записи. Revision, у которой `git_export.path`
+уже равен этому пути и файл на месте, пропускается: ревизии immutable, а
+metadata отчёта в v1 не меняется. Повтор после полной выгрузки ничего не
+пишет. Stdout — одна canonical JSON строка `{"exported":N,"skipped":M}`;
+отсутствующий каталог, slug не той формы или путь длиннее 1024 символов —
+одна строка `sqlplus: revisions export-all: …` и exit 1, ошибка аргументов —
+exit 2.
 
 Import перепроверяет canonical SQL/hashes, создаёт unpublished report и sealed
 revision на указанном connection, но не publish-ит и не создаёт `git_export`:

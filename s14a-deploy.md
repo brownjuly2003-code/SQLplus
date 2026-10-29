@@ -5,7 +5,9 @@
 `sqlplus serve` (S14a3a) и команд `sqlplus maintenance` (S14a2) не было
 юнитов, а у обязательного ограничения частоты входа (`docs/SECURITY.md` §5.1)
 — примера ingress. Доработка 2026-10-29 поверх `1c09bc0`
-(`s14a3b-followup.md`): две находки ревью Codex этого коммита.
+(`s14a3b-followup.md`): две находки ревью Codex этого коммита (A), команда
+`sqlplus revisions export-all` (B), таймеры выгрузки ревизий в Git и
+`pg_dump` (C).
 
 - [x] `deploy/sqlplus.env.example`: все семь `*_VAR` из `config.py` и
   семейство `SQLPLUS_TARGET_PASSWORD_<NAME>`. У каждой переменной —
@@ -24,6 +26,10 @@
 - [x] Ревью Codex `1c09bc0`: `After=postgresql.service` у трёх юнитов
   (только порядок); вся остановка `sqlplus serve` — 44 с по частям из
   исходников, `TimeoutStopSec=60` с запасом 16 с.
+- [x] `sqlplus revisions export-all --output-dir DIR` (B): все sealed ревизии
+  в `DIR/<slug>/<revision id>.json` путём `revisions export`, повторный запуск
+  выгружает 0; 18 тестов в `api/tests/test_cli_revisions_export_all_s14a3b.py`;
+  `docs/API.md`, `api/README.md`, `docs/specs/operations.md`.
 - [x] `.github/workflows/deploy-check.yml`: тот же тест, `nginx -t` с
   одноразовым сертификатом, `systemd-analyze verify` юнитов.
 - [x] Docs: `api/README.md` (HSTS по `SQLPLUS_PUBLIC_ORIGIN`),
@@ -236,6 +242,42 @@
   `auto` выбирает Linux только по lock под Linux или services/`docker build`,
   для этого репо — native: нужен `--runner linux`.
 
+### `sqlplus revisions export-all`
+
+- Каждый файл идёт путём `revisions export`: `revision_git.export_payload`,
+  `_write_revision_file` (canonical JSON во временный файл рядом, fsync,
+  `os.replace`), upsert `git_export`. Upsert вынесен в `_GIT_EXPORT_UPSERT`,
+  одиночный экспорт пишет им же. В `cli.py` — парсер и функция рядом с
+  `revisions export`, строка в `_COMMANDS`, импорт `SLUG_REGEX`: S14b1 правит
+  `cli.py` параллельно.
+- Раскладка `DIR/<slug>/<revision id>.json`. slug — один сегмент пути:
+  `report_slug_shape_ck` (`alembic/versions/0001_assist_schema.py:200–204`)
+  держит его в `[A-Za-z0-9][A-Za-z0-9_-]{0,127}` — без `/` и `.`, с буквы или
+  цифры; тот же `SLUG_REGEX` проверяет API (`routes/base.py:41`).
+  `report_slug_ci_uq` (`lower(slug)`, строка 211) не даёт двух slug,
+  различающихся только регистром: на ФС без регистра каталоги не сольются.
+  Команда сверяет slug с `SLUG_REGEX` ещё раз до того, как строит путь:
+  снятый constraint не выведет файл за `DIR` (тест снимает его).
+- Путь длиннее 1024 символов (CHECK `git_export.path`) — отказ до записи
+  файла.
+- Пропуск: строка `git_export` называет тот же путь (после `resolve()`), и
+  файл на месте. Ревизии неизменяемы (`report_revision_immutable_trg`,
+  строки 889–891, запрещает UPDATE и DELETE), а из `report` в выгрузку идут
+  slug, title, description и папка, которые API после создания не меняет
+  (меняется только `published_revision_id`, `report_publish.py`): повтор
+  дал бы те же байты. Файла нет или записан другой путь — выгрузить снова,
+  upsert перенаправит `git_export.path`.
+- Порядок — по `report_revision.id`, commit после каждого файла: сбой на
+  середине оставляет выгруженное записанным, следующий запуск продолжает.
+- `try/except` вокруг `export_payload` нет: строку только что прочитали, а
+  удалить её не даст триггер — ветка была бы мёртвой.
+- Ошибки — как у остальных команд: exit 1 и одна строка `sqlplus: revisions
+  export-all: …` (каталога нет, это файл или значение пустое; slug — не имя
+  файла; путь длиннее 1024; база недоступна — строка `_connect`); exit 2 —
+  ошибки аргументов; `_require_text` (NUL, непарный суррогат) — как у
+  `--output`. Вывод — одна canonical JSON-строка `{"exported":N,"skipped":M}`,
+  без путей и секретов.
+
 ## Находки
 
 - `session.ip` и `session.user_agent` есть в схеме
@@ -288,6 +330,27 @@
 проверка `"\r"` ничего не видела — тест читает байты. `nginx -T`: «nginx -t»
 есть в имени шага — тест сверяет только строки `run`.
 
+Доработка B: мутации `cli.py`, по одной на прогон
+`test_cli_revisions_export_all_s14a3b.py` с `-x` (локальный PostgreSQL 16),
+файл каждый раз восстановлен, хэш сверен; R0 — `cli.py` из `43335fc`.
+
+| мутация | её убивает |
+|---|---|
+| R0: команды нет | все 18 тестов |
+| E1 проверки slug нет; E2 `re.match` вместо `fullmatch` | `test_export_all_refuses_a_slug_that_is_not_one_file_name` |
+| E3 пустой `--output-dir` (рабочий каталог); E4 файл вместо каталога (`exists`) | `test_export_all_needs_an_existing_directory` |
+| E5 проверки длины нет; E6 граница 1025 | `test_export_all_refuses_a_path_git_export_cannot_hold` |
+| E7 пропуск без проверки файла; E8 пропуск без сверки пути; E15 upsert `DO NOTHING` | `test_export_all_exports_new_missing_and_moved_revisions_only` |
+| E9 пропуска нет; E10 пропуск засчитан выгрузкой; E12 плоская раскладка `DIR/<slug>-<id>.json`; E13 обратный порядок; E14 запись мимо `_write_revision_file`; E16 нет записи `git_export`; E17 вывод — `dict` Python; E18 каталог slug не создаётся; E19 `mkdir` без `exist_ok` | `test_export_all_writes_each_sealed_revision_and_then_skips_it` |
+| E11 нет commit после файла | `test_export_all_keeps_the_files_it_recorded_before_a_failure` |
+| E20 `--output-dir` необязателен | `test_export_all_argument_errors_are_one_line` |
+| E21 нет `_require_text` | `test_export_all_output_dir_outside_text_rule_is_refused` |
+
+Первый прогон мутаций B недействителен: в первом тесте список вызовов
+записи перекрывала переменная цикла, тест падал и на чистом коде и «убивал»
+все мутации сам. Список переименован; скрипт теперь сначала гоняет чистый
+код и без зелёного baseline мутации не запускает.
+
 ## Прогоны
 
 - Windows, системный Python 3.13.7, pytest 9.1.1. RED (тест до `deploy/` и
@@ -309,6 +372,14 @@
   `postgresql.service` нет в `After=` трёх юнитов); после правки юнитов —
   30 passed за 1,39 с. Мутации A — 30 (S8 и S9 переписаны под 60 с, O1–O10,
   B1–B11, C1–C7), все убиты, 104 с.
+- Доработка B (Windows, `api/.venv` по `uv.lock`, локальный PostgreSQL
+  16.15): `uv run --directory api --frozen pytest -q
+  tests/test_cli_revisions_export_all_s14a3b.py` на `cli.py` из `43335fc` —
+  RED, 18 failed за 9,08 с; с командой — 18 passed за 11,33 с. Мутации B —
+  22 (R0, E1–E21), все убиты, 1180 с: машину делят другие сессии, один
+  прогон файла шёл от 7 до 289 с (таймингов в тестах нет). Итог вместе с
+  одиночным экспортом (`tests/test_cli_revision_git_s4b.py`, общий upsert) —
+  20 passed за 27,64 с.
 
 ## Открыто
 
@@ -344,5 +415,13 @@
   `After=postgresql@16-main.service` для каждого юнита `sqlplus`.
 - `MemoryDenyWriteExecute=`, `ProcSubset=pid`, HTTP/2 — после реального
   прогона входа, потоков и отмены под ними.
+- export-all рядом с одиночным `revisions export` в другой путь: одиночный
+  перенаправляет `git_export.path`, следующий export-all выгрузит ревизию
+  снова (те же байты) и вернёт путь. Для `docs/DEPLOY.md`: каталог выгрузки
+  ведёт один export-all.
+- slug из имён, зарезервированных Windows (`CON`, `NUL`, …), `SLUG_REGEX`
+  пропускает; на Linux это обычные каталоги, export-all на Windows с ними не
+  проверялся.
+- Полный набор API-тестов с командой — на iMac (оркестратор).
 - Находки выше — оркестратору: запись `session.ip`/`user_agent` или правка
   ARCHITECTURE.md; текст UI для 429.

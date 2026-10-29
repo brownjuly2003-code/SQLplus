@@ -48,6 +48,7 @@ from sqlplus.keys import decode_master_key, parse_key_version
 from sqlplus.loop import install_windows_selector_event_loop_policy, loop_factory
 from sqlplus.passwords import MAX_PASSWORD_CHARS, Passwords, violates_password_policy
 from sqlplus.retention import ENTITIES, RetentionPolicyMissing, purge_batch
+from sqlplus.routes.base import SLUG_REGEX
 from sqlplus.strict_json import is_contract_text
 from sqlplus.web_shell import ShellOrApi, WebShell
 
@@ -198,6 +199,10 @@ def build_parser() -> argparse.ArgumentParser:
     export_p.add_argument("--slug", required=True)
     export_p.add_argument("--revision-id", required=True)
     export_p.add_argument("--output", required=True)
+    export_all_p = revisions_sub.add_parser(
+        "export-all", help="Export every sealed revision into a directory"
+    )
+    export_all_p.add_argument("--output-dir", dest="output_dir", required=True)
     import_p = revisions_sub.add_parser("import", help="Import a sealed revision")
     import_p.add_argument("--input", required=True)
     import_p.add_argument("--connection-id", required=True)
@@ -646,6 +651,13 @@ def _write_revision_file(path: Path, payload: dict[str, object]) -> None:
             os.unlink(temporary)
 
 
+_GIT_EXPORT_UPSERT = (
+    "INSERT INTO git_export (revision_id, path) VALUES (%s, %s) "
+    "ON CONFLICT (revision_id) DO UPDATE SET "
+    "exported_at = clock_timestamp(), path = EXCLUDED.path"
+)
+
+
 def _revisions_export(args: argparse.Namespace) -> int:
     settings = load_settings()
     _require_text(args.slug, "revisions export: --slug")
@@ -662,12 +674,54 @@ def _revisions_export(args: argparse.Namespace) -> int:
             raise CliError(str(exc)) from None
     _write_revision_file(output, payload)
     with _connect(settings, "revisions export") as conn:
-        conn.execute(
-            "INSERT INTO git_export (revision_id, path) VALUES (%s, %s) "
-            "ON CONFLICT (revision_id) DO UPDATE SET "
-            "exported_at = clock_timestamp(), path = EXCLUDED.path",
-            (revision_id, output_text),
-        )
+        conn.execute(_GIT_EXPORT_UPSERT, (revision_id, output_text))
+    return 0
+
+
+def _revisions_export_all(args: argparse.Namespace) -> int:
+    """Export every sealed revision to DIR/<slug>/<revision id>.json.
+
+    Each file goes the way of `revisions export`: canonical, written beside
+    and replaced atomically, then recorded in git_export and committed.
+    Revisions are immutable, so one recorded at the same path whose file is
+    there is skipped. One canonical JSON line with the counts.
+    """
+    label = "revisions export-all"
+    settings = load_settings()
+    _require_text(args.output_dir, f"{label}: --output-dir")
+    root = Path(args.output_dir).resolve()
+    # An empty value would be the working directory.
+    if args.output_dir == "" or not root.is_dir():
+        raise CliError(f"{label}: --output-dir is not a directory")
+    exported = skipped = 0
+    with _connect(settings, label) as conn:
+        rows = conn.execute(
+            "SELECT r.slug, v.id, g.path FROM report_revision v "
+            "JOIN report r ON r.id = v.report_id "
+            "LEFT JOIN git_export g ON g.revision_id = v.id ORDER BY v.id"
+        ).fetchall()
+        for slug, revision_id, recorded in rows:
+            # report_slug_shape_ck holds slugs to this shape, one file name
+            # without a dot, and report_slug_ci_uq keeps them apart without
+            # case; checked again before a path is built from one.
+            if re.fullmatch(SLUG_REGEX, slug) is None:
+                raise CliError(f"{label}: a report slug is not a file name")
+            output = root / slug / f"{revision_id}.json"
+            output_text = str(output)
+            if len(output_text) > 1024:
+                raise CliError(f"{label}: output path is too long")
+            if recorded == output_text and output.is_file():
+                skipped += 1
+                continue
+            # The row read above is still there: report_revision_immutable_trg
+            # refuses DELETE as well as UPDATE.
+            payload = revision_git.export_payload(conn, slug, revision_id)
+            output.parent.mkdir(exist_ok=True)
+            _write_revision_file(output, payload)
+            conn.execute(_GIT_EXPORT_UPSERT, (revision_id, output_text))
+            conn.commit()
+            exported += 1
+    print(canonicalize({"exported": exported, "skipped": skipped}))
     return 0
 
 
@@ -808,6 +862,7 @@ _COMMANDS = {
     ("sessions", "revoke-all"): _sessions_revoke_all,
     ("secrets", "rotate"): _secrets_rotate,
     ("revisions", "export"): _revisions_export,
+    ("revisions", "export-all"): _revisions_export_all,
     ("revisions", "import"): _revisions_import,
     ("maintenance", "reap"): _maintenance_reap,
     ("maintenance", "purge"): _maintenance_purge,
