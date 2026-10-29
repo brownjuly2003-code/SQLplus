@@ -19,13 +19,16 @@ console script `sqlplus serve` и сигнал ОС. Остальное из S14
   `purge` для таймера — [s14a-maintenance.md](s14a-maintenance.md).
 - [x] S14a3a — статика frontend: HTML shell из `sqlplus serve` при
   `SQLPLUS_WEB_ROOT` — [s14a-web-shell.md](s14a-web-shell.md).
-- [ ] S14a3 — остальная упаковка: `uv build`, nginx-пример с ограничением
-  частоты входа, `.env.example`, systemd-юнит с таймерами maintenance,
-  notices; compose — вопрос владельцу.
-- [ ] S14a4 — `docs/DEPLOY.md`: восстановление ключа, бэкап и restore
-  `assist` + secrets, Alembic upgrade/downgrade на копии, экспорт ревизий в
-  Git по cron.
-- [ ] S14a5 — DoD: restore на чистом кластере с ключом, `M-INSTALL` ≤ 30 мин.
+- [x] S14a3b и S14a3c — остальная упаковка: `deploy/` (env-пример, юниты,
+  таймеры maintenance, nginx с ограничением частоты входа) —
+  [s14a-deploy.md](s14a-deploy.md); notices, provenance, wheel и sdist —
+  [s14a-supply.md](s14a-supply.md). Compose отклонён владельцем 2026-10-28
+  (`docs/V2_GAPS.md`). Доработки по ревью Codex — в работе.
+- [x] S14a4 — `docs/DEPLOY.md` (`e9cf6e8`): ключ, копия и восстановление
+  `assist`, репетиция миграций на копии, таймеры; экспорт ревизий в Git по
+  расписанию — с доработкой `deploy/`.
+- [x] S14a5 — DoD: restore на чистом кластере с ключом (RTO 157 с),
+  `M-INSTALL` — 557 с при пороге 30 мин — [s14a-install.md](s14a-install.md).
 
 ## Решение
 
