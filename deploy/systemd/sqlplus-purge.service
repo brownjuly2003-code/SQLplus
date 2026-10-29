@@ -1,0 +1,46 @@
+# Retention purge (s14a-maintenance.md): batches for run, then session; one
+# JSON line per entity. Started daily by sqlplus-purge.timer.
+
+[Unit]
+Description=SQLplus retention purge
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=sqlplus
+Group=sqlplus
+EnvironmentFile=/etc/sqlplus/sqlplus.env
+# Maintenance touches assist only: it must not fail on the web build (for
+# instance during a rebuild) or on the target CA file.
+UnsetEnvironment=SQLPLUS_WEB_ROOT SQLPLUS_TARGET_SSLROOTCERT
+# The CLI defaults written out: at most 100 batches of 1000 rows per entity,
+# the rest goes to the next day.
+ExecStart=/opt/sqlplus/api/.venv/bin/sqlplus maintenance purge --batch-size 1000 --max-batches 100
+TimeoutStartSec=1h
+
+# Hardening as in sqlplus.service (s14a-deploy.md).
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077

@@ -147,6 +147,19 @@ Admission SHALL закрываться по SIGTERM (Windows — эквивал�
 - **WHEN** выполняют purge с `--dry-run --batch-size 2`, затем purge без политики, затем reap и purge без базы, затем purge с `--batch-size` или `--max-batches` вне `1..10000` или не каноническими цифрами
 - **THEN** dry-run печатает `matched=2`, `deleted=0` за один пакет и ничего не удаляет; без политики строка `run` уже в stdout, затем одна строка о политике `session` и exit 1; без базы — одна строка о недоступности без DSN, host и user, exit 1; неверное число — exit 2 и одна строка без значения; `10000` для обоих принимается
 
+## Requirement: пример развёртывания — systemd и nginx
+`deploy/` SHALL описывать одну раскладку: checkout `/opt/sqlplus`, настройки `/etc/sqlplus/sqlplus.env` (0640 root:sqlplus), системный user `sqlplus`, units в `/etc/systemd/system`, nginx — `/etc/nginx/conf.d/sqlplus.conf` (`s14a-deploy.md`). `sqlplus.env.example` SHALL называть каждую переменную `api/src/sqlplus/config.py` и семейство `SQLPLUS_TARGET_PASSWORD_*` и SHALL NOT содержать значение секрета: обязательные переменные пусты. `sqlplus.service` SHALL запускать `sqlplus serve` только на 127.0.0.1 и SHALL посылать SIGTERM главному процессу; SIGKILL SHALL NOT приходить раньше окна drain 30 с, отмены 4 с и закрытия uvicorn 4 с. Таймеры SHALL запускать reap каждые 5 минут и purge раз в сутки с догоном пропущенного дня; maintenance SHALL NOT зависеть от web build и CA целевых подключений. nginx SHALL ограничивать `POST /api/v1/auth/login` по адресу клиента ответом HTTP 429 (`docs/SECURITY.md` §5.1), SHALL писать в access log путь без query string, SHALL проксировать всё в `sqlplus serve` без файлов и без добавленных заголовков ответа, SHALL сам задавать `X-Forwarded-For` и `X-Forwarded-Proto` и SHALL ждать upstream дольше самого длинного бюджета run (`docs/EXEC_PIPELINE.md` §6).
+
+### Scenario: пример развёртывания совпадает с API
+- **GIVEN** `deploy/` и исходники `api/src/sqlplus`
+- **WHEN** выполняют `tests/test_s14a_deploy.py`, затем `nginx -t` и `systemd-analyze verify` (`.github/workflows/deploy-check.yml`)
+- **THEN** HTTP n/a; ключи env example равны переменным `config.py`, значений секретов нет, secret scan чист; `TimeoutStopSec` больше окна drain; `proxy_read_timeout` больше 120 + 30 + 4 с; `client_max_body_size` не меньше 1 MiB; `nginx -t` и verify без предупреждений
+
+### Scenario: седьмой быстрый login с одного адреса получает 429
+- **GIVEN** nginx по `deploy/nginx/sqlplus.conf` перед `sqlplus serve`; один адрес клиента
+- **WHEN** подряд без пауз отправляют семь `POST /api/v1/auth/login`
+- **THEN** первые шесть доходят до API (HTTP 401 `unauthenticated` или 200); седьмой получает HTTP 429 от nginx, не доходя до API, и UI показывает «Не удалось выполнить действие.»; запись access log содержит путь без query string и статус 429
+
 ## Requirement: чистая установка по DEPLOY.md ≤ 30 минут
 Часы `M-INSTALL` SHALL включать только императивные шаги `DEPLOY.md` после prerequisites §8.1. Стоп SHALL требовать `GET /health/ready` HTTP 200, UI login bootstrap-admin и процесс api способом `DEPLOY.md` (`docs/ACCEPTANCE.md` §8).
 

@@ -453,9 +453,12 @@ SQLplus. Любой новый обход этих четырёх потоков
 - Засчитанные верные attempts из п. 4.
 
 Обязательный control — ingress rate-limit на `POST /api/v1/auth/login` по
-клиенту; пример nginx — в S14a (`plan.md`). Без него lockout не объявляется
-защитой от distributed password guessing. Проверки —
-`api/tests/test_auth_uniform_s12.py` и `api/tests/test_auth_session.py`.
+клиенту. Без него lockout не объявляется защитой от distributed password
+guessing. Пример — `limit_req` в `deploy/nginx/sqlplus.conf` (S14a3b): с
+одного адреса проходят первый запрос и burst 5, дальше 10 в минуту, остальные
+получают HTTP 429; 1 + burst не меньше порога lockout, поэтому пять attempts
+одного user доходят до API. Проверки — `api/tests/test_auth_uniform_s12.py`,
+`api/tests/test_auth_session.py` и `tests/test_s14a_deploy.py`.
 
 ### 5.2 Session lifecycle
 

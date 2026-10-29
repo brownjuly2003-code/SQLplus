@@ -1,0 +1,13 @@
+# Starts sqlplus-purge.service once a day. Enable with
+# `systemctl enable --now sqlplus-purge.timer`.
+
+[Unit]
+Description=SQLplus retention purge, daily
+
+[Timer]
+OnCalendar=daily
+# A day missed while the host was off is purged right after the next boot.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

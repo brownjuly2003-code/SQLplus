@@ -34,7 +34,10 @@ Optional:
   its compressed form, and the scheme's default port is dropped
   (`https://Example.COM:443/` → `https://example.com`). Required only by
   `sqlplus admin reset-link`; a malformed value names the variable, never
-  the value.
+  the value. The scheme also selects HSTS: with an `https` origin the API
+  and the web shell send `Strict-Transport-Security: max-age=31536000`, with
+  `http` or unset neither does, and a reverse proxy adds none of its own
+  (`deploy/nginx/sqlplus.conf`, S14a3b).
 - `SQLPLUS_SECRET_KEY_VERSION` — version of the active `SQLPLUS_SECRET_KEY`
   (decision D10): a canonical positive decimal integer 1..2147483647 (no
   sign, spaces, leading zeros or `_`). Unset or empty means `1`. Every local

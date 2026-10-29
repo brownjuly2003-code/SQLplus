@@ -1,0 +1,11 @@
+# Starts sqlplus-reap.service every 5 minutes. Enable with
+# `systemctl enable --now sqlplus-reap.timer`.
+
+[Unit]
+Description=SQLplus reaper every 5 minutes
+
+[Timer]
+OnCalendar=*:0/5
+
+[Install]
+WantedBy=timers.target

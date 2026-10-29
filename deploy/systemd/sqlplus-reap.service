@@ -1,0 +1,47 @@
+# One reaper pass (EXEC_PIPELINE.md 11.3): a run past its deadline whose
+# worker crashed, or whose cleanup outlived the shutdown wait, becomes
+# aborted/deadline_reaper. Started by sqlplus-reap.timer; prints the number of
+# runs reaped.
+
+[Unit]
+Description=SQLplus reaper pass
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=sqlplus
+Group=sqlplus
+EnvironmentFile=/etc/sqlplus/sqlplus.env
+# Maintenance touches assist only: it must not fail on the web build (for
+# instance during a rebuild) or on the target CA file.
+UnsetEnvironment=SQLPLUS_WEB_ROOT SQLPLUS_TARGET_SSLROOTCERT
+ExecStart=/opt/sqlplus/api/.venv/bin/sqlplus maintenance reap
+# One UPDATE: a pass that hangs is stopped before the next tick.
+TimeoutStartSec=4min
+
+# Hardening as in sqlplus.service (s14a-deploy.md).
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
