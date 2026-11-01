@@ -20,6 +20,7 @@ RUN_RE = re.compile(r"^(?P<lead> *(?:- )?)run: ?(?P<value>.*)$")
 ROOT_TEST_RE = re.compile(r"(?<![\w./-])tests/(test_\w+\.py)\b")
 ROOT_TESTS_DIR_RE = re.compile(r"(?<![\w./-])tests/?(?=\s|$)")
 JOB_RE = re.compile(r"^  ([\w-]+):\s*$")
+JOB_KEY_RE = re.compile(r"^    ([\w-]+):", re.M)
 PINNED_RE = re.compile(r"^[\w.-]+/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$")
 API_PYTEST = "uv run --directory api --frozen pytest -q -rs"
 IGNORE_RE = re.compile(r" --ignore=(tests/test_\w+\.py)")
@@ -151,6 +152,20 @@ def test_every_job_runs_on_ubuntu_with_its_own_timeout() -> None:
             assert re.search(r"^    timeout-minutes: \d+$", block, re.M), (
                 f"{workflow.name} {name}"
             )
+
+
+def test_no_workflow_repeats_a_job_or_a_job_key() -> None:
+    # The checks here read the text and find the first `runs-on:`; YAML keeps
+    # the last of two, and GitHub refuses the file.
+    for workflow in _workflows():
+        text = workflow.read_text(encoding="utf-8")
+        body = text.split("\njobs:\n", 1)[1]
+        ids = [match[1] for line in body.splitlines() if (match := JOB_RE.match(line))]
+        assert len(ids) == len(set(ids)), f"{workflow.name}: {ids}"
+        for name, block in jobs(text).items():
+            keys = JOB_KEY_RE.findall(block)
+            repeated = sorted({key for key in keys if keys.count(key) > 1})
+            assert not repeated, f"{workflow.name} {name}: {repeated}"
 
 
 def test_every_action_is_pinned_by_commit() -> None:

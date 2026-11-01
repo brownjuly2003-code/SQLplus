@@ -185,18 +185,28 @@ def test_main_switches_to_scram_before_the_roles_and_never_prints_a_password(
         assert line.rsplit(":", 1)[1] not in out.out + out.err
 
 
+@pytest.mark.parametrize(
+    ("majors", "message"),
+    [
+        ({"psql": 16, "pg_dump": 15}, "pg_dump is PostgreSQL 15, not 16"),
+        # Newer is refused too: BINDIR stands for the server's own binaries
+        # (api/tests/test_secrets_recovery_s12.py).
+        ({"psql": 17, "pg_dump": 16}, "psql is PostgreSQL 17, not 16"),
+    ],
+)
 def test_a_client_of_another_major_stops_before_the_service(
     service,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    majors: dict[str, int],
+    message: str,
 ) -> None:
     pgpass = tmp_path / "pgpass"
     order = _stub_steps(service, monkeypatch, pgpass)
-    majors = {"psql": 16, "pg_dump": 15}
     monkeypatch.setattr(
         service, "client_major", lambda path: majors[path.rsplit("/", 1)[1]]
     )
     assert service.main([]) == 1
     assert order == [] and not pgpass.exists()
-    assert "pg_dump is PostgreSQL 15, not 16" in capsys.readouterr().err
+    assert message in capsys.readouterr().err

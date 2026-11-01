@@ -6,8 +6,8 @@
 2026-10-28): workflow выполняет `ci_local.py` в свежем контейнере ubuntu 24.04
 на iMac, тот же файл пойдёт на GitHub, когда Actions будет доступен.
 
-Состояние: WIP-коммит, сессия оркестратора закрылась до конца среза.
-Сделанное и проверенное — ниже, недоделанное — в «Осталось».
+Состояние: агент остановлен WIP-коммитом; RED, мутации и проверки на main
+доделал оркестратор 2026-11-01 (раздел «Прогоны», «Мутации»).
 
 - [x] `.github/workflows/ci.yml` — пять job на `ubuntu-24.04`, у каждого свой
   `timeout-minutes`: `lint`, `api-tests`, `api-load`, `root-tests`, `web-e2e`.
@@ -18,11 +18,11 @@
 - [x] `fresh-audit` в `supply-snapshot.yml` — с `windows-latest` на
   `ubuntu-24.04`, шаги на bash.
 - [x] Корневые тесты: `tests/test_mypy_ratchet.py` (34),
-  `tests/test_ci_pg_service.py` (10), `tests/test_ci_workflows.py` (16).
+  `tests/test_ci_pg_service.py` (11), `tests/test_ci_workflows.py` (17).
 - [x] Docs: `docs/LICENSES.md` (где идёт `fresh-audit`), `docs/V2_GAPS.md`
   (строка CI).
-- [ ] RED на `90774ea`, таблица мутаций, lint-команды job на Windows,
-  `ci_local.py --list` — раздел «Осталось».
+- [x] RED на `90774ea`, таблица мутаций, lint-команды job на Windows,
+  `ci_local.py --list` — оркестратор на main.
 - [ ] Прогоны `ci_local.py --runner linux` — оркестратор.
 
 ## Решение
@@ -159,22 +159,79 @@
   1 skipped, 1 failed — `test_lf_endings[env/NORTHWIND_LICENSE.md]`, CRLF
   worktree агента, не продукт.
 
-## Осталось
+### На main (оркестратор, 2026-11-01)
 
-- RED на `90774ea`: три новых тестовых файла на базе без файлов среза.
-- Мутации: ratchet (сравнение, новые пары, notes, нормализация путей, exit
-  code, `--update` вверх), `pg_service.py` (строка trust, пропуск проверки
-  SCRAM, пароль в argv, проверка major после pgpass), workflow (сирота
-  `tests/test_zz.py`, файл дважды, `windows-latest`, action без SHA,
-  `--ignore` без `api-load`), gate (нарушение ruff, новая ошибка mypy,
-  сжатый счётчик).
-- Lint-команды job на Windows: `ruff format --check .`, `ruff check .`,
-  `tools/api_index.py --check docs/API.md`, `uv sync --directory api --locked`;
-  19 корневых файлов одним прогоном.
-- `ci_local.py --repo <worktree> --list --event pull_request`: id job и что
+Срез перенесён cherry-pick'ом поверх доработки S14a3b (`991b23d`), CRLF
+worktree снят `lf_normalize.py`. Агент остановлен до этих пунктов, их сделал
+оркестратор.
+
+- **Ratchet после S14a3b.** `revisions export-all` ошибок mypy не добавил:
+  `PASS ... 202 errors in 51 pairs, baseline 202`.
+- **RED на `90774ea`.** `git archive` базы во временный каталог плюс три
+  новых тестовых файла: 45 failed, 10 errors, 5 passed. Прошли самопроверка
+  разбора `run:` (`test_run_blocks_reads_inline_literal_and_folded_commands`),
+  правила, которые база уже выполняла (`test_no_workflow_runs_the_root_tests_directory_whole`,
+  `test_every_action_is_pinned_by_commit`, `test_tool_pins_are_the_same_in_every_workflow`),
+  и `test_a_missing_baseline_is_an_error`: без `tools/mypy_ratchet.py` запуск
+  тоже даёт ненулевой exit.
+- **Lint-команды job на Windows.** `ruff format --check .` (219 файлов) и
+  `ruff check .` чисто (ruff 0.15.22), `tools/api_index.py --check docs/API.md`
+  — `OK: 51 endpoints, 21 error classes`, `uv sync --directory api --locked`
+  OK.
+- **Job `root-tests` на Windows.** 19 файлов из `ci.yml` одним прогоном —
+  264 passed, 1 skipped за 11,6 с (после двух тестов из мутаций ниже).
+- **Web.** `tools/web_gate.py static` (Prettier и `api:check`) и
+  `tools/web_gate.py build` — rc 0: в чистом LF-дереве Prettier зелёный.
+- **`ci_local.py --list`** (push main): runner — Linux-контейнер (в CI есть
+  services), 10 job — `ci/lint`, `ci/api-tests`, `ci/api-load`,
+  `ci/root-tests`, `ci/web-e2e`, `delivery/artifacts`,
+  `deploy-check/examples`, `secret-scan/scan`, `supply-snapshot/verify`,
+  `supply-snapshot/fresh-audit`; 58 шагов run, 0 непокрытых.
   `fresh-audit` больше не SKIPJOB.
-- Throwaway-кластер остановлен и удалён; настоящий pgpass и dev-кластер
-  (порт 5432) срез не трогал.
+- Throwaway-кластер агента остановлен и удалён; настоящий pgpass и
+  dev-кластер (порт 5432) срез не трогал.
+
+## Мутации
+
+По одной в рабочем дереве main, файл восстанавливается из байтов, хэши
+сверяются в конце (`.myflow/orchestrator/s14b2_mutate.py`). Проверка — три
+корневых файла среза; для строк gate — сама команда gate. Первый проход: 29
+мутаций, выжили P4 и W7, 1041 с. Добавлены тесты, повтор P4, W7 и новых W10,
+W11 — все убиты, 69 с.
+
+| Id | Мутация | Убита |
+|---|---|---|
+| M1 | рост на 1 допускается | шесть тестов роста `test_mypy_ratchet.py` |
+| M2 | равные счётчики — «уменьшились» | `test_equal_counts_pass`, два теста `--update` |
+| M3 | пути Windows без нормализации | `test_windows_paths_are_the_same_pairs` |
+| M4 | notes считаются ошибками | `test_notes_do_not_count` |
+| M5 | рост даёт exit 0 | шесть тестов роста |
+| M6 | `--update` поднимает baseline | `test_update_never_raises_a_count` |
+| M7 | exit code mypy не сверяется с выводом | `test_an_exit_code_that_contradicts_the_output_is_an_error` |
+| M8 | baseline принимает счётчик 0 | `test_a_bad_baseline_is_an_error` |
+| M9 | mypy для win32 | `test_mypy_runs_pinned_in_the_locked_api_environment` |
+| M10 | exit 2 mypy принимается | `test_a_mypy_crash_is_an_error` |
+| P1 | `trust` для TCP остаётся | `test_hba_is_scram_for_every_role_database_and_address`, `test_secure_script_sets_the_password_from_the_environment` |
+| P2 | нет ожидания SCRAM после reload | `test_main_switches_to_scram_before_the_roles_and_never_prints_a_password` |
+| P3 | пароль в argv psql | `test_the_password_reaches_psql_only_in_its_environment` |
+| P4 | клиент новее сервера принимается | выжила; добавлен случай psql 17 при сервере 16 — убита `test_a_client_of_another_major_stops_before_the_service` |
+| P5 | ошибка пишет statement в лог | `test_secure_script_sets_the_password_from_the_environment` |
+| P6 | `trust` после reload не проверяется | `test_require_scram_fails_when_trust_stays_or_the_password_fails` |
+| P7 | major проверяется после pgpass | `test_main_switches_to_scram_before_the_roles_and_never_prints_a_password` |
+| W1 | корневой тест-сирота | `test_every_root_test_file_runs_in_exactly_one_workflow` |
+| W2 | один файл в двух workflow | то же |
+| W3 | `root-tests` на windows-latest | `test_ci_has_the_five_jobs_on_ubuntu_2404`, `test_every_job_runs_on_ubuntu_with_its_own_timeout` |
+| W4 | checkout по тегу, не по SHA | `test_every_action_is_pinned_by_commit` |
+| W5 | `api-tests` гоняет и нагрузку | два теста `api-tests`/`api-load` |
+| W6 | повтор всего файла вместо `--lf` | `test_api_load_runs_those_files_and_retries_only_the_failed_ones` |
+| W7 | второй `runs-on: windows-latest` перед настоящим | выжила: текстовые проверки находят первый ключ, YAML берёт последний, GitHub отвергает файл; добавлен `test_no_workflow_repeats_a_job_or_a_job_key` — убита |
+| W8 | `api-tests` отбирает тесты через `-k` | `test_api_tests_run_the_api_suite_but_the_load_tests` |
+| W9 | второй повтор `api-load` | `test_api_load_runs_those_files_and_retries_only_the_failed_ones` |
+| W10 | `fresh-audit` на windows-latest | `test_every_job_runs_on_ubuntu_with_its_own_timeout`, `test_fresh_audit_runs_on_linux_with_the_same_commands` |
+| W11 | job без `runs-on` | `test_every_job_runs_on_ubuntu_with_its_own_timeout` |
+| G1 | нарушение ruff в `tools/` | `ruff check .` exit 1 |
+| G2 | новая ошибка mypy в `strict_json.py` | `tools/mypy_ratchet.py` exit 1 |
+| G3 | счётчик baseline меньше факта | `tools/mypy_ratchet.py` exit 1 |
 
 ## Прогоны для оркестратора
 
@@ -183,7 +240,8 @@
 1. `ci/lint` — `uv sync --locked` с uv 0.8.23, загрузка mypy 2.4.1;
    на Linux нет win32-пакетов tzdata и colorama, src их не импортирует.
 2. `ci/root-tests` — допущения Linux в тестах s0b и s13.
-3. `supply-snapshot/fresh-audit` — ожидаемый FAIL на 7 npm advisories.
+3. `supply-snapshot/fresh-audit` — FAIL, пока не обновлены npm-пакеты
+   (12 advisories на 2026-11-01, «Открыто»).
 4. `ci/api-tests` — `postgresql-client-16` из noble в buildpack-deps,
    health и порт service, загрузка Northwind, время на 3 CPU и память VM,
    assert времени.
@@ -194,15 +252,16 @@
 
 ## Открыто
 
-- `fresh-audit` красный, пока не обновлены 7 пакетов. Обновление меняет
-  lock, снимок `s12-supply`, notices и проверку политики — решение владельца
-  или оркестратора, не этого среза.
-- Счётчик mypy у `api/src/sqlplus/cli.py` (attr-defined 2) после интеграции
-  среза S14a3b может сдвинуться: рост — FAIL ratchet.
-- Новые корневые тесты параллельных срезов надо внести в `root-tests` или в
-  свой workflow: иначе красный `tests/test_ci_workflows.py`.
+- `fresh-audit` красный: к 2026-11-01 npm advisories уже 12. Решение
+  владельца 2026-11-01 — `npm audit fix` без смены major, убрать
+  devDependency `shadcn`, minimatch для `@redocly` через `overrides`;
+  снимок `s12-supply`, notices и политика лицензий пересобираются. Делает
+  оркестратор отдельным коммитом до полного прогона.
 - `docs/ADR-001-platform.md` называет CI-матрицу 16/17/18; `ci.yml` гоняет
-  16, матрица 17/18 остаётся локальной (S13). Строка ADR не менялась.
+  16, матрица 17/18 остаётся локальной (S13). Строку ADR правит оркестратор
+  под код (решение владельца 2026-11-01: расхождения документов — под код).
 - Режим web-root и `git diff --check` в CI не входят.
-- Prettier и `api:check` красные в worktree агентов из-за CRLF; в чистом
-  checkout CI — LF.
+- `ci_local.py` не смотрит на фильтры `paths:`: `supply-snapshot` и
+  `deploy-check` идут в каждом полном прогоне.
+- Полные прогоны `ci_local.py --runner linux` по job и целиком — после
+  npm-обновления.
