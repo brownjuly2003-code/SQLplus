@@ -1,0 +1,15 @@
+# Starts sqlplus-metrics.service every 15 minutes. Enable with
+# `systemctl enable --now sqlplus-metrics.timer`.
+
+[Unit]
+Description=SQLplus run metrics every 15 minutes
+
+[Timer]
+OnCalendar=*:0/15
+# On time to the second, so the windows of consecutive passes meet.
+AccuracySec=1s
+# No Persistent=: a window missed while the host was off is not caught up;
+# `sqlplus maintenance metrics --window-minutes N` counts up to a day back.
+
+[Install]
+WantedBy=timers.target

@@ -11,6 +11,7 @@ Wants=network-online.target
 # dump of the Persistent= timer at boot waits for the cluster, and a host
 # shutdown stops a dump before the cluster.
 After=network-online.target postgresql.service
+OnFailure=sqlplus-notify@%n.service
 
 [Service]
 Type=oneshot

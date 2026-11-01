@@ -175,15 +175,35 @@ as_sqlplus /opt/sqlplus/api/.venv/bin/sqlplus admin create --login admin \
 install -m 0644 /opt/sqlplus/deploy/systemd/*.service \
   /opt/sqlplus/deploy/systemd/*.timer /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now sqlplus.service sqlplus-reap.timer sqlplus-purge.timer
+systemctl enable --now sqlplus.service \
+  sqlplus-{reap,purge,revisions,backup,alerts,metrics}.timer
 ```
 
 `sqlplus.service` запускает `sqlplus serve --host 127.0.0.1 --port 8000`.
 SIGTERM получает только главный процесс: он 30 секунд даёт runs
-закончиться, отменяет оставшиеся и закрывает соединения. SIGKILL приходит
-через 45 секунд, если процесс ещё жив. Пул `assist` открывается лениво:
-сервис стартует и тогда, когда PostgreSQL ещё не готов, а
-`/health/ready` отвечает 503, пока база недоступна.
+закончиться, отменяет оставшиеся и закрывает соединения. Код укладывает
+всю остановку в 44 секунды; SIGKILL приходит через 60 секунд, если процесс
+ещё жив. Пул `assist` открывается лениво: сервис стартует и тогда, когда
+PostgreSQL ещё не готов, а `/health/ready` отвечает 503, пока база
+недоступна.
+
+Что запускают таймеры — §9. Юнит таймера, который упал, вызывает
+уведомитель `sqlplus-notify@.service`; проверьте его сразу после установки
+(§9.1).
+
+Все юниты стоят после `postgresql.service` только порядком: при выключении
+хоста SQLplus останавливается раньше кластера, и api успевает записать
+итоги runs. В Ubuntu кластер `postgresql@16-main.service` стоит перед
+`postgresql.service`. Если `assist` на этом хосте запускает другой юнит,
+назовите его всем юнитам SQLplus:
+
+```sh
+for unit in sqlplus sqlplus-{reap,purge,revisions,backup,alerts,metrics}; do
+  mkdir -p /etc/systemd/system/$unit.service.d
+  printf '[Unit]\nAfter=<юнит кластера>\n' > /etc/systemd/system/$unit.service.d/cluster.conf
+done
+systemctl daemon-reload
+```
 
 ### 2.6 nginx и TLS
 
@@ -305,11 +325,13 @@ api/.venv/bin/sqlplus serve --host 127.0.0.1 --port 8000
 
 ## 5. Обновление версии
 
-1. Сделайте резервную копию `assist` (§7.2).
+1. Сделайте резервную копию `assist`:
+   `systemctl start sqlplus-backup.service` (§7.2).
 2. Если в новой версии есть новые ревизии Alembic, отрепетируйте их на
    копии (§6).
-3. Остановите сервис и таймеры:
-   `systemctl stop sqlplus.service sqlplus-reap.timer sqlplus-purge.timer`.
+3. Остановите таймеры и сервис:
+   `systemctl stop sqlplus-{reap,purge,revisions,backup,alerts,metrics}.timer sqlplus.service`.
+   Таймер алертов, оставленный включённым, сообщит об остановленном api.
 4. Обновите код и зависимости:
    `git -C /opt/sqlplus fetch --tags && git -C /opt/sqlplus checkout <тег>`,
    затем команды §2.2.
@@ -317,7 +339,9 @@ api/.venv/bin/sqlplus serve --host 127.0.0.1 --port 8000
    `as_sqlplus /opt/sqlplus/api/.venv/bin/alembic -c /opt/sqlplus/api/alembic.ini upgrade head`.
 6. Обновите юниты из `deploy/systemd/` (§2.5), если они изменились, и
    выполните `systemctl daemon-reload`.
-7. Запустите сервис и таймеры и проверьте по §4.
+7. Запустите сервис и таймеры:
+   `systemctl start sqlplus.service sqlplus-{reap,purge,revisions,backup,alerts,metrics}.timer`.
+   Проверьте по §4.
 
 Сборка web читается один раз при старте: после `npm run build` и после
 `uv sync` нужен перезапуск сервиса.
@@ -399,7 +423,8 @@ rm rehearsal.dump
 
 | что | где | без этого |
 |---|---|---|
-| база `assist` | файл `pg_dump --format=custom`, ежедневно, копия вне хоста | отчёты, ревизии, пользователи, права, подключения и журнал запусков потеряны |
+| база `assist` | файл `pg_dump --format=custom`, ежедневно (`/var/lib/sqlplus/backups`, §7.2), копия вне хоста | отчёты, ревизии, пользователи, права, подключения и журнал запусков потеряны |
+| экспорт ревизий | Git `/var/lib/sqlplus/revisions`, ежедневно (§9), копия вне хоста | ревизии, запечатанные после dump, не вернуть |
 | ключ секретов и его версия | вне хоста, отдельно от копий базы | конверты секретов в копии не открываются (§8) |
 | прежние ключи | пока жива хоть одна копия, сделанная с ними | старую копию нельзя восстановить |
 | `/etc/sqlplus/sqlplus.env` | вне хоста, как секрет: в нём ключ | |
@@ -412,20 +437,30 @@ rm rehearsal.dump
 
 ### 7.2 Резервная копия
 
+Копию делает `sqlplus-backup.timer` (§2.5) раз в сутки; ночь, когда хост
+был выключен, догоняется сразу после загрузки. `pg_dump --format=custom`
+пишет `/var/lib/sqlplus/backups/assist-<время UTC>.dump` (0600, владелец
+`sqlplus`), из этих файлов остаются 14 последних. Внеочередная копия,
+например перед обновлением:
+
 ```sh
-install -d -m 0700 -o sqlplus -g sqlplus /var/backups/sqlplus
-runuser -u sqlplus -- pg_dump --format=custom \
-  --file=/var/backups/sqlplus/assist-$(date -u +%Y%m%dT%H%M%SZ).dump \
-  'postgresql:///assist?host=/var/run/postgresql'
+systemctl start sqlplus-backup.service
+ls -l /var/lib/sqlplus/backups
 ```
 
-`pg_dump` должен быть той же основной версии, что и сервер, или новее. В
-файле есть конверты секретов, но нет ни ключа, ни открытых секретов.
-Копию переносите вне хоста своим средством.
+`pg_dump` получает `SQLPLUS_DATABASE_URL` в командной строке, а её видит
+любой пользователь хоста. Поэтому пароля в строке нет: peer или pgpass
+(§2.1). `pg_dump` должен быть той же основной версии, что и сервер, или
+новее. В файле есть конверты секретов, но нет ни ключа, ни открытых
+секретов. Копию переносите вне хоста своим средством. Свежая ли копия,
+проверяйте каждый день: [OPS.md](OPS.md), «Ночной dump».
 
 ### 7.3 Восстановление на чистом кластере
 
-1. Поставьте PostgreSQL 16 и создайте роль и базу, как в §2.1.
+1. Поставьте PostgreSQL 16 и создайте роль и базу, как в §2.1. Если
+   SQLplus на хосте уже установлен, остановите его таймеры, как в §5 шаг
+   3: ночной dump недовосстановленной базы вытеснил бы хорошую копию.
+   Запустите их после шага 6.
 2. Восстановите файл:
 
    ```sh
@@ -495,7 +530,8 @@ pg_dump --format=custom \
 Плановая ротация, при смене администратора или по подозрению на утечку:
 
 ```sh
-systemctl stop sqlplus.service sqlplus-reap.timer sqlplus-purge.timer
+systemctl stop sqlplus-{reap,purge,revisions,backup,alerts,metrics}.timer sqlplus.service
+install -d -m 0700 -o sqlplus -g sqlplus /var/backups/sqlplus
 runuser -u sqlplus -- pg_dump --format=custom \
   --file=/var/backups/sqlplus/assist-before-rotate.dump \
   'postgresql:///assist?host=/var/run/postgresql'
@@ -554,11 +590,20 @@ as_sqlplus -p EnvironmentFile=/etc/sqlplus/rotate.env \
 |---|---|---|---|
 | `sqlplus-reap.timer` | каждые 5 минут | `sqlplus maintenance reap` | переводит в `aborted` runs, чей deadline прошёл, а процесс упал или был убит |
 | `sqlplus-purge.timer` | раз в сутки; пропущенный день — после загрузки | `sqlplus maintenance purge --batch-size 1000 --max-batches 100` | удаляет завершённые runs старше 180 дней и сессии старше 30 дней после истечения |
+| `sqlplus-revisions.timer` | раз в сутки; пропущенный день — после загрузки | `sqlplus revisions export-all`, затем `git commit` | выгружает запечатанные ревизии в локальный Git `/var/lib/sqlplus/revisions`; commit — только если что-то изменилось |
+| `sqlplus-backup.timer` | раз в сутки; пропущенная ночь — после загрузки | `pg_dump --format=custom` | копия `assist`, 14 последних (§7.2) |
+| `sqlplus-alerts.timer` | каждые 5 минут; пропущенный проход не догоняется | `sqlplus maintenance alerts` | алерты из [OPS.md](OPS.md); падает, если хоть один не `ok` |
+| `sqlplus-metrics.timer` | каждые 15 минут; пропущенный проход не догоняется | `sqlplus maintenance metrics --window-minutes 15` | пишет в журнал счётчики runs за 15 минут ([OPS.md](OPS.md)) |
 
 Сроки хранения — таблица `retention_policy` в `assist`. Ревизии, события
 публикации и записи экспорта в Git не удаляются никогда. Сколько удалит
 следующий проход, показывает `sqlplus maintenance purge --dry-run`. Формат
 вывода описан в [API.md](API.md), «Maintenance CLI».
+
+Репозиторий экспорта принадлежит `sqlplus`: смотрите его как
+`sudo -u sqlplus git -C /var/lib/sqlplus/revisions log` (от root git
+откажет из-за чужого владельца). Remote и push юнит не настраивает: копию
+вне хоста делайте своим средством, как и копию dump.
 
 Локально таймеров нет. Ту же работу выполняет cron (или планировщик
 заданий Windows):
@@ -567,6 +612,34 @@ as_sqlplus -p EnvironmentFile=/etc/sqlplus/rotate.env \
 */5 * * * * . $HOME/.config/sqlplus/env && <checkout>/api/.venv/bin/sqlplus maintenance reap > /dev/null
 17 3 * * *  . $HOME/.config/sqlplus/env && <checkout>/api/.venv/bin/sqlplus maintenance purge
 ```
+
+### 9.1 Уведомитель
+
+Юнит таймера, который завершился ошибкой или не уложился в свой
+`TimeoutStartSec=`, через `OnFailure=` запускает
+`sqlplus-notify@<имя юнита>.service`. Уведомитель из примера пишет статус
+упавшего юнита вместе с последними 12 строками его журнала в journald, с
+тегом `sqlplus-alert` и приоритетом `crit`. Замените в нём `systemd-cat`
+своей почтой или webhook. Он работает от root, без файла настроек и с тем
+же hardening, что и остальные юниты. Почта через SMTP-relay и webhook под
+ним работают, а локальный MTA, которому нужны setgid-помощник и запись в
+спул, — нет.
+
+Проверка после установки и после каждой замены команды:
+
+```sh
+systemctl stop sqlplus.service
+systemctl start sqlplus-alerts.service   # ошибка ожидаема: api остановлен
+journalctl -t sqlplus-alert -n 20 --no-pager
+systemctl start sqlplus.service
+```
+
+Через несколько секунд после второй команды `journalctl` показывает статус
+`sqlplus-alerts.service`: алерт `assist_unavailable` в состоянии `firing`,
+`checks.api` — `unavailable`. Пока алерт горит, уведомление повторяется на
+каждом проходе, раз в 5 минут ([OPS.md](OPS.md), «Алерты»). Поэтому на
+время плановых работ с остановленным api останавливайте и
+`sqlplus-alerts.timer`, как в §5 и §8.2.
 
 ## 10. Журналы
 
@@ -577,6 +650,8 @@ as_sqlplus -p EnvironmentFile=/etc/sqlplus/rotate.env \
   string, статус, длительность, `trace_id` ответа. `sqlplus-error.log` —
   только уровень `crit`: на уровне `error` nginx цитирует строку запроса
   вместе с query.
+- Уведомитель пишет записи с тегом `sqlplus-alert`:
+  `journalctl -t sqlplus-alert` (§9.1).
 - Метрики, алерты и runbooks — [OPS.md](OPS.md).
 
 ## 11. Ограничения примера
@@ -591,5 +666,8 @@ as_sqlplus -p EnvironmentFile=/etc/sqlplus/rotate.env \
 - Адрес клиента в access log хранится столько, сколько его держит
   logrotate пакета nginx (в Ubuntu — 14 дней).
 - Собственные ответы nginx (429, 502, 504) идут без профиля заголовков API.
+- Уведомитель из примера пишет только в журнал этого хоста. Чтобы о сбое
+  узнали, замените его команду (§9.1) или отправляйте записи с тегом
+  `sqlplus-alert` дальше своим сборщиком журналов.
 - HTTP/2, `MemoryDenyWriteExecute=`, `PrivateUsers=` и `ProcSubset=` не
   включены до проверки входа, потоков и отмены под ними на реальном хосте.

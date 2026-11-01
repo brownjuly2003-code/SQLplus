@@ -1026,10 +1026,16 @@ stdin (строгий UTF-8, до 4098 байт, один завершающий
 | `deploy/systemd/sqlplus.service` | Сервис API: `sqlplus serve` на `127.0.0.1:8000`, перезапуск при сбое |
 | `deploy/systemd/sqlplus-reap.service`, `sqlplus-reap.timer` | `sqlplus maintenance reap` каждые 5 минут |
 | `deploy/systemd/sqlplus-purge.service`, `sqlplus-purge.timer` | `sqlplus maintenance purge --batch-size 1000 --max-batches 100` раз в сутки; пропущенный запуск наверстывается |
+| `deploy/systemd/sqlplus-revisions.service`, `sqlplus-revisions.timer` | `sqlplus revisions export-all` в локальный Git `/var/lib/sqlplus/revisions` раз в сутки; пропущенный запуск наверстывается |
+| `deploy/systemd/sqlplus-backup.service`, `sqlplus-backup.timer` | `pg_dump` базы `assist` в `/var/lib/sqlplus/backups` раз в сутки, 14 последних копий |
+| `deploy/systemd/sqlplus-alerts.service`, `sqlplus-alerts.timer` | `sqlplus maintenance alerts` каждые 5 минут |
+| `deploy/systemd/sqlplus-metrics.service`, `sqlplus-metrics.timer` | `sqlplus maintenance metrics --window-minutes 15` каждые 15 минут |
+| `deploy/systemd/sqlplus-notify@.service` | Пример уведомителя: сбой любого юнита таймера попадает в журнал с тегом `sqlplus-alert` |
 | `deploy/nginx/sqlplus.conf` | Пример nginx перед сервисом: TLS, лимит частоты входа, прокси |
 
-Таймеры метрик и алертов описаны в [OPS.md](OPS.md). Подробности установки
-файлов — в `s14a-deploy.md` в корне репозитория и [DEPLOY.md](DEPLOY.md).
+Расписание и уведомитель описаны в [DEPLOY.md](DEPLOY.md) §9, алерты и
+метрики — в [OPS.md](OPS.md). Подробности установки файлов — в
+`s14a-deploy.md` в корне репозитория и [DEPLOY.md](DEPLOY.md).
 
 В примерах принята такая раскладка: код в `/opt/sqlplus`, файл окружения
 `/etc/sqlplus/sqlplus.env` (режим 0640, владелец root, группа `sqlplus`),

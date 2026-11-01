@@ -241,6 +241,17 @@
   юнитами бинарников с этим списком; шаги с git и sh вне CI без этих
   инструментов пропускаются, в CI (`CI` задан) — падают.
 
+### Таймеры alerts и metrics, уведомитель (S14b1)
+
+- `sqlplus-alerts` (каждые 5 минут) и `sqlplus-metrics` (каждые 15 минут)
+  устроены как reap: тот же пользователь, env-файл, `UnsetEnvironment=` и
+  hardening, порядок после `postgresql.service`. Таймеры без
+  `Persistent=`: пропущенный проход не догоняется.
+- `OnFailure=sqlplus-notify@%n.service` у всех юнитов таймеров. Пример
+  уведомителя `sqlplus-notify@.service` работает от root без env-файла и
+  пишет статус упавшего юнита в журнал с тегом `sqlplus-alert`.
+- Решения, тесты и мутации — `s14b-ops.md`, раздел «Юниты».
+
 ### nginx
 
 - http-include в `conf.d`. `sites-enabled/default` удаляется: он

@@ -1,0 +1,15 @@
+# Starts sqlplus-alerts.service every 5 minutes. Enable with
+# `systemctl enable --now sqlplus-alerts.timer`.
+
+[Unit]
+Description=SQLplus alerts every 5 minutes
+
+[Timer]
+OnCalendar=*:0/5
+# By default systemd may start the pass up to a minute late.
+AccuracySec=30s
+# No Persistent=: a pass missed while the host was off is not caught up, the
+# next one judges the state of its own time.
+
+[Install]
+WantedBy=timers.target

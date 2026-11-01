@@ -9,6 +9,7 @@ Wants=network-online.target
 # Ordering only (assist may be remote), as for the maintenance units: at boot
 # the catch-up pass waits for a local cluster, at shutdown it stops first.
 After=network-online.target postgresql.service
+OnFailure=sqlplus-notify@%n.service
 
 [Service]
 Type=oneshot

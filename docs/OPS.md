@@ -55,6 +55,20 @@ svc "$SQLPLUS" maintenance alerts; echo "exit=$?"
 состояния. Погас ли алерт, видно по последнему запуску в журнале юнита
 (команда выше).
 
+Уведомитель из примера — `deploy/systemd/sqlplus-notify@.service`. Он
+пишет статус упавшего юнита вместе с последними 12 строками его журнала в
+journald с тегом `sqlplus-alert` и приоритетом `crit`:
+
+```sh
+journalctl -t sqlplus-alert -n 20 --no-pager
+```
+
+Тот же уведомитель получает сбои reaper, purge, экспорта ревизий, dump и
+метрик. Замените его команду своей почтой или webhook и проверьте замену
+по `docs/DEPLOY.md` §9.1. На время плановых работ с остановленным api
+останавливайте и `sqlplus-alerts.timer`, иначе уведомление будет приходить
+каждые 5 минут.
+
 | Алерт | Когда `firing` | Runbook |
 |---|---|---|
 | `assist_unavailable` | Процесс api не отдал ответ на `GET /health/ready` целиком — connect, TLS, заголовки и тело — за timeout готовности плюс 2 с (`checks.api=unavailable`) или ответил не HTTP 200 с телом ready (`not_ready`). Либо собственная проверка CLI нашла `checks.assist=unavailable`, `checks.migrations` не `ok` или не прочитала журнал `run` (`checks.journal=unavailable`) | «`assist` недоступен». Если `api=not_ready`, а остальные checks `ok`, — «Пул исчерпан» |
@@ -351,9 +365,10 @@ FROM extension WHERE auth_ref IS NOT NULL GROUP BY 1;
 
 **Действия.**
 
-1. `sudo systemctl stop sqlplus.service`: rotate идёт только при
-   остановленных workers. Пока api стоит, `assist_unavailable`
-   (`api=unavailable`) в `firing` — это ожидаемо.
+1. `sudo systemctl stop sqlplus.service sqlplus-alerts.timer`: rotate идёт
+   только при остановленных workers. Пока api стоит, `assist_unavailable`
+   (`api=unavailable`) в `firing` — это ожидаемо, и без остановки таймера
+   уведомитель получал бы его каждые 5 минут.
 2. Сгенерируйте новый ключ сразу в файл, доступный только root, а не в
    терминал:
    ```sh
@@ -391,7 +406,7 @@ FROM extension WHERE auth_ref IS NOT NULL GROUP BY 1;
      Чужую смену закройте: `PATCH /api/v1/admin/users/{user_id}` с
      `{"is_active": false}`, затем новая ссылка сброса владельцу учётной
      записи. После этого откройте вход.
-6. `sudo systemctl start sqlplus.service`.
+6. `sudo systemctl start sqlplus.service sqlplus-alerts.timer`.
 7. Смените пароли target. На каждом сервере target выполните
    `ALTER ROLE <role> PASSWORD '…'`, затем в SQLplus —
    `PATCH /api/v1/admin/connections/{connection_id}` с `secret_provider` и

@@ -41,7 +41,13 @@ SERVICE_USER = "sqlplus"
 CERT = "/etc/ssl/sqlplus/fullchain.pem"
 CERT_KEY = "/etc/ssl/sqlplus/privkey.pem"
 
-MAINTENANCE = ("sqlplus-reap.service", "sqlplus-purge.service")
+# The units of `sqlplus maintenance <command>`, each started by its timer.
+MAINTENANCE = (
+    "sqlplus-reap.service",
+    "sqlplus-purge.service",
+    "sqlplus-alerts.service",
+    "sqlplus-metrics.service",
+)
 # The units that keep files, each in its own state directory.
 STATE_ROOT = "/var/lib"
 STATE = {
@@ -50,7 +56,12 @@ STATE = {
 }
 SERVICES = ("sqlplus.service", *MAINTENANCE, *STATE)
 TIMERS = tuple(name.replace(".service", ".timer") for name in SERVICES[1:])
+# OnFailure= of every unit a timer starts starts it, with the failed unit's
+# name as the instance.
+NOTIFY = "sqlplus-notify@.service"
 REAP_PERIOD_S = 5 * 60
+ALERTS_PERIOD_S = 5 * 60
+METRICS_PERIOD_S = 15 * 60
 KEEP_DUMPS = 14
 # Every binary a unit starts but sqlplus, with its Ubuntu package (None: the
 # base system): systemd-analyze verify looks for each on disk.
@@ -480,8 +491,10 @@ def _cli_commands() -> set[tuple]:
 
 
 def _subcommand_options(name: str) -> dict[str, dict[str, object]]:
-    """The options cli.py gives one subcommand parser, with their keywords."""
+    """The options cli.py gives one subcommand parser, with their literal
+    keywords: `type=` and other functions are left out."""
     tree = _tree("cli.py")
+    names = _module_values("cli.py")
     parsers = [
         node.targets[0].id
         for node in ast.walk(tree)
@@ -494,17 +507,23 @@ def _subcommand_options(name: str) -> dict[str, dict[str, object]]:
         and _value(node.value.args[0], {}) == name
     ]
     assert len(parsers) == 1, name
-    return {
-        str(_value(node.args[0], {})): {
-            key: _value(value, {}) for key, value in _keywords(node).items()
-        }
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "add_argument"
-        and isinstance(node.func.value, ast.Name)
-        and node.func.value.id == parsers[0]
-    }
+    options: dict[str, dict[str, object]] = {}
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "add_argument"
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == parsers[0]
+        ):
+            keywords: dict[str, object] = {}
+            for key, value in _keywords(node).items():
+                try:
+                    keywords[str(key)] = _value(value, names)
+                except ValueError:
+                    continue
+            options[str(_value(node.args[0], {}))] = keywords
+    return options
 
 
 def _temporary_name(file_name: str) -> str:
@@ -645,7 +664,7 @@ def test_deploy_files_pass_the_secret_scan() -> None:
     scan = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(scan)
     files = [path for path in DEPLOY.rglob("*") if path.is_file()] + [WORKFLOW]
-    assert len(files) == 12
+    assert len(files) == 17
     for path in files:
         relative = path.relative_to(ROOT).as_posix()
         assert not scan.secret_file(relative), relative
@@ -724,15 +743,30 @@ def _all(unit: dict, section: str, key: str) -> list[str]:
 
 
 _BRACED = re.compile(r"\$\{[A-Z_][A-Z0-9_]*\}")
+_SPECIFIER = re.compile(r"%(.?)")
 
 
-def _commands(name: str) -> list[list[str]]:
-    """The ExecStart lines of a unit as systemd runs them, `%%` and `$$` undone."""
+def _specified(line: str, instance: str | None) -> str:
+    """`%%` undone and a template's `%i` filled in, before the line is split."""
+
+    def expand(match: re.Match[str]) -> str:
+        if match[1] == "%":
+            return "%"
+        # Any other specifier is a mistake, %i outside a template too.
+        assert match[1] == "i" and instance is not None, line
+        return instance
+
+    return _SPECIFIER.sub(expand, line)
+
+
+def _commands(name: str, instance: str | None = None) -> list[list[str]]:
+    """The ExecStart lines of a unit as systemd runs them: `%%` and `$$`
+    undone, the `%i` of a template filled with `instance`."""
     commands = []
     for line in _all(_unit(name), "Service", "ExecStart"):
-        # A lone % is a specifier and a backslash an escape; none is meant.
-        assert "\\" not in line and "%" not in line.replace("%%", ""), name
-        words = shlex.split(line.replace("%%", "%"))
+        # A backslash is an escape; none is meant.
+        assert "\\" not in line, name
+        words = shlex.split(_specified(line, instance))
         for word in words:
             # $NAME outside braces is split at whitespace: only ${NAME} or $$.
             assert "$" not in _BRACED.sub("", word.replace("$$", "")), word
@@ -779,6 +813,15 @@ def _span_s(value: str) -> int:
     return int(match[1]) * {None: 1, "s": 1, "min": 60, "h": 3600}[match[2]]
 
 
+def _period_s(timer: str) -> int:
+    """The step of an `*:0/N` calendar: every N minutes from the full hour."""
+    calendar = _get(_unit(timer), "Timer", "OnCalendar")
+    match = re.fullmatch(r"\*:0/([1-9][0-9]?)", calendar)
+    # A step that divides the hour keeps every gap N minutes long.
+    assert match and 60 % int(match[1]) == 0, f"{timer}: {calendar}"
+    return int(match[1]) * 60
+
+
 def _serve_address() -> tuple[str, str]:
     argv = shlex.split(_get(_unit("sqlplus.service"), "Service", "ExecStart"))
     assert argv[:2] == [SQLPLUS, "serve"] and len(argv) == 6
@@ -788,8 +831,9 @@ def _serve_address() -> tuple[str, str]:
     return options["--host"], options["--port"]
 
 
-def test_unit_directory_holds_the_services_and_their_timers() -> None:
-    assert sorted(path.name for path in UNITS.iterdir()) == sorted(SERVICES + TIMERS)
+def test_unit_directory_holds_the_services_their_timers_and_the_notifier() -> None:
+    expected = [*SERVICES, *TIMERS, NOTIFY]
+    assert sorted(path.name for path in UNITS.iterdir()) == sorted(expected)
 
 
 def test_service_runs_serve_on_loopback_only() -> None:
@@ -1084,6 +1128,128 @@ def test_backup_unit_names_a_complete_dump_by_utc_time_and_keeps_the_newest_14(
         (few / name).write_bytes(b"old")
     _run(_local(keep), few, env)
     assert sorted(path.name for path in few.iterdir()) == old[:3]
+
+
+# --- alerts, metrics and the notifier (S14b1, docs/OPS.md) ------------------
+
+
+@pytest.mark.parametrize("name", SERVICES[1:])
+def test_timer_units_hand_a_failure_to_the_notifier(name: str) -> None:
+    # %n is the full name of the failed unit: the instance says which one.
+    assert _get(_unit(name), "Unit", "OnFailure") == NOTIFY.replace("@.", "@%n.")
+
+
+@pytest.mark.parametrize("name", [*SERVICES[1:], NOTIFY])
+def test_timer_units_and_the_notifier_never_wait_for_the_api(name: str) -> None:
+    # The alerts pass matters most while the api is down: no unit a timer or
+    # a failure starts needs, binds to or is ordered against sqlplus.service.
+    for setting, value in _unit(name).get("Unit", []):
+        assert SERVICES[0] not in value.split(), f"{name}: {setting}"
+
+
+def test_alerts_unit_probes_the_api_where_sqlplus_service_listens() -> None:
+    argv = shlex.split(_get(_unit("sqlplus-alerts.service"), "Service", "ExecStart"))
+    # No --api-url: the CLI default, which is the address `serve` listens on.
+    assert argv == [SQLPLUS, "maintenance", "alerts"]
+    host, port = _serve_address()
+    default = _subcommand_options("alerts")["--api-url"]["default"]
+    assert default == f"http://{host}:{port}"
+
+
+def test_metrics_unit_counts_the_window_of_its_timer_period() -> None:
+    unit = _unit("sqlplus-metrics.service")
+    argv = shlex.split(_get(unit, "Service", "ExecStart"))
+    assert argv[:4] == [SQLPLUS, "maintenance", "metrics", "--window-minutes"]
+    assert len(argv) == 5 and "--window-minutes" in _subcommand_options("metrics")
+    # Consecutive windows meet: each pass counts the period since the last.
+    assert int(argv[4]) * 60 == _period_s("sqlplus-metrics.timer")
+
+
+def test_alerts_and_metrics_passes_end_before_their_next_tick() -> None:
+    config = _config()
+    ready = config["defaults"][config["names"]["READY_TIMEOUT_VAR"]]
+    values = _module_values("observability.py")
+    statement_s = values["METRICS_STATEMENT_TIMEOUT_MS"] / 1000
+    longest = {
+        # The api probe gets the ready timeout plus the margin; then connect,
+        # the revision check and two journal reads one ready timeout each.
+        "sqlplus-alerts.service": ready + values["API_MARGIN_S"] + 4 * ready,
+        # Connect, then three journal reads under the statement timeout.
+        "sqlplus-metrics.service": ready + 3 * statement_s,
+    }
+    for name, seconds in longest.items():
+        timeout = _span_s(_get(_unit(name), "Service", "TimeoutStartSec"))
+        # Room for the longest pass at the default ready timeout; a pass that
+        # hangs anyway is stopped before the next tick.
+        period = _period_s(name.replace(".service", ".timer"))
+        assert seconds <= timeout < period, name
+        comment = _paragraph_comment(name, "TimeoutStartSec")
+        assert f"at most {_shown(seconds)} s" in comment, name
+
+
+def test_timers_run_alerts_every_5_and_metrics_every_15_minutes_no_catch_up() -> None:
+    assert _period_s("sqlplus-alerts.timer") == ALERTS_PERIOD_S
+    assert _period_s("sqlplus-metrics.timer") == METRICS_PERIOD_S
+    # By default systemd may start a timer's unit up to a minute late.
+    accuracy = {"sqlplus-alerts.timer": 30, "sqlplus-metrics.timer": 1}
+    for name, seconds in accuracy.items():
+        unit = _unit(name)
+        assert _span_s(_get(unit, "Timer", "AccuracySec")) == seconds, name
+        # No catch-up after the host was off: the next pass reads the state
+        # of its own time.
+        assert "Persistent" not in _keys(unit, "Timer"), name
+        assert _get(unit, "Install", "WantedBy") == "timers.target", name
+        assert "Unit" not in _keys(unit, "Timer"), name
+        assert (UNITS / name.replace(".timer", ".service")).is_file(), name
+
+
+def test_notifier_runs_as_root_without_the_settings_under_the_hardening() -> None:
+    unit = _unit(NOTIFY)
+    keys = _keys(unit, "Service")
+    assert _get(unit, "Service", "Type") == "oneshot"
+    # Root: systemctl reaches the manager over its private socket and reads
+    # the journal of a system unit. No settings: the env file holds the key.
+    assert not keys & {
+        "User",
+        "Group",
+        "DynamicUser",
+        "EnvironmentFile",
+        "Environment",
+        "PassEnvironment",
+    }
+    for key, value in HARDENING.items():
+        assert _get(unit, "Service", key) == value, key
+    assert not keys & WRITABLE
+    # Started by OnFailure= only; a failing notifier starts no other.
+    assert "Install" not in unit and "Restart" not in keys
+    assert "OnFailure" not in _keys(unit, "Unit")
+    assert _span_s(_get(unit, "Service", "TimeoutStartSec")) > 0
+
+
+@_needs("sh")
+def test_notifier_logs_the_status_of_the_failed_unit_whatever_systemctl_exits(
+    tmp_path: Path,
+) -> None:
+    failed = "sqlplus-alerts.service"
+    (command,) = _commands(NOTIFY, instance=failed)
+    assert command[:2] == ["/bin/sh", "-c"] and len(command) == 3
+    # Stubs first on PATH: systemctl prints each argument in brackets and a
+    # line on stderr, then exits 3 as for a failed unit; systemd-cat prints
+    # its arguments, then what it reads.
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    for stub, body in (
+        ("systemctl", "printf '[%s]' \"$@\"\necho\necho 'no journal' >&2\nexit 3"),
+        ("systemd-cat", 'echo "$*"\ncat'),
+    ):
+        (stubs / stub).write_text(f"#!/bin/sh\n{body}\n", "utf-8", newline="\n")
+        (stubs / stub).chmod(0o755)
+    env = {**os.environ, "PATH": f"{stubs}{os.pathsep}{os.environ.get('PATH', '')}"}
+    assert _run(_local(command), tmp_path, env) == (
+        "-t sqlplus-alert -p crit\n"
+        f"[status][--full][--no-pager][--lines=12][--][{failed}]\n"
+        "no journal\n"
+    )
 
 
 # --- nginx ------------------------------------------------------------------
@@ -1392,5 +1558,6 @@ def test_workflow_runs_the_checks_on_ubuntu_with_pinned_actions() -> None:
 
 
 def test_units_start_sqlplus_and_the_installed_tools_only() -> None:
-    started = {argv[0] for name in SERVICES for argv in _commands(name)}
-    assert started == {SQLPLUS, *TOOLS}
+    commands = [argv for name in SERVICES for argv in _commands(name)]
+    commands += _commands(NOTIFY, instance="sqlplus-reap.service")
+    assert {argv[0] for argv in commands} == {SQLPLUS, *TOOLS}

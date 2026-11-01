@@ -170,98 +170,49 @@ runbook «Цель недоступна» показывает, как отка�
 переходов и поддельное соединение. Тест сравнивает с UTC-моментом: по
 PEP 495 `==` между зонами для момента в «складке» всегда ложно.
 
-## Юниты для оркестратора
+## Юниты
 
-Пути, `User=`, `Group=` и `EnvironmentFile=` — те же, что у
-`sqlplus.service` из `deploy/systemd/`. Юнит алертов SHALL NOT зависеть от
-`sqlplus.service` (`Requires=`, `BindsTo=`, `After=`): он нужен как раз
-тогда, когда api лежит. Имена юнитов и функция `svc` в `docs/OPS.md`
-(статический `User=`, venv в `<каталог установки>/api/.venv`) должны
-совпасть с тем, что положено в `deploy/`.
+Юниты лежат в `deploy/systemd/` (2026-11-01): `sqlplus-alerts.service` и
+`sqlplus-alerts.timer`, `sqlplus-metrics.service` и `sqlplus-metrics.timer`,
+`sqlplus-notify@.service`. `OnFailure=sqlplus-notify@%n.service` есть у
+всех юнитов таймеров: reap, purge, revisions, backup, alerts и metrics. У
+`sqlplus.service` его нет: упавший api ловит таймер алертов. Установка и
+проверка уведомителя — `docs/DEPLOY.md` §2.5 и §9.1, пример уведомителя —
+`docs/OPS.md` «Алерты». Тесты — блок «alerts, metrics and the notifier» в
+`tests/test_s14a_deploy.py`.
 
-`sqlplus-alerts.service`:
+Отличия от черновика, который лежал здесь:
 
-```ini
-[Unit]
-Description=SQLplus alerts (ARCHITECTURE §10)
-OnFailure=sqlplus-notify@%n.service
-
-[Service]
-Type=oneshot
-User=<как у sqlplus.service>
-Group=<как у sqlplus.service>
-EnvironmentFile=<как у sqlplus.service>
-# Как у reap: CLI их и так не читает (load_database_settings).
-UnsetEnvironment=SQLPLUS_WEB_ROOT SQLPLUS_TARGET_SSLROOTCERT
-WorkingDirectory=<каталог установки>
-ExecStart=<каталог установки>/api/.venv/bin/sqlplus maintenance alerts
-TimeoutStartSec=60
-```
-
-Флаг `--api-url` нужен, только если `sqlplus.service` слушает не
-`127.0.0.1:8000`. Самый долгий проход: api получает один срок — timeout
-готовности плюс 2 с, затем connect, проверка revision и два запроса
-журнала, каждый в пределах timeout готовности вместе с ожиданием
-блокировок. При 3 с по умолчанию это не больше 17 с.
-
-`sqlplus-alerts.timer` — без `Persistent=`: пропущенный проход догонять
-незачем, следующий оценит текущее состояние.
-
-```ini
-[Unit]
-Description=SQLplus alerts every 5 minutes
-
-[Timer]
-OnCalendar=*:0/5
-AccuracySec=30s
-
-[Install]
-WantedBy=timers.target
-```
-
-`sqlplus-notify@.service` — пример уведомителя; оператор заменяет
-`systemd-cat` своей почтой или webhook. В выводе `systemctl status` —
-последние строки алертов, а в них только enum и счётчики.
-
-```ini
-[Unit]
-Description=SQLplus: notify the operator that %i failed
-
-[Service]
-Type=oneshot
-ExecStart=/bin/sh -c 'systemctl status --no-pager --lines=12 %i | systemd-cat -t sqlplus-alert -p crit'
-```
-
-`sqlplus-metrics.service` и `sqlplus-metrics.timer` — по желанию, для
-истории в журнале. Окна соседних запусков смещены на дрожание старта
-таймера: это диагностика, а не учёт.
-
-```ini
-[Service]
-Type=oneshot
-User=<как у sqlplus.service>
-Group=<как у sqlplus.service>
-EnvironmentFile=<как у sqlplus.service>
-UnsetEnvironment=SQLPLUS_WEB_ROOT SQLPLUS_TARGET_SSLROOTCERT
-WorkingDirectory=<каталог установки>
-ExecStart=<каталог установки>/api/.venv/bin/sqlplus maintenance metrics --window-minutes 15
-# connect и три запроса по 30 с — не больше 93 с.
-TimeoutStartSec=120
-
-[Timer]
-OnCalendar=*:0/15
-AccuracySec=1s
-```
-
-Строки для `docs/DEPLOY.md`:
-
-- `sudo systemctl enable --now sqlplus-alerts.timer sqlplus-metrics.timer`
-- `systemctl list-timers 'sqlplus-*'`
-- Проверка уведомителя после установки: `sudo systemctl stop
-  sqlplus.service`, затем `sudo systemctl start sqlplus-alerts.service` —
-  команда вернёт ошибку, это ожидаемо. Затем `journalctl -t sqlplus-alert -n
-  20` должен показать запись уведомителя. В конце `sudo systemctl start
-  sqlplus.service`.
+- Нет `WorkingDirectory=`. Миграции CLI находит в пакете
+  (`script_location = "sqlplus:alembic"`), как у reap и purge.
+- `Wants=` и `After=network-online.target postgresql.service`, как у reap:
+  с локальным PostgreSQL проход при загрузке ждёт кластер, а при выключении
+  хоста останавливается раньше него. Ни один из этих юнитов и уведомитель
+  не ссылаются на `sqlplus.service`; тест проверяет все три.
+- Hardening — тот же блок, что у `sqlplus.service`.
+- `--api-url` не задан. Тест сверяет значение CLI по умолчанию с адресом,
+  который `sqlplus.service` передаёт `sqlplus serve`.
+- `TimeoutStartSec=` больше самого долгого прохода при timeout готовности
+  3 с и меньше периода таймера: у alerts 60 с при 17 с и периоде 5 минут, у
+  metrics 120 с при 93 с и периоде 15 минут. Самый долгий проход тест
+  считает из констант кода и сверяет с комментарием юнита.
+- Уведомитель работает от root без `EnvironmentFile=`. Пользователь
+  `sqlplus` не читает журнал системного юнита, а root и без capabilities
+  доходит до менеджера по его private socket, без D-Bus. Мастер-ключ в
+  окружение уведомителя не попадает. Hardening тот же, только без `User=`.
+- Команда уведомителя:
+  `systemctl status --full --no-pager --lines=12 -- "%i" 2>&1 | systemd-cat -t sqlplus-alert -p crit`.
+  - `%i`, а не `%I`: имя упавшего юнита нужно как есть, а `%I` заменил бы
+    `-` на `/`.
+  - `--` и кавычки: имя идёт одним аргументом и не читается как ключ.
+  - `--full`: строки журнала не обрезаются по ширине и тогда, когда ту же
+    команду запускают в терминале.
+  - `2>&1`: ошибки systemctl тоже попадают в записи с тегом.
+  - Exit 3, который `systemctl status` возвращает для упавшего юнита,
+    уведомитель не роняет: код пайпа — у `systemd-cat`.
+  - `TimeoutStartSec=1min` останавливает и зависшую почту или webhook.
+- У уведомителя нет `OnFailure=` и `[Install]`: упавший уведомитель не
+  запускает другой, а сам он стартует только через `OnFailure=`.
 
 ## Мутации
 
@@ -334,6 +285,29 @@ TLS-сокет, а у исходного сокета после `wrap_socket` �
 его без подмены резолвера не получить. Сам отказ — одна проверка флага под
 той же блокировкой, что и `expire()`.
 
+### Юниты
+
+Харнесс — `.myflow/orchestrator/s14b1u_mutate.py`, устроен как у доработки
+по ревью, но гоняет `tests/test_s14a_deploy.py` системным Python из корня.
+Мутирует юниты, а U8, U9 и U18–U20 — `sqlplus.service` и константы кода,
+из которых тесты считают адрес и самый долгий проход. Все 45 мутаций
+убиты, прогон занял 323 с.
+
+| мутация | её убивает |
+|---|---|
+| U1, U3: нет `OnFailure=` у backup и revisions; U2: `%N` вместо `%n` у reap | `test_timer_units_hand_a_failure_to_the_notifier[<юнит>]` |
+| U4, U5: `sqlplus.service` в `After=` и `Wants=` алертов; U6: `Requires=sqlplus.service` у уведомителя | `test_timer_units_and_the_notifier_never_wait_for_the_api[<юнит>]` |
+| U7: явный `--api-url`; U8: `sqlplus.service` на порту 8001; U9: `SERVE_PORT = 8001` в `cli.py` | `test_alerts_unit_probes_the_api_where_sqlplus_service_listens` (U8 — и тест прокси nginx: он идёт на тот же адрес) |
+| U10, U11: окно metrics 60 минут или по умолчанию; U12, U13: таймер metrics `*:0/10` и `*:0/7` | `test_metrics_unit_counts_the_window_of_its_timer_period` (U12, U13 — и тест таймеров) |
+| U14–U16: `TimeoutStartSec` 10 с и 5 минут у alerts, 90 с у metrics; U17: «at most 15 s» в комментарии | `test_alerts_and_metrics_passes_end_before_their_next_tick` |
+| U18–U20: в коде timeout готовности 5 с, запас api 3 с, statement timeout 40 с | тот же (U18 — и тест примера env-файла) |
+| U21, U22: у таймера alerts нет `AccuracySec=` или есть `Persistent=true`; U23: alerts `*:0/15`; U24, U25: у metrics `AccuracySec=1min` или `Persistent=true` | `test_timers_run_alerts_every_5_and_metrics_every_15_minutes_no_catch_up` |
+| U26–U33: у уведомителя `User=sqlplus`, `EnvironmentFile=`, нет `ProtectSystem=`, есть `CAP_DAC_READ_SEARCH` и `OnFailure=`, нет `TimeoutStartSec=`, есть `[Install]`, `Type=simple` | `test_notifier_runs_as_root_without_the_settings_under_the_hardening` |
+| U34–U40: без `2>&1`, приоритет `err`, `--lines=50`, `%I`, `&&` вместо `\|`, тег `sqlplus`, `/usr/bin/sh` | `test_notifier_logs_the_status_of_the_failed_unit_whatever_systemctl_exits` (U37, U40 — и тест инструментов юнитов) |
+| U41: алерты без `SQLPLUS_TARGET_SSLROOTCERT` в `UnsetEnvironment=`; U43: `Restart=on-failure` | `test_maintenance_units_need_neither_web_build_nor_target_ca[sqlplus-alerts.service]` |
+| U42: алерты без `ProtectHome=`; U45: metrics с `User=root` | `test_services_share_user_env_file_and_hardening[<юнит>]` |
+| U44: metrics без `postgresql.service` в `After=` | `test_units_start_after_a_local_postgresql_and_stop_before_it[sqlplus-metrics.service]` |
+
 ## Прогоны
 
 - **RED на `6a8e14d`.** Файл тестов на месте, кода S14b1 нет: 50 failed и
@@ -388,14 +362,22 @@ TLS-сокет, а у исходного сокета после `wrap_socket` �
 - **Линтер и типы.** `ruff` 0.15.22: format и check чистые. mypy ratchet:
   PASS, 202 ошибки, как в baseline.
 
+### Юниты (Windows, системный Python 3.13)
+
+- **RED до юнитов.** `tests/test_s14a_deploy.py` с новыми тестами: 24
+  failed и 43 passed — файлов юнитов ещё не было.
+- **GREEN.** 67 passed. Поведение уведомителя тест проверяет, запуская его
+  `ExecStart` через `sh` с заглушками `systemctl` (exit 3 и строка в
+  stderr) и `systemd-cat`.
+- **Линтер.** `ruff` 0.15.22: format и check чистые.
+
 ## Открыто
 
 ### Юниты и проверки на Linux
 
-- Положить юниты из раздела «Юниты» в `deploy/systemd/` и строки в
-  `docs/DEPLOY.md`; сверить имена с `docs/OPS.md`.
-- Цепочку `OnFailure=` проверить на первом Linux-развёртывании, по
-  проверке уведомителя из того же раздела: на iMac systemd нет.
+- Цепочку `OnFailure=` проверить на первом Linux-развёртывании по
+  `docs/DEPLOY.md` §9.1. На iMac systemd нет, а `systemd-analyze verify` в
+  `deploy-check.yml` проверяет файлы юнитов, но ничего не запускает.
 - `ci_local.py --runner linux` (DoD S14b) и весь API-набор на iMac.
 - Браузерные проверки не нужны: UI не менялся.
 

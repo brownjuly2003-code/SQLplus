@@ -1,0 +1,56 @@
+# The alerts of ARCHITECTURE.md §10 (docs/OPS.md): one canonical JSON line
+# per alert, exit 1 unless every one is ok, and then OnFailure= hands the
+# failure to the notifier. Started every 5 minutes by sqlplus-alerts.timer.
+
+[Unit]
+Description=SQLplus alerts pass
+Wants=network-online.target
+# Ordering only (assist may be remote): with a local PostgreSQL a pass waits
+# for the cluster at boot, and a host shutdown stops it before the cluster.
+# Nothing on sqlplus.service: the pass matters most while the api is down,
+# and it probes the api over HTTP.
+After=network-online.target postgresql.service
+OnFailure=sqlplus-notify@%n.service
+
+[Service]
+Type=oneshot
+User=sqlplus
+Group=sqlplus
+EnvironmentFile=/etc/sqlplus/sqlplus.env
+# The CLI reads only the database URL and the ready timeout; unset anyway, as
+# for the other maintenance units.
+UnsetEnvironment=SQLPLUS_WEB_ROOT SQLPLUS_TARGET_SSLROOTCERT
+# The api is probed at the CLI default http://127.0.0.1:8000, where
+# sqlplus.service listens; another --port there needs --api-url here.
+ExecStart=/opt/sqlplus/api/.venv/bin/sqlplus maintenance alerts
+# The longest pass at the default ready timeout of 3 s: the api probe gets
+# the ready timeout plus 2 s, then connect, the revision check and two
+# journal reads get the ready timeout each, at most 17 s. A pass that hangs
+# anyway is stopped before the next tick, and the notifier hears of it.
+TimeoutStartSec=60
+
+# Hardening as in sqlplus.service (s14a-deploy.md).
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077

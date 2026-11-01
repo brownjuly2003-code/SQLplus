@@ -1,0 +1,53 @@
+# Run counts for the journal (docs/OPS.md): canonical JSON lines of the runs
+# finished in the window by connection, kind, status and error class, and of
+# the runs still running. Started every 15 minutes by sqlplus-metrics.timer;
+# the windows of consecutive passes meet up to the start jitter of the timer:
+# diagnostics, not accounting.
+
+[Unit]
+Description=SQLplus run metrics pass
+Wants=network-online.target
+# Ordering only (assist may be remote): with a local PostgreSQL a pass waits
+# for the cluster at boot, and a host shutdown stops it before the cluster.
+After=network-online.target postgresql.service
+OnFailure=sqlplus-notify@%n.service
+
+[Service]
+Type=oneshot
+User=sqlplus
+Group=sqlplus
+EnvironmentFile=/etc/sqlplus/sqlplus.env
+# The CLI reads only the database URL and the ready timeout; unset anyway, as
+# for the other maintenance units.
+UnsetEnvironment=SQLPLUS_WEB_ROOT SQLPLUS_TARGET_SSLROOTCERT
+# The window is the timer period, written out.
+ExecStart=/opt/sqlplus/api/.venv/bin/sqlplus maintenance metrics --window-minutes 15
+# The longest pass at the default ready timeout of 3 s: connect, then three
+# journal reads of at most 30 s each, lock waits included, at most 93 s.
+TimeoutStartSec=120
+
+# Hardening as in sqlplus.service (s14a-deploy.md).
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077

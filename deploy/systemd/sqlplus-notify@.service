@@ -1,0 +1,49 @@
+# Example notifier (docs/OPS.md): OnFailure= of every unit a SQLplus timer
+# starts runs sqlplus-notify@<that unit>.service. It copies the status of the
+# failed unit, its last 12 journal lines included, into the journal as
+# critical entries tagged sqlplus-alert (`journalctl -t sqlplus-alert`).
+# Replace systemd-cat with your mail or webhook command; the alert lines
+# carry enums and counters only.
+
+[Unit]
+Description=SQLplus: notify the operator that %i failed
+
+[Service]
+Type=oneshot
+# Root without the settings file: systemctl reaches the manager over its
+# private socket and reads the journal of a system unit, which the sqlplus
+# user may not; the master key stays out of this environment. Errors of
+# systemctl go into the entries too, and its exit code (3 for a failed unit)
+# is not the notifier's. No OnFailure=: a failing notifier starts no other.
+ExecStart=/bin/sh -c 'systemctl status --full --no-pager --lines=12 -- "%i" 2>&1 | systemd-cat -t sqlplus-alert -p crit'
+# A mail or webhook command that hangs is stopped too.
+TimeoutStartSec=1min
+
+# Hardening as in sqlplus.service (s14a-deploy.md) but for User=: no
+# capability, a read-only file system. A replacement that drops mail into a
+# local MTA (a setgid helper writing its spool) does not run under it; mail
+# through an SMTP relay or a webhook does.
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
