@@ -426,12 +426,23 @@
 все мутации сам. Список переименован; скрипт теперь сначала гоняет чистый
 код и без зелёного baseline мутации не запускает.
 
-Доработка C: таблицы нет. 58 мутаций подготовлены — юнит revisions (28:
-шаги git, commit только при изменении, исключение временных файлов,
-`StateDirectory`, unset, порядок, hardening), юнит backup (22: флаги
-`pg_dump`, один аргумент URL, имя по UTC, 14 последних, unset), таймеры
-(5), workflow (3: пакеты и порядок установки) — и не прогнаны: общий прогон
-остановлен в конце сессии раньше, чем до них дошла очередь.
+Доработка C: 58 мутаций (R1–R28 юнит revisions, K1–K22 юнит backup, T1–T5
+таймеры, X1–X3 workflow) прогнал оркестратор 2026-11-01 на main после
+cherry-pick (`589637c`), по одной на прогон `test_s14a_deploy.py`, файл
+каждый раз восстановлен, хэши сверены; все убиты.
+
+| мутация | её убивает |
+|---|---|
+| R1 нет `postgresql.service` в `After=`, R2 `Wants=` на него; K1, K2 — то же у backup (`Requires=`) | `test_units_start_after_a_local_postgresql_and_stop_before_it` |
+| R3 web root не снят, R4 снят ключ, R5 снят connect timeout, R22 `Type=simple`, R23 `[Install]`, R24 `Restart=on-failure`, R25 и K21 без `TimeoutStartSec`; K3 ключ не снят, K4 снят URL базы | `test_revisions_and_backup_units_unset_what_they_do_not_use` |
+| R6 `StateDirectoryMode=0750`, R7 `StateDirectory=sqlplus`, R8 `ReadWritePaths`, R9 `WorkingDirectory` выше, R26 `User=root`; K17 0755, K18 `UMask=0027`, K19 backup в каталоге ревизий | `test_services_share_user_env_file_and_hardening` |
+| R10 export-all в другой каталог, R11 `--output`, R17 gc в фоне, R18 системный git config, R27 нет шага export; R12, R13, R14, R15, R16, R20 — и следующий тест | `test_revisions_unit_exports_into_its_repository_and_never_pushes` |
+| R12 commit и push, R13 временные файлы не исключены, R14 другой шаблон исключения, R15 commit без проверки изменений, R16 commit только без изменений, R19 другой автор, R20 `init` без имени ветки, R28 другое сообщение | `test_revisions_unit_commits_each_change_once_and_no_temporary_file` |
+| R21 git из `/usr/local`, K20 `pg_dump` одного major, K22 ротация через `/usr/bin/sh`; K6, K9, K13 — и тесты backup | `test_units_start_sqlplus_and_the_installed_tools_only` |
+| K5 plain format, K7 без `--no-password`, K8 дамп сразу в итоговое имя, K11 хранить 13, K12 хранить 15, K16 ротация до переименования; K6 URL без скобок, K9 одиночный `%` в формате даты, K13 удаление по возрасту | `test_backup_unit_dumps_assist_in_custom_format_into_its_directory` |
+| K10 местное время в имени, K14 ротация считает любой `assist-*.dump`, K15 переименованный дамп вне ротации; K6, K8, K9, K11–K13, K16 | `test_backup_unit_names_a_complete_dump_by_utc_time_and_keeps_the_newest_14` |
+| T1 revisions weekly, T2 backup без догона, T3 таймер backup запускает export, T4 `multi-user.target`, T5 backup в 03:00 | `test_timers_export_revisions_and_dump_assist_daily_with_catch_up` |
+| X1 apt без git, X2 apt без postgresql-client, X3 тесты до установки пакетов | `test_workflow_runs_the_checks_on_ubuntu_with_pinned_actions` |
 
 ## Прогоны
 
@@ -476,10 +487,20 @@
   files=561, allowlisted=9 (девятая — sentinel URL теста export-all, то же
   значение, что уже в allowlist); `ci_local.py --list` — `deploy-check/examples`
   8 шагов, установка пакетов до тестов.
+- Интеграция в main (оркестратор, 2026-11-01): три коммита — cherry-pick без
+  конфликтов (`6647851`, `a6ae661`, `589637c`). Windows, системный Python
+  3.13.7: `tests/test_s14a_deploy.py`, `tests/test_api_index.py`,
+  `tests/test_specs_coverage.py` — 59 passed за 1,93 с; `api/.venv`, служба
+  PostgreSQL 16: `test_cli_revisions_export_all_s14a3b.py` и
+  `test_cli_revision_git_s4b.py` — 20 passed за 61,55 с. Мутации C — 58,
+  все убиты, 970 с (baseline 42 passed за 49 с: машину делили другие
+  сессии). Харнесс первого прохода (`s14a3b_scratch/mutate.py`) не
+  сохранился; для прогона C написан заменитель с теми же путями и одним
+  подпроцессом pytest на мутацию — прежние 158 мутаций он не содержит, они
+  убиты раньше (таблицы выше).
 
 ## Открыто
 
-- Мутации доработки C (58) и их таблица в «Мутации»: на ветке их нет.
 - Прогон `deploy-check`: `ci_local.py --repo D:/SQLplus --runner linux`.
   Только он подтверждает `nginx -t` nginx 1.24 из Ubuntu 24.04 на примере и
   `systemd-analyze verify` systemd 255 без предупреждений по девяти файлам
