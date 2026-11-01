@@ -98,8 +98,10 @@
 - `sqlplus serve` раздаёт веб-оболочку из `SQLPLUS_WEB_ROOT` (S14a3a).
 - Остановка: новые запросы получают 503, незавершённые запуски
   отменяются, клиент отменённого запроса получает 499 (S14a1).
-- `sqlplus maintenance reap`, `purge`, `metrics` и `alerts` для таймеров
-  (S14a2, S14b1).
+- `sqlplus maintenance reap`, `purge`, `metrics` и `alerts` для таймеров.
+  Им нужны только DSN и timeout готовности; чтение журнала и проба api
+  ограничены по времени; окна и cutoff reaper считаются в UTC, и переход на
+  летнее время их не сдвигает (S14a2, S14b1).
 - Пример env-файла, systemd-юниты с hardening, nginx с TLS и ограничением
   частоты входа; ежедневный экспорт ревизий в Git и ночной `pg_dump`
   (S14a3b).

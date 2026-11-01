@@ -2,7 +2,9 @@
 
 The operator commands (docs/API.md «Users», «Security operations CLI»;
 docs/SECURITY.md SI-16) use sync psycopg with `SQLPLUS_DATABASE_URL`;
-`maintenance purge` runs the async batch of the admin purge route.
+`maintenance purge` runs the async batch of the admin purge route. The
+`maintenance` commands read only the DSN and the ready timeout
+(load_database_settings): a timer runs them while the api may be down.
 Exit 0 on success; any failure is a non-zero exit with one stderr line.
 No password, hash, token, key or DSN ever reaches the output.
 """
@@ -37,8 +39,10 @@ from sqlplus.clock import rfc3339, utc_now
 from sqlplus.config import (
     KEY_FORM,
     KEY_VERSION_FORM,
+    DatabaseSettings,
     Settings,
     SettingsError,
+    load_database_settings,
     load_settings,
 )
 from sqlplus.db import application_head_revision, silence_psycopg_loggers
@@ -335,7 +339,7 @@ def run_serve(*, host: str, port: int) -> None:
     asyncio.run(serve(), loop_factory=loop_factory)
 
 
-def _connect(settings: Settings, label: str) -> psycopg.Connection:
+def _connect(settings: Settings | DatabaseSettings, label: str) -> psycopg.Connection:
     """A sync connection bounded by the ready timeout, like the pool.
 
     Only a failed connect is "unavailable": after it, an OperationalError
@@ -349,7 +353,9 @@ def _connect(settings: Settings, label: str) -> psycopg.Connection:
         raise CliError(f"{label}: the assist database is unavailable") from None
 
 
-async def _connect_async(settings: Settings, label: str) -> psycopg.AsyncConnection:
+async def _connect_async(
+    settings: Settings | DatabaseSettings, label: str
+) -> psycopg.AsyncConnection:
     """`_connect` for the async batch the admin purge route also runs."""
     silence_psycopg_loggers()
     try:
@@ -358,7 +364,7 @@ async def _connect_async(settings: Settings, label: str) -> psycopg.AsyncConnect
         raise CliError(f"{label}: the assist database is unavailable") from None
 
 
-def _conninfo(settings: Settings) -> str:
+def _conninfo(settings: Settings | DatabaseSettings) -> str:
     return make_conninfo(
         settings.database_url.get_secret_value(),
         connect_timeout=max(1, int(settings.ready_timeout_s)),
@@ -748,7 +754,7 @@ def _maintenance_reap(args: argparse.Namespace) -> int:
     `running` after a crashed worker or a cleanup that outlasted the
     shutdown wait. A timer runs this; the output is the aborted run count.
     """
-    settings = load_settings()
+    settings = load_database_settings()
     with _connect(settings, "maintenance reap") as conn:
         aborted = reap_runs(conn)
     print(len(aborted))
@@ -756,7 +762,7 @@ def _maintenance_reap(args: argparse.Namespace) -> int:
 
 
 async def _purge_entities(
-    settings: Settings, *, batch_size: int, max_batches: int, dry_run: bool
+    settings: DatabaseSettings, *, batch_size: int, max_batches: int, dry_run: bool
 ) -> None:
     conn = await _connect_async(settings, "maintenance purge")
     async with conn:
@@ -805,7 +811,7 @@ def _maintenance_purge(args: argparse.Namespace) -> int:
     on a concurrent purge, and `--max-batches` bounds one invocation; rows
     left over go to the next one. One canonical JSON line per entity.
     """
-    settings = load_settings()
+    settings = load_database_settings()
     asyncio.run(
         _purge_entities(
             settings,
@@ -823,11 +829,22 @@ def _maintenance_metrics(args: argparse.Namespace) -> int:
 
     Canonical JSON lines: the window, then terminal runs finished in it by
     connection, kind, status and error class, then running runs by
-    connection and kind. Ids, enums, counts and times only.
+    connection and kind. Ids, enums, counts and times only. A lock on
+    `run` held past the ready timeout, or a statement past its own bound,
+    is one stderr line and exit 1 (observability.metrics).
     """
-    settings = load_settings()
+    settings = load_database_settings()
     with _connect(settings, "maintenance metrics") as conn:
-        lines = observability.metrics(conn, timedelta(minutes=args.window_minutes))
+        try:
+            lines = observability.metrics(
+                conn,
+                timedelta(minutes=args.window_minutes),
+                lock_timeout_s=settings.ready_timeout_s,
+            )
+        except (psycopg.errors.LockNotAvailable, psycopg.errors.QueryCanceled):
+            raise CliError(
+                "maintenance metrics: the run journal read timed out"
+            ) from None
     for line in lines:
         print(canonicalize(line), flush=True)
     return 0
@@ -840,7 +857,7 @@ def _maintenance_alerts(args: argparse.Namespace) -> int:
     Exit 1 with one stderr line naming every alert that is not ok: the timer
     unit hands the failure to the operator's notifier (docs/OPS.md).
     """
-    settings = load_settings()
+    settings = load_database_settings()
     silence_psycopg_loggers()
     lines = observability.evaluate_alerts(
         _conninfo(settings),

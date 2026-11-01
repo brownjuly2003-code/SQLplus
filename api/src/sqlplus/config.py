@@ -99,6 +99,20 @@ class Settings(BaseModel):
         return repr(self)
 
 
+class DatabaseSettings(BaseModel):
+    """What the maintenance commands read: the assist DSN and the ready timeout.
+
+    A timer runs them while the api may be down for a setting they never
+    use (a web root without index.html, a broken target CA, the master
+    key), so those are not read at all (load_database_settings).
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    database_url: SecretStr
+    ready_timeout_s: float = DEFAULT_READY_TIMEOUT_S
+
+
 def _require(variable: str) -> str:
     value = os.environ.get(variable)
     if value is None or value == "":
@@ -295,4 +309,13 @@ def load_settings() -> Settings:
         ready_timeout_s=_ready_timeout_s(),
         target_sslrootcert=_target_sslrootcert(),
         web_root=_web_root(),
+    )
+
+
+def load_database_settings() -> DatabaseSettings:
+    """`SQLPLUS_DATABASE_URL` and `SQLPLUS_READY_TIMEOUT_S`, checked as above."""
+    database_url = _database_url()
+    return DatabaseSettings(
+        database_url=SecretStr(database_url),
+        ready_timeout_s=_ready_timeout_s(),
     )

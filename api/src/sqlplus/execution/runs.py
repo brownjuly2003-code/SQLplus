@@ -7,7 +7,7 @@ import re
 from collections.abc import Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Protocol
 from uuid import UUID, uuid4
 
@@ -239,7 +239,9 @@ def reap_runs(
         now_row = connection.execute("SELECT clock_timestamp()").fetchone()
         if now_row is None or not isinstance(now_row[0], datetime):
             raise AssistUnavailable()
-        cutoff = now_row[0] - REAPER_GRACE
+        # In UTC: psycopg returns the session TimeZone, and five seconds
+        # back on that wall clock can land in the hour a DST change skips.
+        cutoff = now_row[0].astimezone(timezone.utc) - REAPER_GRACE
     rows = connection.execute(_REAPER_SQL, (cutoff,)).fetchall()
     connection.commit()
     return [UUID(str(row[0])) for row in rows]

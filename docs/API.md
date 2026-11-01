@@ -1478,6 +1478,15 @@ Backup assist DB без соответствующего key остаётся н
 ошибка driver — `sqlplus: maintenance <command> failed`, неверный аргумент
 (неканоническое число, не origin) — exit 2.
 
+Из окружения команды читают только `SQLPLUS_DATABASE_URL` и
+`SQLPLUS_READY_TIMEOUT_S` с проверками `sqlplus serve`: таймер запускает их
+и тогда, когда api не стартует из-за `SQLPLUS_WEB_ROOT` или
+`SQLPLUS_TARGET_SSLROOTCERT`. Нет DSN или неверный timeout — одна строка
+с именем переменной, без значения (например
+`SQLPLUS_DATABASE_URL is missing or empty`), и exit 1. Время окон и cutoff —
+абсолютное, в UTC по часам `assist`: переход на летнее время не делает
+сутки окна 23- или 25-часовыми.
+
 - `sqlplus maintenance reap` — один проход reaper (`EXEC_PIPELINE.md` §11.3):
   cutoff — время `assist` минус `reaper_grace_ms`, каждый `running` run с
   `deadline_at` раньше cutoff получает `aborted/deadline_reaper` тем же
@@ -1500,7 +1509,10 @@ Backup assist DB без соответствующего key остаётся н
   журнала таймера (`docs/OPS.md`). N — 1..1440 каноническими цифрами, по
   умолчанию 15. `to` — время `assist`, окно — `from <= finished_at < to`,
   `from = to − N минут`; все строки читает одна transaction REPEATABLE READ
-  READ ONLY. Строки canonical JSON: первая — `metric=window` с
+  READ ONLY с `lock_timeout`, равным timeout готовности, и
+  `statement_timeout` 30 с на каждый запрос. Не уложилась — stdout пуст,
+  одна строка `sqlplus: maintenance metrics: the run journal read timed out`
+  и exit 1. Строки canonical JSON: первая — `metric=window` с
   `window_minutes`, `from`, `to`, `finished`, `running`, `overdue`; затем
   `metric=finished` на каждую группу terminal runs окна (`from`, `to`,
   `connection_id`, `kind`, `status`, `error_class`, `count`); затем
@@ -1516,16 +1528,21 @@ Backup assist DB без соответствующего key остаётся н
   unit (`docs/OPS.md`). ORIGIN — `http`/`https` origin без userinfo, path,
   query и fragment, порт 1..65535 каноническими цифрами; по умолчанию
   `http://127.0.0.1:8000`, адрес `sqlplus serve` по умолчанию. Команда
-  делает `GET <ORIGIN>/health/ready` без proxy и redirect с timeout
-  готовности плюс 2 с и сама проверяет `assist`: своё соединение с
-  `connect_timeout` и `statement_timeout`, равными timeout готовности, и
-  revision, как `/health/ready`. Три строки canonical JSON по порядку, у
-  каждой `alert` и `state` (`ok`, `firing` или `unknown`):
+  делает `GET <ORIGIN>/health/ready` без proxy и redirect с одним общим
+  сроком на connect, TLS handshake, заголовки и тело — timeout готовности
+  плюс 2 с; по сроку соединение закрывается. Затем сама проверяет `assist`:
+  своё соединение с `connect_timeout` и `statement_timeout`, равными
+  timeout готовности (он ограничивает и ожидание блокировок), revision, как
+  `/health/ready`, и чтение журнала `run`. Три строки canonical JSON по
+  порядку, у каждой `alert` и `state` (`ok`, `firing` или `unknown`):
   - `assist_unavailable` с `checks`: `api` — `ok` только у HTTP 200 с
-    телом ready не больше 4096 bytes, `not_ready` у другого ответа,
-    `unavailable` без ответа; `assist` и `migrations` — в состояниях
-    `/health/ready`. `firing`, если хотя бы один check не `ok`; тело ответа
-    api не печатается.
+    телом ready не больше 4096 bytes, полученного в срок, `not_ready` у
+    другого ответа, `unavailable` без ответа в срок; `assist` и
+    `migrations` — в состояниях `/health/ready`; `journal` — `ok`, если
+    журнал прочитан, `unavailable`, если чтение `run` не удалось (timeout,
+    блокировка), `unknown`, если не начиналось (`assist` или `migrations`
+    не `ok`). `firing`, если хотя бы один check не `ok`; тело ответа api не
+    печатается.
   - `queue_timeout` — `count` runs `failed/queue_timeout` с `finished_at`
     за 15 минут до времени `assist` (`from`, `to`); `firing` при
     `count > 0`.
@@ -1534,7 +1551,7 @@ Backup assist DB без соответствующего key остаётся н
     `timeouts × 100 > runs × 10`. `aborted/deadline_reaper` — не timeout,
     пустое окно — `ok`.
 
-  Если `assist` недоступна или её revision не равна head, `queue_timeout` и
+  Если журнал не прочитан (`checks.journal` не `ok`), `queue_timeout` и
   `timeout_share` — `unknown` с `null` в `from`, `to` и счётчиках.
   Недоступная `assist` — не ошибка команды, а состояние в строках. Все
   `ok` — exit 0; иначе после строк одна stderr-строка

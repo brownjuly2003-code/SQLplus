@@ -179,7 +179,7 @@ Admission SHALL закрываться по SIGTERM (Windows — эквивал�
 - **THEN** первые шесть доходят до API (HTTP 401 `unauthenticated` или 200); седьмой получает HTTP 429 от nginx, не доходя до API, и UI показывает `auth.rate_limited` «Слишком много попыток входа с этого адреса. Подождите минуту и повторите.»; запись access log содержит путь без query string и статус 429
 
 ## Requirement: метрики запусков и алерты по таймеру
-Таймер развёртывания SHALL запускать `sqlplus maintenance alerts`; метрики SHALL читаться командой `sqlplus maintenance metrics` (`docs/API.md` «Maintenance CLI», runbooks — `docs/OPS.md`). Обе команды SHALL работать вне процесса api и SHALL печатать только id, закрытые enum, счётчики и время, но не параметры, SQL, логины, имена подключений, DSN и секреты. Окно SHALL отсчитываться по часам `assist`, быть полуоткрытым по `finished_at` и SHALL NOT быть шире суток; metrics SHALL читать все строки одним snapshot. Алерты `docs/ARCHITECTURE.md` §10: `assist_unavailable` SHALL срабатывать, если api не ответил ready на `GET /health/ready` или собственная проверка CLI не нашла `assist` на head миграций; `queue_timeout` — при хотя бы одном `failed/queue_timeout` за 15 минут; `timeout_share` — когда `timeout` больше 10 % terminal runs за 15 минут. Без журнала на head run-алерты SHALL быть `unknown`. Алерт не в `ok` SHALL давать exit 1.
+Таймер развёртывания SHALL запускать `sqlplus maintenance alerts`; метрики SHALL читаться командой `sqlplus maintenance metrics` (`docs/API.md` «Maintenance CLI», runbooks — `docs/OPS.md`). Обе команды SHALL работать вне процесса api и SHALL печатать только id, закрытые enum, счётчики и время, но не параметры, SQL, логины, имена подключений, DSN и секреты. Окно SHALL отсчитываться по часам `assist` в абсолютном времени (UTC), быть полуоткрытым по `finished_at` и SHALL NOT быть шире суток; metrics SHALL читать все строки одним snapshot с `lock_timeout`, равным timeout готовности, и `statement_timeout` 30 с, а при их срабатывании SHALL печатать одну строку без вывода метрик и давать exit 1. Команды `maintenance` SHALL читать из окружения только `SQLPLUS_DATABASE_URL` и `SQLPLUS_READY_TIMEOUT_S`. Алерты `docs/ARCHITECTURE.md` §10: `assist_unavailable` SHALL срабатывать, если api не ответил ready на `GET /health/ready` в один общий срок на connect, TLS, заголовки и тело, собственная проверка CLI не нашла `assist` на head миграций или не прочитала журнал `run` (`checks.journal`); `queue_timeout` — при хотя бы одном `failed/queue_timeout` за 15 минут; `timeout_share` — когда `timeout` больше 10 % terminal runs за 15 минут. Без журнала на head run-алерты SHALL быть `unknown`. Алерт не в `ok` SHALL давать exit 1.
 
 ### Scenario: metrics считает runs по подключению, kind, status и классу ошибки
 - **GIVEN** terminal runs двух подключений 5–9, 20 и 120 минут назад (succeeded, timeout, queue_timeout и cancelled без подключения), running run внутри deadline и running run, просроченный на двое суток
@@ -201,10 +201,30 @@ Admission SHALL закрываться по SIGTERM (Windows — эквивал�
 - **WHEN** выполняют alerts с `--api-url` этого api
 - **THEN** `checks.api` — `not_ready` или `unavailable`, `assist_unavailable` — `firing`, exit 1; `queue_timeout` и `timeout_share` по-прежнему считаются по журналу; молчащий api ждут не дольше timeout готовности плюс 2 с; тело ответа api в вывод не попадает
 
+### Scenario: один срок пробы api при ответе по байту
+- **GIVEN** сервер отдаёт по байту каждые 0,1 с — быстрее socket timeout 1 с — в заголовках, в теле, в TLS handshake или в заголовках после завершённого handshake
+- **WHEN** пробу api запускают с timeout 1 с
+- **THEN** проба возвращает `unavailable` меньше чем за 1,5 с, и сервер видит закрытое соединение меньше чем через 2,5 с
+
 ### Scenario: assist_unavailable без assist, вне head и при зависшей проверке revision
 - **GIVEN** DSN на закрытый порт; отдельно — `alembic_version` удалена, пуста или с чужой revision; отдельно — другая transaction держит `ACCESS EXCLUSIVE` на `alembic_version`, timeout готовности 1 с
 - **WHEN** выполняют alerts
-- **THEN** `checks` — `assist=unavailable, migrations=unknown`; `migrations=missing`; `migrations=mismatch`; run-алерты `unknown` с `from` и `to` null; exit 1, stderr перечисляет все алерты не в `ok`; зависшая проверка кончается меньше чем за 6 с; DSN, host и user в вывод не попадают
+- **THEN** `checks` — `assist=unavailable, migrations=unknown`; `migrations=missing`; `migrations=mismatch`; во всех трёх `journal=unknown`; run-алерты `unknown` с `from` и `to` null; exit 1, stderr перечисляет все алерты не в `ok`; зависшая проверка кончается меньше чем за 6 с; DSN, host и user в вывод не попадают
+
+### Scenario: заблокированный журнал в alerts и metrics
+- **GIVEN** api ready, `assist` на head; другая transaction держит `ACCESS EXCLUSIVE` на `run`, timeout готовности 1 с; отдельно — запрос окна metrics дольше `statement_timeout` (в тесте 300 мс)
+- **WHEN** выполняют alerts; выполняют metrics
+- **THEN** alerts: `checks` — `api=ok, assist=ok, migrations=ok, journal=unavailable`, `assist_unavailable` — `firing`, run-алерты `unknown`, exit 1 меньше чем за 8 с; metrics: stdout пуст, одна строка `sqlplus: maintenance metrics: the run journal read timed out`, exit 1 меньше чем за 6 с при блокировке и меньше чем за 4 с при долгом запросе
+
+### Scenario: maintenance не зависят от настроек api
+- **GIVEN** `SQLPLUS_WEB_ROOT` без `index.html`, CA целевых подключений не PEM, неверная `SQLPLUS_SECRET_KEY_VERSION` и мусор в `SQLPLUS_PUBLIC_ORIGIN` при отсутствующем `SQLPLUS_SECRET_KEY`; отдельно — без `SQLPLUS_DATABASE_URL` или с `SQLPLUS_READY_TIMEOUT_S=0`
+- **WHEN** выполняют reap, purge, metrics и alerts
+- **THEN** при неверных настройках api все четыре завершаются с exit 0, хотя полная загрузка настроек их отклоняет; без DSN или с нулевым timeout — exit 1 и одна строка с именем переменной без значения
+
+### Scenario: окна и cutoff reaper через переход на летнее время
+- **GIVEN** часы `assist` в зоне America/New_York: 01:30 EST 1 ноября 2026 года (второе 01:30 перевода назад) и 03:00:02 EDT 14 марта 2027 года (через 2 с после перевода вперёд)
+- **WHEN** считают окно metrics на 15 и 1440 минут; считают cutoff reaper
+- **THEN** окно кончается в тот же момент и длится ровно 15 минут или 24 часа; cutoff — 06:59:57 UTC, на 5 с раньше часов, а не час спустя
 
 ### Scenario: ready 503, пока пул assist исчерпан
 - **GIVEN** api ready; все 8 соединений пула `assist` процесса заняты

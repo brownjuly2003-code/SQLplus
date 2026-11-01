@@ -10,17 +10,23 @@ Each window is bounded and computed once from the clock of `assist`, then
 passed as parameters, as in the reaper and purge (DATA_MODEL Retention):
 terminal runs are the range Index Cond of run_retention_idx, running runs an
 index on `status = 'running'` (run_reaper_idx or run_status_started_idx),
-so no query reads the history outside a window.
+so no query reads the history outside a window, and each read has a
+statement timeout and, in `metrics`, a lock timeout: a lock on `run` ends
+the command instead of holding it.
 A queue rejection is a `failed/queue_timeout` row (EXEC_PIPELINE §7.1, §11).
 """
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import re
+import socket
+import ssl
+import threading
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import psycopg
 
@@ -37,6 +43,10 @@ from sqlplus.execution import runs
 
 # The widest metrics window: one query never spans more than a day.
 MAX_WINDOW_MINUTES = 1440
+# A day of the journal through an index answers well inside this. It stops
+# a plan gone slow, and with it the ACCESS SHARE lock on `run` that a
+# waiting DDL would queue every api statement behind.
+METRICS_STATEMENT_TIMEOUT_MS = 30_000
 # ARCHITECTURE §10: the share of `timeout` above 10 % over 15 minutes.
 ALERT_WINDOW = timedelta(minutes=15)
 TIMEOUT_SHARE_PERCENT = 10
@@ -47,6 +57,11 @@ STATE_UNKNOWN = "unknown"
 API_OK = "ok"
 API_NOT_READY = "not_ready"
 API_UNAVAILABLE = "unavailable"
+JOURNAL_OK = "ok"
+# The window read failed: a lock on `run` or the statement timeout.
+JOURNAL_UNAVAILABLE = "unavailable"
+# Not read: assist is unavailable or off the application head.
+JOURNAL_UNKNOWN = "unknown"
 READY_PATH = "/health/ready"
 # The only 200 body of a ready api (docs/API.md «Health»).
 READY_BODY = {"status": "ready", "checks": {"assist": "ok", "migrations": "ok"}}
@@ -120,10 +135,20 @@ def parse_api_origin(value: str) -> ApiOrigin:
 
 
 def database_now(conn: psycopg.Connection) -> datetime:
+    """The clock of assist in UTC.
+
+    psycopg returns timestamptz in the session TimeZone, and arithmetic on
+    that wall clock is off across a DST change: a day back is 23 or 25 hours.
+    """
     row = conn.execute("SELECT clock_timestamp()").fetchone()
     if row is None or not isinstance(row[0], datetime):
         raise RuntimeError("assist returned no clock")
-    return row[0]
+    return row[0].astimezone(timezone.utc)
+
+
+def _milliseconds(seconds: float) -> str:
+    """A PostgreSQL timeout setting: whole milliseconds, at least one."""
+    return str(max(1, int(seconds * 1000)))
 
 
 def finished_counts(
@@ -163,15 +188,25 @@ def _wire_id(value: int | None) -> str | None:
     return None if value is None else str(value)
 
 
-def metrics(conn: psycopg.Connection, window: timedelta) -> list[dict[str, object]]:
+def metrics(
+    conn: psycopg.Connection, window: timedelta, *, lock_timeout_s: float
+) -> list[dict[str, object]]:
     """One snapshot: the window line, then finished groups, then running ones.
 
     The caller passes a fresh connection: the transaction is REPEATABLE READ
     READ ONLY, so the totals of the window line are the sums of the others.
+    Its own timeouts bound every read: a lock held past `lock_timeout_s`
+    raises LockNotAvailable, a statement past METRICS_STATEMENT_TIMEOUT_MS
+    QueryCanceled.
     """
     conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
     conn.read_only = True
     with conn.transaction():
+        conn.execute(
+            "SELECT set_config('lock_timeout', %s, true),"
+            " set_config('statement_timeout', %s, true)",
+            (_milliseconds(lock_timeout_s), str(METRICS_STATEMENT_TIMEOUT_MS)),
+        )
         end = database_now(conn)
         start = end - window
         finished = finished_counts(conn, start, end)
@@ -214,19 +249,112 @@ def metrics(conn: psycopg.Connection, window: timedelta) -> list[dict[str, objec
     return lines
 
 
+class _Deadline:
+    """The sockets of one probe, shut down together when its time is up.
+
+    Shut down, never closed here: the worker closes its own sockets, so no
+    descriptor number is reused under it.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._sockets: list[socket.socket] = []
+        self._passed = False
+
+    def track(self, sock: socket.socket) -> None:
+        with self._lock:
+            if self._passed:
+                raise TimeoutError("the probe deadline has passed")
+            self._sockets.append(sock)
+
+    def expire(self) -> None:
+        with self._lock:
+            self._passed = True
+            for sock in self._sockets:
+                # The base method: SSLSocket.shutdown would also drop the
+                # TLS object the worker reads through.
+                with contextlib.suppress(OSError):
+                    socket.socket.shutdown(sock, socket.SHUT_RDWR)
+
+    def connect(self, host: str, port: int, timeout_s: float | None) -> socket.socket:
+        """socket.create_connection, each socket tracked before its connect."""
+        error = OSError("no address")
+        for family, kind, proto, _name, address in socket.getaddrinfo(
+            host, port, type=socket.SOCK_STREAM
+        ):
+            sock = socket.socket(family, kind, proto)
+            try:
+                self.track(sock)
+                sock.settimeout(timeout_s)
+                sock.connect(address)
+            except OSError as exc:
+                sock.close()
+                error = exc
+                continue
+            return sock
+        raise error
+
+
+class _ProbeHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, origin: ApiOrigin, timeout_s: float, deadline: _Deadline):
+        super().__init__(origin.host, origin.port, timeout=timeout_s)
+        self._deadline = deadline
+
+    def connect(self) -> None:
+        self.sock = self._deadline.connect(self.host, self.port, self.timeout)
+
+
+class _ProbeHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, origin: ApiOrigin, timeout_s: float, deadline: _Deadline):
+        self._tls = ssl.create_default_context()
+        super().__init__(origin.host, origin.port, timeout=timeout_s, context=self._tls)
+        self._deadline = deadline
+
+    def connect(self) -> None:
+        sock = self._deadline.connect(self.host, self.port, self.timeout)
+        # The handshake reads as well: the TLS socket is tracked before it.
+        tls = self._tls.wrap_socket(
+            sock, server_hostname=self.host, do_handshake_on_connect=False
+        )
+        self.sock = tls
+        self._deadline.track(tls)
+        tls.do_handshake()
+
+
 def probe_api(origin: ApiOrigin, timeout_s: float) -> str:
     """GET /health/ready of the api process; its body is never printed.
 
     http.client, not urllib: no proxy from the environment, no redirect.
+    One deadline covers the connect, the TLS handshake, the headers and the
+    body: socket timeouts alone let a peer that trickles bytes hold the
+    probe without end. When it passes, the connection is shut down and the
+    daemon worker is left to close it.
     """
+    deadline = _Deadline()
+    result: list[str] = []
+
+    def work() -> None:
+        try:
+            result.append(_get_ready(origin, timeout_s, deadline))
+        except Exception:
+            # A thread's traceback would reach stderr; the api did not answer.
+            result.append(API_UNAVAILABLE)
+
+    worker = threading.Thread(target=work, name="sqlplus-api-probe", daemon=True)
+    worker.start()
+    worker.join(timeout_s)
+    if worker.is_alive():
+        deadline.expire()
+        return API_UNAVAILABLE
+    return result[0] if result else API_UNAVAILABLE
+
+
+def _get_ready(origin: ApiOrigin, timeout_s: float, deadline: _Deadline) -> str:
+    connection: http.client.HTTPConnection
     if origin.scheme == "https":
-        connection: http.client.HTTPConnection = http.client.HTTPSConnection(
-            origin.host, origin.port, timeout=timeout_s
-        )
+        connection = _ProbeHTTPSConnection(origin, timeout_s, deadline)
     else:
-        connection = http.client.HTTPConnection(
-            origin.host, origin.port, timeout=timeout_s
-        )
+        connection = _ProbeHTTPConnection(origin, timeout_s, deadline)
     try:
         connection.request("GET", READY_PATH, headers={"Accept": "application/json"})
         response = connection.getresponse()
@@ -251,7 +379,7 @@ def probe_assist(
     try:
         conn.execute(
             "SELECT set_config('statement_timeout', %s, false)",
-            (str(max(1, int(timeout_s * 1000))),),
+            (_milliseconds(timeout_s),),
         )
         rows = conn.execute("SELECT version_num FROM alembic_version").fetchall()
     except psycopg.errors.UndefinedTable:
@@ -278,12 +406,15 @@ def evaluate_alerts(
     """One line per alert of §10, in ALERTS order; state ok, firing or unknown.
 
     `assist_unavailable` fires unless the api answers ready and the CLI's own
-    probe finds assist reachable at the application head: a stopped api
-    process fires it as well as a lost database. The run alerts are unknown
-    when the journal cannot be read at the head.
+    probe finds assist reachable at the application head with its journal
+    readable: a stopped api process fires it as well as a lost database or
+    a lock on `run`. The run alerts are unknown when the journal is not read
+    at the head, and `checks.journal` says whether it was tried. The session
+    statement timeout of probe_assist bounds every read, lock waits included.
     """
     api = probe_api(origin, timeout_s + API_MARGIN_S)
     assist, migrations = ASSIST_UNAVAILABLE, MIGRATIONS_UNKNOWN
+    journal = JOURNAL_UNKNOWN
     window = None
     try:
         conn = psycopg.connect(conninfo, autocommit=True)
@@ -294,7 +425,13 @@ def evaluate_alerts(
             assist, migrations = probe_assist(conn, head, timeout_s)
             if (assist, migrations) == (ASSIST_OK, MIGRATIONS_OK):
                 window = _alert_window(conn)
-    checks = {"api": api, "assist": assist, "migrations": migrations}
+                journal = JOURNAL_UNAVAILABLE if window is None else JOURNAL_OK
+    checks = {
+        "api": api,
+        "assist": assist,
+        "migrations": migrations,
+        "journal": journal,
+    }
     healthy = all(state == "ok" for state in checks.values())
     lines: list[dict[str, object]] = [
         {

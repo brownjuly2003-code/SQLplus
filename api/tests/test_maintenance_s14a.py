@@ -9,8 +9,9 @@ bound, a row another purge holds, and the operator CLI contract.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
@@ -19,6 +20,7 @@ import test_auth_session as base
 from test_admin_runs_s10 import add_run
 
 from sqlplus.clock import utc_now
+from sqlplus.execution.runs import reap_runs
 
 db_url = base.db_url
 run_cli = s2b3.run_cli
@@ -256,3 +258,45 @@ def test_false_reject_control_largest_counts_are_accepted(
     code, out, err = run_cli(argv, monkeypatch)
     assert (code, err) == (0, "")
     assert list(_lines(out)) == ["run", "session"]
+
+
+class _Reaper:
+    """clock_timestamp() in the session TimeZone; records the cutoff."""
+
+    def __init__(self, now: datetime) -> None:
+        self.now = now
+        self.cutoff: object = None
+        self._rows: list[tuple[object, ...]] = []
+
+    def execute(self, query: str, params: tuple[object, ...] = ()) -> _Reaper:
+        if params:
+            self.cutoff = params[0]
+            self._rows = []
+        else:
+            self._rows = [(self.now,)]
+        return self
+
+    def fetchone(self) -> tuple[object, ...] | None:
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self) -> list[tuple[object, ...]]:
+        return self._rows
+
+    def commit(self) -> None:
+        return
+
+    def rollback(self) -> None:
+        return
+
+
+def test_reap_cutoff_is_absolute_time_just_after_clocks_spring_forward() -> None:
+    """Five seconds before 03:00:02 EDT is 02:59:57 EDT, not an hour later.
+
+    psycopg returns clock_timestamp() in the session TimeZone. Wall-clock
+    arithmetic lands in the skipped hour, which reads as EST: the cutoff
+    would pass the deadline of every run due within the next hour.
+    """
+    now = datetime(2027, 3, 14, 3, 0, 2, tzinfo=ZoneInfo("America/New_York"))
+    conn = _Reaper(now)
+    assert reap_runs(conn) == []
+    assert conn.cutoff == datetime(2027, 3, 14, 6, 59, 57, tzinfo=timezone.utc)

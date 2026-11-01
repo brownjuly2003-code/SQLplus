@@ -2,9 +2,10 @@
 
 Один узел, systemd. Процесс api — `sqlplus.service` (`sqlplus serve`,
 `127.0.0.1:8000`). Таймеры: `sqlplus-reap.timer` (reaper),
-`sqlplus-purge.timer` (retention purge), `sqlplus-alerts.timer` (алерты,
-каждые 5 минут) и `sqlplus-metrics.timer` (метрики в журнал, каждые
-15 минут). Юниты лежат в `deploy/systemd/`, установка описана в
+`sqlplus-purge.timer` (retention purge), `sqlplus-revisions.timer` (экспорт
+ревизий в Git), `sqlplus-backup.timer` (ночной dump), `sqlplus-alerts.timer`
+(алерты, каждые 5 минут) и `sqlplus-metrics.timer` (метрики в журнал,
+каждые 15 минут). Юниты лежат в `deploy/systemd/`, установка описана в
 `docs/DEPLOY.md`. Команды CLI — `docs/API.md` «Maintenance CLI», контракт
 наблюдаемости — `docs/ARCHITECTURE.md` §10.
 
@@ -29,6 +30,11 @@ systemd, поэтому значения не попадают ни в argv, н�
 `psql assist` здесь означает `sudo -u postgres psql -X -d assist` на узле
 базы. Запросы ниже только читают; исключение — явно названные действия.
 
+Команды `maintenance` берут из окружения только `SQLPLUS_DATABASE_URL` и
+`SQLPLUS_READY_TIMEOUT_S`. Сборка web без `index.html` или испорченный CA
+целевых подключений им не мешают: алерты и метрики работают и тогда, когда
+api из-за них не стартует.
+
 ## Алерты
 
 `sqlplus-alerts.service` запускает `$SQLPLUS maintenance alerts`. Exit 1
@@ -43,15 +49,23 @@ journalctl -u sqlplus-alerts.service -n 8 --no-pager -o cat
 svc "$SQLPLUS" maintenance alerts; echo "exit=$?"
 ```
 
+`OnFailure=` срабатывает на каждом неудачном запуске. Пока алерт горит,
+уведомитель получает сообщение каждые 5 минут, а о том, что алерт погас, не
+узнаёт: в v1 уведомление сообщает о падении запуска, а не о смене
+состояния. Погас ли алерт, видно по последнему запуску в журнале юнита
+(команда выше).
+
 | Алерт | Когда `firing` | Runbook |
 |---|---|---|
-| `assist_unavailable` | Процесс api не ответил на `GET /health/ready` (`checks.api=unavailable`) или ответил не HTTP 200 с телом ready (`not_ready`). Либо собственная проверка CLI нашла `checks.assist=unavailable` или `checks.migrations` не `ok` | «`assist` недоступен». Если `api=not_ready`, а `assist=ok` и `migrations=ok`, — «Пул исчерпан» |
+| `assist_unavailable` | Процесс api не отдал ответ на `GET /health/ready` целиком — connect, TLS, заголовки и тело — за timeout готовности плюс 2 с (`checks.api=unavailable`) или ответил не HTTP 200 с телом ready (`not_ready`). Либо собственная проверка CLI нашла `checks.assist=unavailable`, `checks.migrations` не `ok` или не прочитала журнал `run` (`checks.journal=unavailable`) | «`assist` недоступен». Если `api=not_ready`, а остальные checks `ok`, — «Пул исчерпан» |
 | `queue_timeout` | За последние 15 минут хотя бы один run закончился `failed/queue_timeout`: он ждал target дольше `queue_timeout_ms` | «Пул исчерпан» |
-| `timeout_share` | `timeout` — больше 10 % terminal runs, закончившихся за 15 минут (`timeouts × 100 > runs × 10`; без runs — `ok`) | «Цель недоступна», затем «Пул исчерпан» |
+| `timeout_share` | `timeout` — больше 10 % terminal runs, закончившихся за 15 минут (`timeouts × 100 > runs × 10`; без runs — `ok`, один timeout из одного run — `firing`) | «Цель недоступна», затем «Пул исчерпан» |
 
 - `unknown` у `queue_timeout` и `timeout_share` значит, что журнал не
-  прочитан: `assist` недоступна или её revision не равна head. Тогда
-  `assist_unavailable` всегда `firing`.
+  прочитан. Либо чтение не начиналось: `assist` недоступна или её revision
+  не равна head (`checks.journal=unknown`). Либо чтение `run` не уложилось
+  в timeout готовности, обычно из-за блокировки (`checks.journal=unavailable`).
+  В обоих случаях `assist_unavailable` — `firing`.
 - Окно отсчитывается по часам `assist`, run попадает в него по
   `finished_at`. Поэтому алерт гаснет через 15 минут после последнего
   события, а не сразу после исправления. Сразу проверить можно командой
@@ -83,6 +97,33 @@ journalctl -u sqlplus-metrics.service --since today -o cat | grep '"error_class"
 В выводе только id, закрытые enum, счётчики и время. Имя подключения по id
 даёт `psql assist`:
 `SELECT id, name, is_active, max_concurrency FROM connection WHERE id = <id>;`.
+
+Чтение журнала ограничено: блокировку `run` команда ждёт не дольше timeout
+готовности, каждый запрос выполняется не дольше 30 с. Если не уложилась,
+печатает `sqlplus: maintenance metrics: the run journal read timed out` и
+завершается с exit 1. Кто держит `run`, покажет запрос блокировок из
+runbook «`assist` недоступен».
+
+## Ночной dump
+
+`sqlplus-backup.timer` раз в сутки запускает `pg_dump` базы `assist` в
+`/var/lib/sqlplus/backups` и оставляет 14 последних файлов. Упавший dump
+вызывает уведомитель через `OnFailure=`. Таймер, который выключен или не
+запускался, не падает и ни о чём не сообщает, поэтому раз в день проверьте
+сами:
+
+```sh
+systemctl list-timers sqlplus-backup.timer
+sudo find /var/lib/sqlplus/backups -name 'assist-*Z.dump' -mmin -1560 | sort | tail -1
+```
+
+- В `list-timers` нет строки таймера или пуст `NEXT` — таймер выключен:
+  `sudo systemctl enable --now sqlplus-backup.timer`.
+- `find` ничего не напечатал — dump моложе 26 часов нет, RPO 24 часа уже
+  нарушен. Причина — в `journalctl -u sqlplus-backup.service -n 50 --no-pager`,
+  свежий dump — `sudo systemctl start sqlplus-backup.service`.
+
+Копию вне хоста переносите своим средством (`docs/DEPLOY.md` §7).
 
 ## Runbook: пул исчерпан
 
@@ -181,10 +222,11 @@ journalctl -u sqlplus-metrics.service --since today -o cat | grep '"error_class"
 
 | `checks` | Значит | Куда смотреть |
 |---|---|---|
-| `api=unavailable` | Процесс api не отвечает на порту | `systemctl status sqlplus.service`, `journalctl -u sqlplus.service -n 100 --no-pager` |
-| `api=not_ready`, `assist=ok`, `migrations=ok` | Пул api не выдаёт соединение | Runbook «Пул исчерпан» |
+| `api=unavailable` | Процесс api не отвечает на порту или не отдал ответ целиком за timeout готовности плюс 2 с | `systemctl status sqlplus.service`, `journalctl -u sqlplus.service -n 100 --no-pager` |
+| `api=not_ready`, остальные `ok` | Пул api не выдаёт соединение | Runbook «Пул исчерпан» |
 | `assist=unavailable` | База не принимает соединение, или проверка revision не уложилась в timeout готовности | PostgreSQL |
 | `migrations=missing` или `mismatch` | В базе нет `alembic_version`, или revision не равна head приложения | Миграции |
+| `journal=unavailable` | База и revision в порядке, но журнал `run` не прочитан за timeout готовности: его держит блокировка, или запрос медленный | Блокировки (запрос ниже) |
 
 **Диагностика.**
 
@@ -202,13 +244,14 @@ svc "$ALEMBIC" -c api/alembic.ini heads
 
 Событие `health.*` или `assist.unavailable` api пишет, когда меняется
 состояние ready. `/health/ready` опрашивает каждый запуск алерта, поэтому
-время перехода видно в журнале. Кто держит `alembic_version` и какая
-revision в базе — в `psql assist`:
+время перехода видно в журнале. Кто держит `alembic_version` или `run` и
+какая revision в базе — в `psql assist`:
 
 ```sql
-SELECT l.pid, l.mode, l.granted, a.usename, a.state, now() - a.xact_start AS xact_for
+SELECT l.relation::regclass AS rel, l.pid, l.mode, l.granted, a.usename, a.state,
+       now() - a.xact_start AS xact_for
 FROM pg_locks l JOIN pg_stat_activity a USING (pid)
-WHERE l.relation = 'alembic_version'::regclass;
+WHERE l.relation IN ('alembic_version'::regclass, 'run'::regclass);
 SELECT version_num FROM alembic_version;
 ```
 
@@ -221,26 +264,45 @@ SELECT version_num FROM alembic_version;
   (`sudo systemctl start <юнит кластера>`), освободите место. Если ready не
   вернулся за минуту после того, как база поднялась, выполните
   `sudo systemctl restart sqlplus.service`.
-- Висит блокировка `alembic_version` или transaction:
+- Висит блокировка `alembic_version` или `run`, или transaction:
   `SELECT pg_terminate_backend(<pid>);`.
 - `missing` или `mismatch` после обновления:
   `svc "$ALEMBIC" -c api/alembic.ini upgrade head`, затем
   `sudo systemctl restart sqlplus.service`. Если `upgrade head` не находит
   revision базы, базу уже обновила более новая версия приложения: верните
   эту версию, откат схемы — только по `docs/DEPLOY.md`.
-- База потеряна. Восстановите ночной dump в новую базу `assist` с той же
-  локалью (`docs/DATA_MODEL.md` «Локаль базы assist»). `SQLPLUS_SECRET_KEY`
-  и `SQLPLUS_SECRET_KEY_VERSION` нужны те, что действовали на момент dump:
-  без них секреты подключений не расшифровать. Затем
-  `svc "$ALEMBIC" -c api/alembic.ini upgrade head` и старт api. Ревизии,
-  запечатанные после dump, верните из экспорта в Git командой
-  `svc "$SQLPLUS" revisions import …`. Порядок команд — `docs/DEPLOY.md`.
-  Dump возвращает sessions, ссылки сброса, пароли и `is_active`
-  пользователей на момент dump. Поэтому сразу после старта выполните
-  `svc "$SQLPLUS" sessions revoke-all`, а деактивации и сброс паролей,
-  сделанные после dump, повторите.
+- База потеряна: восстановите ночной dump по шагам ниже.
 - После падения api его runs остаются `running`; их прервёт reaper.
   `metrics` покажет `overdue` 0 после следующего `reap`.
+
+**Восстановление из dump.** Dump возвращает sessions, ссылки сброса,
+пароли, права и `is_active` пользователей на момент dump. Пока сделанное
+после dump не повторено, вход открыт только вам. Команды — `docs/DEPLOY.md`
+§7.3.
+
+1. Закройте вход всем, кроме себя. Единственный вход — nginx
+   (`docs/DEPLOY.md` §2.6). В блок `server { listen 443 ssl; … }` файла
+   `/etc/nginx/conf.d/sqlplus.conf` добавьте две строки:
+   ```nginx
+   allow <ваш адрес>;
+   deny all;
+   ```
+   Затем `sudo nginx -t && sudo systemctl reload nginx`. Остальные получают
+   403, а api остаётся на `127.0.0.1:8000`.
+2. Восстановите dump в новую базу `assist` с той же локалью
+   (`docs/DATA_MODEL.md` «Локаль базы assist»). `SQLPLUS_SECRET_KEY` и
+   `SQLPLUS_SECRET_KEY_VERSION` нужны те, что действовали на момент dump:
+   без них секреты подключений не расшифровать. Затем
+   `svc "$ALEMBIC" -c api/alembic.ini upgrade head`.
+3. До старта api отзовите все sessions из dump:
+   `svc "$SQLPLUS" sessions revoke-all`. Иначе cookie, отозванный после
+   dump, снова пройдёт проверку, пока session не истечёт.
+4. `sudo systemctl start sqlplus.service`. Войдите и повторите сделанное
+   после dump: деактивации, отзыв прав, сбросы паролей. Ревизии,
+   запечатанные после dump, верните из экспорта в Git командой
+   `svc "$SQLPLUS" revisions import …`.
+5. Откройте вход: уберите `allow` и `deny` и снова выполните
+   `sudo nginx -t && sudo systemctl reload nginx`.
 
 **Проверка.**
 
@@ -254,7 +316,7 @@ SELECT version_num FROM alembic_version;
 ## Runbook: ключ секретов скомпрометирован
 
 **Симптом.** Алерта на это нет. Повод для runbook — `SQLPLUS_SECRET_KEY`
-оказался вне keyring: в репозитории или артефакте (`python tools/secret_scan.py`
+оказался вне keyring: в репозитории или артефакте (`tools/secret_scan.py`
 находит присваивание), в копии env-файла, в backup рядом с dump, в логах или
 на скомпрометированном узле.
 
@@ -304,13 +366,33 @@ FROM extension WHERE auth_ref IS NOT NULL GROUP BY 1;
    ```
    При успехе печатается
    `rotated key_version <старая> -> <N>: connections=<c> extensions=<e>`.
-   Ошибка откатывает всё.
+   После ошибки сначала посмотрите версии запросами из «Диагностики».
+   - Версии прежние: ротация откатилась целиком. `EnvironmentFile=` не
+     меняйте, устраните причину из сообщения и повторите шаг.
+   - Версии стали `<N>`: база уже на новом ключе, старым её секреты не
+     открываются. Так бывает при
+     `secrets rotate: committed, but the control decrypt with the new key failed`
+     и при обрыве соединения на commit. `/root/sqlplus-new-key.env` не
+     удаляйте, выполните шаг 4 до старта api, а после старта проверьте
+     подключения (раздел «Проверка»).
 4. В `EnvironmentFile=` замените `SQLPLUS_SECRET_KEY` значением из
    `/root/sqlplus-new-key.env` и задайте `SQLPLUS_SECRET_KEY_VERSION=<N>`.
    Удалите временный файл: `sudo shred -u /root/sqlplus-new-key.env`.
    Новый ключ положите в keyring backup.
-5. `sudo systemctl start sqlplus.service`.
-6. Смените пароли target. На каждом сервере target выполните
+5. Если узел скомпрометирован или ключом могли выпустить ссылку сброса (для
+   этого нужна и копия `assist`: dump, реплика, сам узел), до старта api:
+   - `svc "$SQLPLUS" sessions revoke-all`. Команда закрывает все sessions,
+     гасит выданные ссылки (`reset_epoch`) и печатает число закрытых
+     sessions. Смена ключа cookie не отзывает;
+   - закройте вход всем, кроме себя, как в шаге 1 «Восстановления из dump»
+     (runbook «`assist` недоступен»). После шага 6 найдите пароли,
+     сменённые за время утечки:
+     `SELECT id, login, password_changed_at FROM app_user WHERE password_changed_at >= '<начало утечки>' ORDER BY 3;`.
+     Чужую смену закройте: `PATCH /api/v1/admin/users/{user_id}` с
+     `{"is_active": false}`, затем новая ссылка сброса владельцу учётной
+     записи. После этого откройте вход.
+6. `sudo systemctl start sqlplus.service`.
+7. Смените пароли target. На каждом сервере target выполните
    `ALTER ROLE <role> PASSWORD '…'`, затем в SQLplus —
    `PATCH /api/v1/admin/connections/{connection_id}` с `secret_provider` и
    `secret` (экран «Подключения»). Для `env` задайте новое значение
@@ -318,13 +400,8 @@ FROM extension WHERE auth_ref IS NOT NULL GROUP BY 1;
    `sudo systemctl restart sqlplus.service`. Токены расширений смените у их
    сервиса и запишите полем `auth` через
    `PATCH /api/v1/admin/extensions/{extension_id}`.
-7. Если узел скомпрометирован или ключом могли выпустить ссылку сброса,
-   выполните `svc "$SQLPLUS" sessions revoke-all`. Команда закрывает все
-   sessions, гасит выданные ссылки (`reset_epoch`) и печатает число
-   закрытых sessions. Ссылки, подписанные старым ключом, после шага 5 не
-   проходят и без неё.
 8. Сразу после ротации снимите свежий `pg_dump` базы `assist`. Старые dumps
-   расшифровываются только старым ключом, а после шага 6 содержат
+   расшифровываются только старым ключом, а после шага 7 содержат
    недействительные пароли. Храните их вместе со старым ключом до конца
    срока хранения или удалите.
 
@@ -335,15 +412,34 @@ FROM extension WHERE auth_ref IS NOT NULL GROUP BY 1;
   «Подключения») возвращает `ok=true` у каждого подключения.
 - Запросы версий выше показывают только `<N>` у `local_aead` и у
   `auth_ref`.
-- Если ключ нашли в репозитории, `python tools/secret_scan.py` даёт PASS.
-  Удаление ключа из истории ротацию не заменяет.
+- Если ключ нашли в репозитории, после его удаления проверка checkout даёт
+  PASS:
+  ```sh
+  cd /opt/sqlplus && sudo api/.venv/bin/python tools/secret_scan.py \
+    --allowlist docs/security/s12-secrets/allowlist.json
+  ```
+  Allowlist нужен: без него проверку валят тестовые sentinels. Удаление
+  ключа из истории ротацию не заменяет.
 
 ## Runbook: цель недоступна
 
 **Симптом.** `timeout_share` в `firing`. Или в `metrics` у одного
 `connection_id` растёт число `failed` с `error_class=connection` (connect,
 reset, сеть; HTTP 503) либо `timeout` (deadline statement или общий;
-HTTP 504). Отдельного алерта по `connection` в §10 нет.
+HTTP 504).
+
+Target, который отказывает сразу (`connection`), не зажигает ни один алерт
+v1: `timeout_share` считает только `timeout`, отдельного алерта в §10 нет
+(он записан в `docs/V2_GAPS.md`). Такой отказ видно только в метриках:
+
+```sh
+svc "$SQLPLUS" maintenance metrics --window-minutes 60 | grep '"error_class":"connection"'
+journalctl -u sqlplus-metrics.service --since -6h -o cat | grep '"error_class":"connection"'
+```
+
+Строки `finished` с `"status":"failed"` и одним `connection_id` в
+нескольких окнах подряд — target недоступен; одиночная строка — разовый
+сетевой сбой.
 
 **Диагностика.**
 

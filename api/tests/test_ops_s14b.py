@@ -19,15 +19,19 @@ import http.client
 import json
 import os
 import secrets
+import select
 import socket
+import ssl
 import subprocess
 import sys
 import threading
 from collections.abc import Iterator
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from time import monotonic, sleep
+from typing import cast
+from zoneinfo import ZoneInfo
 
 import psutil
 import psycopg
@@ -35,8 +39,10 @@ import pytest
 import test_auth_reset_s2b3 as s2b3
 import test_auth_session as base
 from fastapi.testclient import TestClient
+from psycopg import sql
 from psycopg.types.json import Jsonb
 from test_admin_runs_s10 import add_run
+from tlsutil import issue
 
 from sqlplus import cli
 from sqlplus.app import create_app
@@ -91,6 +97,9 @@ FINISHED_KEYS = {
 }
 RUNNING_KEYS = {"metric", "at", "connection_id", "kind", "count", "overdue"}
 MINUTE = timedelta(minutes=1)
+NEW_YORK = ZoneInfo("America/New_York")
+MAINTENANCE = ["reap", "purge", "metrics", "alerts"]
+METRICS_TIMED_OUT = "sqlplus: maintenance metrics: the run journal read timed out\n"
 
 
 def _connection(url: str, name: str) -> int:
@@ -268,6 +277,32 @@ def _free_port() -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return int(probe.getsockname()[1])
+
+
+@contextlib.contextmanager
+def _locked(url: str, table: str) -> Iterator[None]:
+    """ACCESS EXCLUSIVE on `table` from another connection for the block."""
+    locked, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with psycopg.connect(url) as conn:
+            conn.execute(
+                sql.SQL("LOCK TABLE {} IN ACCESS EXCLUSIVE MODE").format(
+                    sql.Identifier(table)
+                )
+            )
+            locked.set()
+            # Released by the test, or after 15 s if the command never gives up.
+            release.wait(15)
+
+    holder = threading.Thread(target=hold, daemon=True)
+    holder.start()
+    assert locked.wait(10)
+    try:
+        yield
+    finally:
+        release.set()
+        holder.join(20)
 
 
 def test_metrics_count_runs_by_connection_kind_status_and_class(
@@ -474,7 +509,7 @@ def test_alerts_are_ok_on_a_ready_api_and_a_quiet_journal(
     assert alerts["assist_unavailable"] == {
         "alert": "assist_unavailable",
         "state": "ok",
-        "checks": {"api": "ok", "assist": "ok", "migrations": "ok"},
+        "checks": {"api": "ok", "assist": "ok", "migrations": "ok", "journal": "ok"},
     }
     assert _evaluated(alerts["queue_timeout"]) == {
         "alert": "queue_timeout",
@@ -604,7 +639,7 @@ def test_assist_alert_reads_health_ready_of_the_api(
     assert alerts["assist_unavailable"] == {
         "alert": "assist_unavailable",
         "state": "ok" if checked == "ok" else "firing",
-        "checks": {"api": checked, "assist": "ok", "migrations": "ok"},
+        "checks": {"api": checked, "assist": "ok", "migrations": "ok", "journal": "ok"},
     }
     # The journal is still read: the api being down hides no run alert.
     assert [alerts[name]["state"] for name in ALERTS[1:]] == ["ok", "ok"]
@@ -642,13 +677,102 @@ def test_assist_alert_fires_when_nothing_listens_or_the_api_hangs(
             assert alerts["assist_unavailable"] == {
                 "alert": "assist_unavailable",
                 "state": "firing",
-                "checks": {"api": "unavailable", "assist": "ok", "migrations": "ok"},
+                "checks": {
+                    "api": "unavailable",
+                    "assist": "ok",
+                    "migrations": "ok",
+                    "journal": "ok",
+                },
             }
             assert alerts["queue_timeout"]["state"] == "ok"
             assert (code, err) == (
                 1,
                 "sqlplus: maintenance alerts: not ok: assist_unavailable\n",
             )
+
+
+@pytest.mark.parametrize(
+    ("scheme", "serve_tls", "head"),
+    [
+        ("http", False, b"HTTP/1.1 200 OK\r\nX-Trickle: "),
+        ("http", False, b"HTTP/1.1 200 OK\r\nContent-Length: 4000\r\n\r\n"),
+        # A handshake record of 16 KiB: TLS waits for all of it.
+        ("https", False, b"\x16\x03\x03\x40\x00"),
+        # A completed handshake, then headers that trickle through TLS: the
+        # TLS socket has the descriptor, the plain one it wrapped has none.
+        ("https", True, b"HTTP/1.1 200 OK\r\nX-Trickle: "),
+    ],
+    ids=["headers", "body", "tls-handshake", "tls-headers"],
+)
+def test_the_api_probe_cuts_off_a_trickling_peer_at_one_deadline(
+    scheme: str,
+    serve_tls: bool,
+    head: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A byte inside every socket timeout must not hold the probe.
+
+    One deadline covers the connect, the TLS handshake, the headers and the
+    body; when it passes, the connection is shut down and the peer sees it
+    close.
+    """
+    from sqlplus import observability
+
+    server_tls: ssl.SSLContext | None = None
+    if serve_tls:
+        ca = issue("SQLplus S14 test CA", authority=True)
+        cert, key = issue("127.0.0.1", issuer=ca, ips=("127.0.0.1",)).write(
+            tmp_path, "api"
+        )
+        server_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server_tls.load_cert_chain(cert, key)
+        # The probe trusts the system store; this one trusts the test CA.
+        monkeypatch.setattr(
+            ssl,
+            "create_default_context",
+            functools.partial(
+                ssl.create_default_context, cafile=str(ca.write(tmp_path, "ca")[0])
+            ),
+        )
+    closed: list[float] = []
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+
+        def trickle() -> None:
+            conn, _ = listener.accept()
+            if server_tls is not None:
+                conn.settimeout(5)
+                conn = server_tls.wrap_socket(conn, server_side=True)
+                conn.settimeout(None)
+            with conn:
+                conn.recv(4096)
+                conn.sendall(head)
+                # A byte every 0.1 s for at most 8 s: well inside the 1 s
+                # socket timeout, far past the deadline.
+                stop = monotonic() + 8
+                while monotonic() < stop:
+                    try:
+                        readable = select.select([conn], [], [], 0.1)[0]
+                        if readable and conn.recv(1) == b"":
+                            break
+                        conn.sendall(b"a")
+                    except OSError:
+                        break
+                closed.append(monotonic())
+
+        peer = threading.Thread(target=trickle, daemon=True)
+        peer.start()
+        port = listener.getsockname()[1]
+        origin = observability.parse_api_origin(f"{scheme}://127.0.0.1:{port}")
+        started = monotonic()
+        state = observability.probe_api(origin, 1.0)
+        elapsed = monotonic() - started
+        peer.join(10)
+    assert state == "unavailable"
+    assert elapsed < 1.5
+    assert closed and closed[0] - started < 2.5
 
 
 def test_alerts_without_assist_fire_and_leave_the_run_alerts_unknown(
@@ -666,7 +790,12 @@ def test_alerts_without_assist_fire_and_leave_the_run_alerts_unknown(
         "assist_unavailable": {
             "alert": "assist_unavailable",
             "state": "firing",
-            "checks": {"api": "ok", "assist": "unavailable", "migrations": "unknown"},
+            "checks": {
+                "api": "ok",
+                "assist": "unavailable",
+                "migrations": "unknown",
+                "journal": "unknown",
+            },
         },
         "queue_timeout": {
             "alert": "queue_timeout",
@@ -718,7 +847,12 @@ def test_alerts_off_the_migration_head_leave_the_run_alerts_unknown(
     assert alerts["assist_unavailable"] == {
         "alert": "assist_unavailable",
         "state": "firing",
-        "checks": {"api": "ok", "assist": "ok", "migrations": migrations},
+        "checks": {
+            "api": "ok",
+            "assist": "ok",
+            "migrations": migrations,
+            "journal": "unknown",
+        },
     }
     assert [alerts[name]["state"] for name in ALERTS[1:]] == ["unknown", "unknown"]
     assert code == 1
@@ -730,33 +864,19 @@ def test_alerts_bound_a_hung_revision_check_by_the_ready_timeout(
 ) -> None:
     """The CLI's own probe gets the statement timeout /health/ready has."""
     monkeypatch.setenv("SQLPLUS_READY_TIMEOUT_S", "1")
-    locked, release = threading.Event(), threading.Event()
-
-    def hold() -> None:
-        with psycopg.connect(db_url) as conn:
-            conn.execute("LOCK TABLE alembic_version IN ACCESS EXCLUSIVE MODE")
-            locked.set()
-            # Released by the test, or after 15 s if the probe never gives up.
-            release.wait(15)
-
-    holder = threading.Thread(target=hold, daemon=True)
-    holder.start()
-    assert locked.wait(10)
-    try:
+    with _locked(db_url, "alembic_version"):
         started = monotonic()
         code, out, err = run_cli(
             ["maintenance", "alerts", "--api-url", _origin(api)], monkeypatch
         )
         elapsed = monotonic() - started
-    finally:
-        release.set()
-        holder.join(20)
     assert elapsed < 6.0
     alerts = _alerts(out)
     assert alerts["assist_unavailable"]["checks"] == {
         "api": "ok",
         "assist": "unavailable",
         "migrations": "unknown",
+        "journal": "unknown",
     }
     assert [alerts[name]["state"] for name in ALERTS[1:]] == ["unknown", "unknown"]
     assert (code, err) == (
@@ -764,6 +884,128 @@ def test_alerts_bound_a_hung_revision_check_by_the_ready_timeout(
         "sqlplus: maintenance alerts: not ok:"
         " assist_unavailable, queue_timeout, timeout_share\n",
     )
+
+
+def test_alerts_fire_on_a_locked_journal_and_name_it(
+    db_url: str, monkeypatch: pytest.MonkeyPatch, api: _Api
+) -> None:
+    """A journal read that fails is `checks.journal`, not a healthy line."""
+    monkeypatch.setenv("SQLPLUS_READY_TIMEOUT_S", "1")
+    with _locked(db_url, "run"):
+        started = monotonic()
+        code, out, err = run_cli(
+            ["maintenance", "alerts", "--api-url", _origin(api)], monkeypatch
+        )
+        elapsed = monotonic() - started
+    # The session statement timeout of the CLI's probe bounds the read.
+    assert elapsed < 8.0
+    alerts = _alerts(out)
+    assert alerts["assist_unavailable"] == {
+        "alert": "assist_unavailable",
+        "state": "firing",
+        "checks": {
+            "api": "ok",
+            "assist": "ok",
+            "migrations": "ok",
+            "journal": "unavailable",
+        },
+    }
+    assert [alerts[name]["state"] for name in ALERTS[1:]] == ["unknown", "unknown"]
+    assert (code, err) == (
+        1,
+        "sqlplus: maintenance alerts: not ok:"
+        " assist_unavailable, queue_timeout, timeout_share\n",
+    )
+
+
+def test_metrics_give_up_on_a_locked_journal_within_the_ready_timeout(
+    db_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """lock_timeout is the ready timeout: a DDL holding `run` stops metrics."""
+    monkeypatch.setenv("SQLPLUS_READY_TIMEOUT_S", "1")
+    with _locked(db_url, "run"):
+        started = monotonic()
+        code, out, err = run_cli(["maintenance", "metrics"], monkeypatch)
+        elapsed = monotonic() - started
+    assert elapsed < 6.0
+    assert (code, out, err) == (1, "", METRICS_TIMED_OUT)
+
+
+def test_metrics_bound_every_journal_statement(
+    db_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """statement_timeout bounds a slow plan and the ACCESS SHARE it holds."""
+    from sqlplus import observability
+
+    monkeypatch.setattr(observability, "METRICS_STATEMENT_TIMEOUT_MS", 300)
+    # A plan gone slow: five seconds for one group.
+    monkeypatch.setattr(
+        observability,
+        "FINISHED_SQL",
+        "SELECT NULL::bigint, 'view', 'succeeded', NULL::text, 1::bigint"
+        " FROM pg_sleep(5) WHERE %s::timestamptz < %s::timestamptz",
+    )
+    started = monotonic()
+    code, out, err = run_cli(["maintenance", "metrics"], monkeypatch)
+    elapsed = monotonic() - started
+    assert elapsed < 4.0
+    assert (code, out, err) == (1, "", METRICS_TIMED_OUT)
+
+
+class _Rows:
+    def __init__(self, rows: list[tuple[object, ...]]) -> None:
+        self._rows = rows
+
+    def fetchone(self) -> tuple[object, ...] | None:
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self) -> list[tuple[object, ...]]:
+        return self._rows
+
+
+class _SessionClock:
+    """A connection whose clock_timestamp() comes back in a DST zone.
+
+    psycopg returns timestamptz in the session TimeZone, as this one does.
+    """
+
+    def __init__(self, now: datetime) -> None:
+        self.now = now
+        self.isolation_level: object = None
+        self.read_only = False
+
+    @contextlib.contextmanager
+    def transaction(self) -> Iterator[None]:
+        yield
+
+    def execute(self, query: str, params: tuple[object, ...] = ()) -> _Rows:
+        return _Rows([(self.now,)] if "clock_timestamp()" in query else [])
+
+
+@pytest.mark.parametrize(
+    "now",
+    [
+        # 01:30 EST: the second 01:30 of the day clocks fall back.
+        datetime(2026, 11, 1, 1, 30, fold=1, tzinfo=NEW_YORK),
+        # 03:00:02 EDT: two seconds after clocks spring forward.
+        datetime(2027, 3, 14, 3, 0, 2, tzinfo=NEW_YORK),
+    ],
+    ids=["fall-back", "spring-forward"],
+)
+@pytest.mark.parametrize("minutes", [15, 1440])
+def test_windows_are_absolute_time_across_a_dst_change(
+    now: datetime, minutes: int
+) -> None:
+    """Back from the session's wall clock, a day is 23 or 25 hours."""
+    from sqlplus import observability
+
+    conn = cast(psycopg.Connection, _SessionClock(now))
+    lines = observability.metrics(conn, timedelta(minutes=minutes), lock_timeout_s=1)
+    start = datetime.fromisoformat(str(lines[0]["from"]))
+    end = datetime.fromisoformat(str(lines[0]["to"]))
+    # In UTC: == between zones is False for a time in a fold (PEP 495).
+    assert end == now.astimezone(timezone.utc)
+    assert end - start == timedelta(minutes=minutes)
 
 
 def test_overdue_running_runs_are_what_the_next_reap_aborts(
@@ -877,7 +1119,12 @@ def test_assist_alert_fires_when_the_api_process_is_down(
     assert alerts["assist_unavailable"] == {
         "alert": "assist_unavailable",
         "state": "firing",
-        "checks": {"api": "unavailable", "assist": "ok", "migrations": "ok"},
+        "checks": {
+            "api": "unavailable",
+            "assist": "ok",
+            "migrations": "ok",
+            "journal": "ok",
+        },
     }
     assert [alerts[name]["state"] for name in ALERTS[1:]] == ["ok", "ok"]
     assert (code, err) == (
@@ -1036,3 +1283,65 @@ def test_default_api_url_is_where_sqlplus_serve_listens() -> None:
     origin = parser.parse_args(["maintenance", "alerts"]).api_url
     serve = parser.parse_args(["serve"])
     assert (origin.scheme, origin.host, origin.port) == ("http", serve.host, serve.port)
+
+
+@pytest.mark.parametrize("command", MAINTENANCE)
+def test_maintenance_commands_read_only_the_database_settings(
+    db_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    api: _Api,
+    tmp_path: Path,
+    command: str,
+) -> None:
+    """A broken web root, target CA or master key is not theirs to check.
+
+    A timer runs them while the api may be down for exactly such a reason;
+    the units' UnsetEnvironment= stays as defence in depth.
+    """
+    from sqlplus.config import SettingsError, load_settings
+
+    ca = tmp_path / "ca.pem"
+    ca.write_text("not a certificate\n", encoding="utf-8")
+    # A directory without index.html.
+    monkeypatch.setenv("SQLPLUS_WEB_ROOT", str(tmp_path))
+    monkeypatch.setenv("SQLPLUS_TARGET_SSLROOTCERT", str(ca))
+    monkeypatch.setenv("SQLPLUS_SECRET_KEY_VERSION", "x")
+    monkeypatch.setenv("SQLPLUS_PUBLIC_ORIGIN", "not an origin")
+    monkeypatch.delenv("SQLPLUS_SECRET_KEY")
+    argv = ["maintenance", command]
+    if command == "alerts":
+        argv += ["--api-url", _origin(api)]
+    code, out, err = run_cli(argv, monkeypatch)
+    assert (code, err) == (0, "")
+    assert out
+    # Control: the full settings of serve refuse this environment.
+    with pytest.raises(SettingsError):
+        load_settings()
+
+
+@pytest.mark.parametrize("command", MAINTENANCE)
+@pytest.mark.parametrize(
+    ("variable", "value", "message"),
+    [
+        ("SQLPLUS_DATABASE_URL", None, "SQLPLUS_DATABASE_URL is missing or empty"),
+        (
+            "SQLPLUS_READY_TIMEOUT_S",
+            "0",
+            "SQLPLUS_READY_TIMEOUT_S must be a positive finite number of seconds",
+        ),
+    ],
+    ids=["no-database-url", "zero-ready-timeout"],
+)
+def test_maintenance_commands_still_check_what_they_read(
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    variable: str,
+    value: str | None,
+    message: str,
+) -> None:
+    if value is None:
+        monkeypatch.delenv(variable)
+    else:
+        monkeypatch.setenv(variable, value)
+    code, out, err = run_cli(["maintenance", command], monkeypatch)
+    assert (code, out, err) == (1, "", f"{message}\n")

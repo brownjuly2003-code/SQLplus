@@ -17,6 +17,8 @@ api были только события `http.access` и смены состо�
 - [x] `api/tests/test_ops_s14b.py` — 56 тестов, считая параметры.
 - [x] Docs: `docs/OPS.md` (новый), `docs/API.md` «Maintenance CLI»,
   `docs/specs/operations.md`, строка `docs/OPS.md` в таблице `README.md`.
+- [x] Доработка по ревью Codex (2026-11-01): семь находок и переход на
+  летнее время в окнах и cutoff reaper (раздел «Доработка по ревью»).
 - [ ] Юниты `sqlplus-alerts.*`, `sqlplus-metrics.*` и уведомитель —
   оркестратор, в `deploy/systemd/` (раздел «Юниты»).
 - [ ] Репетиция RPO 24 ч / RTO 2 ч с замером и ручное воспроизведение
@@ -43,8 +45,8 @@ api были только события `http.access` и смены состо�
     только HTTP 503;
   - 503 при drain;
   - 503 при недоступной `assist`.
-- **Окно метрик.** Время — по часам `assist` (`clock_timestamp()`). Окно
-  полуоткрыто по `finished_at`, длина 1..1440 минут.
+- **Окно метрик.** Время — по часам `assist` (`clock_timestamp()`), в UTC.
+  Окно полуоткрыто по `finished_at`, длина 1..1440 минут.
 - **Один snapshot.** Все строки метрик читает одна transaction REPEATABLE
   READ READ ONLY, поэтому итоги строки `window` — суммы групп.
 - **Группы и порядок.** Группы — по `connection_id`, `kind`, `status` и
@@ -56,10 +58,11 @@ api были только события `http.access` и смены состо�
 - **`assist_unavailable` из двух проверок.**
   - Ответ api на `GET /health/ready`. http.client не берёт proxy из
     окружения и не идёт по redirect. `ok` — только HTTP 200 с телом ready
-    не больше 4096 bytes.
+    не больше 4096 bytes, полученный целиком в один срок.
   - Собственная проверка CLI. Её `connect_timeout` и `statement_timeout`
     равны timeout готовности; revision классифицирует `classify_revisions`
-    из `db.py`, тот же, что у `probe_ready`.
+    из `db.py`, тот же, что у `probe_ready`. Чтение журнала `run` тоже
+    входит в проверку: `checks.journal`.
 - **Сигнатура исчерпанного пула.** `api=not_ready` при `assist=ok` и
   `migrations=ok` значит, что пул `assist` процесса api исчерпан или сломан.
   По этой паре `OPS.md` ведёт в runbook «Пул исчерпан».
@@ -74,11 +77,98 @@ api были только события `http.access` и смены состо�
   timeout. Пустое окно — `ok`.
 - **Стоимость запросов.** Окно читается по range Index Cond на
   `run_retention_idx`, running — по индексу на `status = 'running'`; EXPLAIN
-  ниже. У `metrics` нет своего `statement_timeout`: запросы читают только
-  окно, а предел даёт `TimeoutStartSec=` юнита.
+  ниже. Пределы времени — в разделе «Доработка по ревью», п. 2.
 - **Период таймера.** Таймер раз в 5 минут при окне в 15, так что событие
   видно примерно в трёх запусках подряд. Дедупликация уведомлений — дело
   уведомителя.
+
+## Доработка по ревью (2026-11-01)
+
+Ревью Codex 2026-10-28: 1 high, 5 medium, 1 low. Исправлены все семь.
+Где менялось поведение, тесты написаны до кода (RED в «Прогонах»), на
+каждое новое правило — мутация.
+
+1. **(high) Sessions отзываются до открытия api.** В `OPS.md` восстановление
+   из dump расписано пятью шагами. Вход закрыт в nginx: `allow <адрес>;` и
+   `deny all;` в блоке 443, `nginx -t` и reload; api и так слушает только
+   `127.0.0.1`. Затем restore и `upgrade head`, `sessions revoke-all` до
+   старта, старт и повтор деактиваций, отзыва прав и сбросов паролей. Вход
+   открывается последним. При компрометации ключа `revoke-all` выполняется
+   до `systemctl start`. Пока вход закрыт, ищутся пароли, сменённые за время
+   утечки (`app_user.password_changed_at`). Условие этого шага осталось
+   прежним: одним ключом ссылку сброса не подделать. MAC связывает
+   `password_changed_at`, хэш пароля и `reset_epoch`, а их в ссылке нет,
+   так что нужна ещё и копия `assist`. Шаг 6 `DEPLOY.md` §7.3 ссылается на
+   этот порядок.
+2. **(medium) Пределы времени `metrics`.** Первый запрос snapshot-transaction
+   задаёт `set_config('lock_timeout', <timeout готовности>, true)` и
+   `set_config('statement_timeout', '30000', true)`, то есть SET LOCAL на
+   одну transaction. Блокировку `run` команда ждёт не дольше timeout
+   готовности, как и проверка revision. Каждый запрос идёт не дольше 30 с.
+   Вместе с connect это не больше 93 с, в пределах `TimeoutStartSec=120`
+   юнита. `LockNotAvailable` и `QueryCanceled` дают одну строку
+   `maintenance metrics: the run journal read timed out`, пустой stdout и
+   exit 1. Журнальные запросы `alerts` ограничивает `statement_timeout`
+   сессии из `probe_assist`, равный timeout готовности: в PostgreSQL он
+   включает и ожидание блокировок. Отдельный `lock_timeout` там тест от него
+   не отличит, поэтому его нет.
+3. **(medium) Один срок пробы api.** `probe_api` работает в потоке-демоне,
+   главный поток ждёт его через `join(timeout)`. Когда срок вышел,
+   `_Deadline.expire()` делает `shutdown(SHUT_RDWR)` всем сокетам пробы.
+   Это не `close`, поэтому номер дескриптора не уйдёт другому сокету, пока
+   worker ещё работает. Сокет регистрируется до `connect`, TLS-сокет — до
+   handshake (`do_handshake_on_connect=False`): после `wrap_socket` у
+   исходного сокета дескриптора уже нет. В тесте сервер отдаёт по байту
+   каждые 0,1 с при socket timeout 1 с: в заголовках, в теле, в TLS
+   handshake и в заголовках после handshake.
+4. **(medium) Настройки maintenance: одно правило для четырёх команд.**
+   `config.load_database_settings()` проверяет и отдаёт только
+   `SQLPLUS_DATABASE_URL` и `SQLPLUS_READY_TIMEOUT_S`, теми же функциями,
+   что и `load_settings()`. Изменение локальное: новая модель и функция,
+   `_connect` принимает обе модели. Ручным командам `OPS.md` ничего снимать
+   не нужно. `UnsetEnvironment=` юнитов остаётся защитой от будущей
+   регрессии, и в юниты алертов и метрик добавлен тот же список. `admin`,
+   `sessions`, `secrets` и `revisions` по-прежнему загружают все настройки.
+5. **(medium) Сбой чтения журнала.** Появился check `journal`. `ok` —
+   журнал прочитан. `unavailable` — `_alert_window` вернул `None` (timeout,
+   блокировка, ошибка driver). `unknown` — чтение не начиналось, потому что
+   `assist` или `migrations` не `ok`. `assist_unavailable` горит, если хотя
+   бы один check не `ok`. Так `OPS.md` («тогда `assist_unavailable` —
+   `firing`») и код снова совпадают. Значения — закрытый enum без текста
+   ошибки.
+6. **(medium) Ротация.** По `OPS.md` после любой ошибки сначала смотрят
+   версии envelopes запросами «Диагностики». Версии прежние — ротация
+   откатилась: env не трогают и повторяют. Версии `<N>` — это
+   `committed, but the control decrypt with the new key failed` или обрыв
+   на commit. Тогда новый ключ сохраняют, env-файл приводят к базе до
+   старта api и проверяют подключения. Код не менялся.
+7. **(low) Secret scan.**
+   `cd /opt/sqlplus && sudo api/.venv/bin/python tools/secret_scan.py --allowlist docs/security/s12-secrets/allowlist.json`.
+   Без allowlist скан красный на тестовых sentinels.
+
+Ответы на вопросы среза (раздел «Решения владельца» ниже) применены.
+Четвёртого алерта нет, `target_unavailable` записан в `V2_GAPS.md`, а
+runbook «Цель недоступна» показывает, как отказ `connection` виден в
+`metrics`. `1 из 1 timeout → firing` и `queue_timeout count > 0` остаются
+контрактом. В `OPS.md` записано поведение уведомлений v1: сообщение на
+каждом неудачном запуске, раз в 5 минут, без сообщения о восстановлении.
+Уведомления о смене состояния — в `V2_GAPS.md`. Ещё в `OPS.md` добавлены
+проверки ночного dump, которых `OnFailure=` не даёт: возраст свежего файла
+и `systemctl list-timers`.
+
+**Находка по ходу: переход на летнее время.** Кластер на Windows работает в
+`America/New_York`, а 1 ноября 2026 года там переводят часы. Окно 1440
+минут оказалось 25-часовым. psycopg возвращает `timestamptz` в TimeZone
+сессии, а вычитание `timedelta` из aware-datetime с `ZoneInfo` считает по
+стенным часам. В повторённый час после перевода назад окно алертов
+растягивалось до 75 минут. В первые 15 минут после перевода вперёд оно было
+пустым: `from` позже `to`. Тот же расчёт стоял в cutoff reaper. В первые
+5 с после перевода вперёд cutoff уходил на час вперёд, и reaper прерывал
+живые runs, которым до deadline оставалось меньше часа. Исправлено через
+`.astimezone(timezone.utc)` в `observability.database_now` и в
+`execution/runs.py` `reap_runs`. Тесты берут фиксированные моменты обоих
+переходов и поддельное соединение. Тест сравнивает с UTC-моментом: по
+PEP 495 `==` между зонами для момента в «складке» всегда ложно.
 
 ## Юниты для оркестратора
 
@@ -101,15 +191,18 @@ Type=oneshot
 User=<как у sqlplus.service>
 Group=<как у sqlplus.service>
 EnvironmentFile=<как у sqlplus.service>
+# Как у reap: CLI их и так не читает (load_database_settings).
+UnsetEnvironment=SQLPLUS_WEB_ROOT SQLPLUS_TARGET_SSLROOTCERT
 WorkingDirectory=<каталог установки>
 ExecStart=<каталог установки>/api/.venv/bin/sqlplus maintenance alerts
 TimeoutStartSec=60
 ```
 
 Флаг `--api-url` нужен, только если `sqlplus.service` слушает не
-`127.0.0.1:8000`. Самый долгий проход: api получает timeout готовности
-плюс 2 с, затем connect, проверка revision и запрос окна, каждый в пределах
-timeout готовности; при 3 с по умолчанию это около 15 с.
+`127.0.0.1:8000`. Самый долгий проход: api получает один срок — timeout
+готовности плюс 2 с, затем connect, проверка revision и два запроса
+журнала, каждый в пределах timeout готовности вместе с ожиданием
+блокировок. При 3 с по умолчанию это не больше 17 с.
 
 `sqlplus-alerts.timer` — без `Persistent=`: пропущенный проход догонять
 незачем, следующий оценит текущее состояние.
@@ -149,8 +242,10 @@ Type=oneshot
 User=<как у sqlplus.service>
 Group=<как у sqlplus.service>
 EnvironmentFile=<как у sqlplus.service>
+UnsetEnvironment=SQLPLUS_WEB_ROOT SQLPLUS_TARGET_SSLROOTCERT
 WorkingDirectory=<каталог установки>
 ExecStart=<каталог установки>/api/.venv/bin/sqlplus maintenance metrics --window-minutes 15
+# connect и три запроса по 30 с — не больше 93 с.
 TimeoutStartSec=120
 
 [Timer]
@@ -203,6 +298,42 @@ AccuracySec=1s
 Причина зависания пакетного прогона мутации «размер тела» не найдена;
 вероятнее всего, это нагрузка параллельных агентов на хосте.
 
+### Доработка по ревью
+
+Харнесс — `.myflow/orchestrator/s14b1f_mutate.py`. Он делает одну точную
+замену (ровно одно вхождение), гоняет выбранные тесты и восстанавливает
+байты файла со сверкой SHA-256. Все 18 мутаций убиты, прогон занял 188 с.
+
+| мутация | её убивает |
+|---|---|
+| S1–S4: `load_settings()` вместо `load_database_settings()` в reap, purge, metrics, alerts | `test_maintenance_commands_read_only_the_database_settings[<команда>]` |
+| S5: timeout готовности не проверяется | `test_maintenance_commands_still_check_what_they_read[…-zero-ready-timeout]` |
+| S6: DSN не проверяется | `…[…-no-database-url]` |
+| T1: без `lock_timeout` | `test_metrics_give_up_on_a_locked_journal_within_the_ready_timeout` |
+| T2: без `statement_timeout` | `test_metrics_bound_every_journal_statement` |
+| T3: timeout не перехватывается | оба теста выше |
+| J1: `journal` не входит в `assist_unavailable` | `test_alerts_fire_on_a_locked_journal_and_name_it` |
+| J2: `journal` всегда `ok` | `test_alerts_fire_on_a_locked_journal_and_name_it` |
+| P1: `join()` без срока | `test_the_api_probe_cuts_off_a_trickling_peer_at_one_deadline[headers, body]` |
+| P2: нет `deadline.expire()` | тот же, `[headers, body]` |
+| P3: `socket.create_connection` вместо `_Deadline.connect` | тот же, `[headers, body]` |
+| P4: TLS-сокет не регистрируется | тот же, `[tls-headers]` — сначала выжила |
+| P5: сокет не регистрируется до `connect` | тот же, `[headers, body]` |
+| D1: `database_now` без перевода в UTC | `test_windows_are_absolute_time_across_a_dst_change` (4 случая) |
+| D2: cutoff reaper без перевода в UTC | `test_reap_cutoff_is_absolute_time_just_after_clocks_spring_forward` |
+
+P4 сначала выжила. CPython задаёт `do_handshake` общий срок, равный socket
+timeout, поэтому застрявший handshake кончается сам и без регистрации
+TLS-сокета. Регистрация нужна после handshake: заголовки читаются через
+TLS-сокет, а у исходного сокета после `wrap_socket` дескриптора нет. Её
+поймал добавленный случай `tls-headers` — настоящий TLS-сервер с
+сертификатом из `tlsutil.issue`, проба доверяет тестовому CA.
+
+Не покрыт отказ `_Deadline.track()` для сокета, созданного после срока.
+Для проверки нужен `getaddrinfo`, который висит дольше срока, а в тесте
+его без подмены резолвера не получить. Сам отказ — одна проверка флага под
+той же блокировкой, что и `expire()`.
+
 ## Прогоны
 
 - **RED на `6a8e14d`.** Файл тестов на месте, кода S14b1 нет: 50 failed и
@@ -240,6 +371,22 @@ AccuracySec=1s
   Seq Scan нет ни в одном плане. Весь `metrics()` вместе с connect на
   нагруженной машине: 16–192 мс на окне 15 минут, 281–1029 мс на окне
   1440 минут. База удалена по выходе.
+
+### Доработка по ревью (Windows, PostgreSQL 16 `postgresql-x64-16`)
+
+- **RED до кода.** `test_ops_s14b.py`: 25 failed и 48 passed. Красные —
+  новые тесты и `journal` в прежних `checks`. Затем красными были 5
+  DST-тестов: 4 окна и cutoff reaper.
+- **GREEN.** `test_ops_s14b.py` и `test_maintenance_s14a.py`: 103 passed
+  за 78 с.
+- **Смежные наборы.** `test_admin_runs_s10.py`, `test_cli_repair_s2b3.py`,
+  `test_config.py`, `test_config_s2b3.py`, `test_execution_s3b1*.py`,
+  `test_health.py`, `test_health_ready.py`, `test_ready_probe.py`,
+  `test_ready_timeout_config.py`, `test_cli_secrets_s2c1.py`: 357 passed.
+- **Корневой `tests/test_specs_coverage.py`** с новыми сценариями
+  `docs/specs/operations.md`: 13 passed.
+- **Линтер и типы.** `ruff` 0.15.22: format и check чистые. mypy ratchet:
+  PASS, 202 ошибки, как в baseline.
 
 ## Открыто
 
@@ -496,13 +643,17 @@ rm -rf "$D"
 
 ### Решения владельца
 
+Ответы получены с брифом доработки 2026-10-28 и применены (раздел
+«Доработка по ревью»).
+
 - Алерт `target_unavailable` (`failed/connection` по подключению). В §10
-  его нет; runbook «Цель недоступна» пока опирается на `metrics` и
-  `timeout_share`.
+  его нет. **Ответ:** в v1 четвёртого алерта нет, строка в `V2_GAPS.md`;
+  runbook «Цель недоступна» показывает, как отказ виден в `metrics`.
 - Минимальная выборка для `timeout_share`. Сейчас один timeout из одного
   run — 100 % и `firing`; ночью это может разбудить из-за одного отчёта.
-  Вариант: считать долю от 20 runs.
+  Вариант: считать долю от 20 runs. **Ответ:** оставить, это контракт.
 - Порог очереди: сейчас `count > 0` за 15 минут. Вариант — N отказов.
+  **Ответ:** оставить, это контракт.
 - Повтор уведомлений: таймер раз в 5 минут повторяет `firing`, пока окно
-  не опустеет. Нужен ли повтор или только смена состояния, решает
-  уведомитель.
+  не опустеет. **Ответ:** в v1 так и есть, записано в `OPS.md`;
+  уведомления о смене состояния и восстановлении — в `V2_GAPS.md`.
