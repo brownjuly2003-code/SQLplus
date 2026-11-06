@@ -137,12 +137,6 @@
       "name": "@fontsource-variable/golos-text",
       "expression": "OFL-1.1",
       "reason": "runtime: шрифт интерфейса в bundle; OFL разрешает поставку с ПО, license шрифта идёт вместе с ним"
-    },
-    {
-      "ecosystem": "web",
-      "name": "caniuse-lite",
-      "expression": "CC-BY-4.0",
-      "reason": "dev: данные browserslist при сборке, в bundle не попадают"
     }
   ],
   "reviewed": [

@@ -87,7 +87,7 @@ SQLplus строится как собственный продукт: **FastAPI
 | Vite | 8.3.0 | MIT | Build PASS с TypeScript 6.0.3 и 7.0.2 на обеих машинах |
 | TypeScript | **6.0.3** | Apache-2.0 | Выбран в S1c: обе версии PASS, но 6.0.3 сохраняет `tsserver`; 7.0.2 его не содержит |
 | Tailwind CSS / `@tailwindcss/vite` | 4.3.3 / 4.3.3 | MIT | CSS-first config; `dist/` исключается из scan |
-| shadcn/ui | gate S5a | MIT | Tailwind v4 + React 19; exact CLI/template pin фиксируется вместе с product lock, код компонентов живёт в репо |
+| shadcn/ui | gate S5a | MIT | Tailwind v4 + React 19; код компонентов живёт в репо. CLI с 2026-11-06 не в lock: `npx shadcn@4.22.1` с `web/components.json` |
 | AG Grid Community | 36.1.0 | MIT | **Infinite Row Model — Community; Server-Side Row Model — Enterprise.** Проба S1b: unknown row count, reset при sort, отмена устаревших блоков, truncated |
 | Apache ECharts | 6.1.0 | Apache-2.0 | |
 | TanStack Query / Router | 5.102.8 / 1.170.35 | MIT | |

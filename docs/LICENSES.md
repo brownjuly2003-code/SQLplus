@@ -5,9 +5,10 @@
 Это решение о допуске зависимостей, а не юридическое заключение.
 
 Источники: [web SBOM](security/s12-supply/web.cdx.json) — license metadata
-из npm lock; [Python metadata](security/s12-supply/python-licenses.json) —
-PyPI JSON для каждой из 40 точных версий uv.lock. Все 522 web-компонента
-имеют license metadata. Для Python сохранены SPDX expression, classifiers
+из npm lock, пересобран 2026-11-06 после удаления devDependency `shadcn`
+([s12-supply.md](../s12-supply.md)); [Python
+metadata](security/s12-supply/python-licenses.json) — PyPI JSON для каждой
+из 40 точных версий uv.lock. Все 247 web-компонентов имеют license metadata. Для Python сохранены SPDX expression, classifiers
 и legacy license field; пустой expression не подменяется предположением.
 Полная частотная таблица — [verification.json](security/s12-supply/verification.json).
 
@@ -17,7 +18,7 @@ SQLplus v1 устанавливает и эксплуатирует владел
 (`docs/DEPLOY.md`, S14a): процесс API с зависимостями из PyPI по `uv.lock`,
 пользователи работают через браузер. Сборка, wheel или образ третьим лицам
 не передаются. Браузер получает только web bundle; его runtime-зависимости
-(122 из 522 по флагам `dev` npm lock) — MIT, ISC, Apache-2.0, BSD-3-Clause,
+(125 из 247 по флагам `dev` npm lock) — MIT, ISC, Apache-2.0, BSD-3-Clause,
 0BSD, Unlicense и OFL-1.1 у шрифта. По инвентарю production-сборки (S14a3c)
 код, стили или файлы в `web/dist` дают 77 пакетов, среди них vite, rolldown и
 tailwindcss из dev-зависимостей: MIT, ISC, Apache-2.0, BSD-3-Clause, 0BSD и
@@ -46,7 +47,6 @@ Copyleft и лицензии не для кода — только у назва
 | axe-core, @axe-core/playwright | MPL-2.0 | dev: проверки доступности в тестах | В bundle не входят, файлы не изменяются |
 | lightningcss и 11 platform-пакетов | MPL-2.0 | dev: CSS при сборке Vite | В bundle не входят, файлы не изменяются |
 | @fontsource-variable/golos-text | OFL-1.1 | runtime web: шрифт интерфейса | License шрифта идёт в поставке вместе с ним |
-| caniuse-lite | CC-BY-4.0 | dev: данные browserslist при сборке | В bundle не входит |
 
 Python-пакет без `License-Expression` в metadata допускается только записью
 `reviewed`: имя, точная версия, SPDX-выражение и источник проверки — файл
@@ -60,7 +60,7 @@ Apache-2.0. Запись привязана к версии: после обно
 `policy.json` с причиной, видимое в diff и ревью.
 
 Применение: `python tools/supply_check.py --snapshot docs/security/s12-supply --license-policy docs/security/s12-licenses/policy.json`
-— `PASS web=522 api=40 license-policy=PASS`. Job `verify` workflow
+— `PASS web=247 api=40 license-policy=PASS`. Job `verify` workflow
 `supply-snapshot.yml` применяет политику к сохранённому снимку,
 `fresh-audit` — к свежему web SBOM. Оба job — на ubuntu и выполняются
 `ci_local.py` перед push (`fresh-audit` переведён с Windows в S14b2).

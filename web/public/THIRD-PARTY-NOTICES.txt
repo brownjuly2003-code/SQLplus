@@ -5,7 +5,7 @@ whose code, styles or files a production build of this lock puts into
 web/dist, with the licence files each package ships. Minification drops the
 licence comments of the sources; this file carries them instead.
 
-Lock: web/package-lock.json sha256 c4d64c940c4fd6c1e926748dd67911bd5d85ae93c1456c5fe2a1b129bd444593
+Lock: web/package-lock.json sha256 0d6d72c5a0385e66bc425cddbf4b708d6f6fa85efe0c294b45f88f72149c55d8
 
 Packages: 77
   @codemirror/autocomplete                6.20.3    MIT

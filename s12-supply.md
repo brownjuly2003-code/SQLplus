@@ -53,3 +53,41 @@ Python SBOM — плоская инвентаризация, без полног
 bundled native libs не охвачены этими двумя lock inventories.
 S12 не завершён: license/advisory CI gate с отрицательной fixture,
 artifact provenance и проверка поставки, остальные audit questions и R3 открыты.
+
+## Обновление 2026-11-06
+
+Решение владельца 2026-11-01: `npm audit fix` без смены major, убрать
+devDependency `shadcn`, minimatch для `@redocly` — через `overrides`, если
+`api:check` зелёный; `fresh-audit` остаётся строгим гейтом.
+
+- До: `npm audit` — 10 пакетов (2 high, 6 moderate, 2 low). Восемь —
+  только через `shadcn` 4.22.1: undici, systeminformation, fast-uri,
+  minimatch 10.2.6 (`@ts-morph/common`), ts-morph, `@shadcn/registry`,
+  deepmerge и сам `shadcn`. Девятый — seroval 1.6.8, runtime через
+  `@tanstack/router-core`.
+- `npm uninstall shadcn --ignore-scripts` убрал 281 запись lock; `npm audit
+  fix --ignore-scripts` поднял seroval 1.6.8 → 1.7.8 (minor, в диапазоне
+  router-core); `npm audit` — 0. Lock: 530 записей → 249, уникальных
+  name/version 522 → 247; runtime по флагам `dev` — 125, как и до.
+  Других смен версий нет (`verification.json`: `changed_versions`,
+  `removed_packages`).
+- minimatch у `@redocly/openapi-core` — 5.1.9, вне диапазона advisory
+  (7.0.0–11.0.0): override не понадобился.
+- Компоненты shadcn/ui лежат в `web/src`, `web/components.json` остаётся;
+  CLI при нужде — `npx shadcn@4.22.1`.
+- Политика лицензий: запись `caniuse-lite` (CC-BY-4.0) ушла вместе с
+  `shadcn`, иначе `supply_check` даёт FAIL на неиспользуемой записи. Общий
+  список permissive-лицензий не менялся: BSD-2-Clause и BlueOak-1.0.0 в web
+  сейчас не встречаются, но остаются допустимыми.
+- Снимок: `npm audit --package-lock-only --json` и `npm sbom
+  --package-lock-only --sbom-format cyclonedx` (Node 24.21.0, npm 11.19.0 из
+  `.tools`) в `docs/security/s12-supply/`, `verification.json` переписан
+  скриптом по lock до и после. `api.cdx.json` и `python-licenses.json` не
+  менялись: `uv.lock` тот же.
+- Проверки: `npm ls --all` exit 0; `npm run api:check` — «OpenAPI types match
+  the current API contract»; `npm run build` exit 0 за 20 с; инвентарь
+  сборки — 17 chunks, 9 assets; notices web — те же 77 пакетов, сменилась
+  строка `Lock:`; `notices.py web --check`, `locks` — PASS;
+  `supply_check.py --snapshot docs/security/s12-supply --license-policy …`
+  — `PASS web=247 api=40 license-policy=PASS`; `pip-audit` 2.10.1 по 40
+  пинам `supply_pins.py` — уязвимостей нет, 27 с.

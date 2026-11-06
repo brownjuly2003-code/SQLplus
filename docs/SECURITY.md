@@ -43,6 +43,9 @@ Workflow `supply-snapshot.yml` дополнен отдельным fresh-audit j
 pip-audit, новые SBOM и повторная сверка с locks. Экспорт всех Python pins
 защищён ещё 13 CLI-тестами. Локально свежий audit 2026-10-23 — без advisories,
 inventory web=522/api=40; запуск workflow на GitHub ещё не выполнен.
+2026-11-06 devDependency `shadcn` удалён, `npm audit fix` без смены major:
+advisories npm 0, `pip-audit` — 0, снимок `PASS web=247 api=40
+license-policy=PASS` ([s12-supply.md](../s12-supply.md)).
 Secret scan (S12-SUPPLY-01, 2026-10-26) — `tools/secret_scan.py`: форматы
 ключей провайдеров, private key, JWT, пароль в URL, секреты env SQLplus и
 файлы ключей по имени в рабочем дереве, а с `--history` — в каждом blob, пути
