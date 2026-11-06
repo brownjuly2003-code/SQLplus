@@ -1,6 +1,38 @@
 # HANDOFF — SQLplus
 
-Текущий срез — S14 «Поставка и эксплуатация», сессия 2026-10-31/11-01: без агентов («Продолжи доработку, не запускай агентов параллельно»), остановлена на границе — Юля перезагружает Windows-машину. Всё сделанное — в main, push не было: `git log origin/main..HEAD` — 29 коммитов вместе с прошлой сессией.
+Текущая сессия — 2026-11-06, доработка S14/S15 без агентов: «продолжи доработку», запрет параллельных агентов — глобальное правило и сессия 11-01. Работа шла в main. Push не было: PASS полного `ci_local` нет, `git log origin/main..HEAD` — 41 коммит.
+
+Сделано, по пунктам «Открыто» прошлой сессии:
+
+- **П. 1. S14a3c по ревью** — `1af6c5d`: reviewed-тексты лицензий, marker для проверяемого окружения, toolchain в `provenance.py verify` ([s14a-supply.md](s14a-supply.md)).
+- **П. 2. npm** — `bcbbd4d`; **п. 3. Контракт M-SHUTDOWN** (35, 44 и 60 с) — `bc13fce`.
+- **П. 4. Расхождения.** (а) и (б) — правка бюджета с тестами, `13d0ce5`: слой проверяется по своему потолку и даёт kind `min(профиль, слой)`; корневой тест потолков — `8f73dad`. (в), (г), (д) — документы под код, `88fac70`: ACCEPTANCE §4, SCREENS §2.2, ADR-001 ([s15-docs.md](s15-docs.md), «Находки»).
+- **П. 5. ADMIN** — `4ee42ac`: `sqlplus revisions export-all` (§6.2, §6.5), срок остановки §8.4 — 60 с.
+- **README и CHANGELOG** — `6047b78`.
+- **П. 9. M-FIRST на Windows** — `5a1cc76`. Окно с исключением Defender: Юля была у машины, оба запроса UAC подтвердила. Пороги и правило масштаба — pass, клиент +11,5 % — pass, сервер 35 → 80 мс — **fail**. Ряд ×100k оказался медленнее ряда ×1M, значит под нагрузкой машина, а не код: шли сессии других проектов, claude ×6 и codex ×3. Исключения сняты, `D:\SQLplus` на месте ([docs/PERF.md](docs/PERF.md), [s13-load.md](s13-load.md)).
+- **П. 7. Алерты вручную на iMac** — `ceb5346`: все семь проверок дали ожидаемое состояние и exit ([s14b-ops.md](s14b-ops.md), «Алерты вручную»). Скрипт — `.myflow/orchestrator/s14b_alerts.sh`.
+- **П. 8. Гейт.**
+  - Лёгкие шаги на Windows — зелёные.
+  - API-набор на iMac по `5a1cc76`: 2040 passed, 1 failed, 4 skipped. Упал тест очереди S13 под чужой нагрузкой; на `73c140d`, коммите зелёного evidence, он падает так же, а отдельно проходит на обоих.
+  - web-e2e: 323 passed, 5 failed. Первый тест упал по таймауту 90 с на холодном старте, остальные четыре — каскадом в спеках расширений; три эти спеки отдельно — 10 passed.
+  - Полный `ci_local.py --runner linux` не стартовал: 12 попыток за час (15:53–16:57 по Windows), каждый раз «host busy» — на Mac свободно 3,2–3,5 ГБ, а VM нужно 4. Все профили colima остановлены, lock свободен, память держит компрессор macOS под чужой нагрузкой. `CI_LOCAL_VM_MEM` не снижал: это обход защиты хоста.
+- **П. 6. deploy-check.** Отдельный прогон не дождался раннера: мой `timeout` в 50 мин. `deploy-check.yml` идёт на push и входит в полный `ci_local`.
+
+Открыто, по порядку:
+
+1. Решения Юли — вопросы заданы 2026-11-06, ответа нет. (а) Засчитать матрицу PostgreSQL 16/17/18 по Маку и снять executor-тесты на Windows? На iMac весь API-набор прошёл на всех трёх версиях. (б) ±15 % M-FIRST по серверу: повторить на Windows без чужих сессий или сменить протокол — например, код S6b и HEAD подряд в одном окне?
+2. Evidence M-FIRST ×100k и ×1M на iMac (§7.6, S15): `imac_e2e.sh --evidence web/tests/report-performance.spec.ts`, когда Mac свободен.
+3. S15: версия 1.0.0rc1 (`api/pyproject.toml`, `web/package.json`), дата записи CHANGELOG, полный ACCEPTANCE на iMac с ручным повтором `M-INSTALL`, R4 sol. Тег `v1.0.0-rc1` подписывает владелец.
+4. Цепочку `OnFailure=` проверить на первом Linux-развёртывании по `docs/DEPLOY.md` §9.1.
+5. Worktree `.claude/worktrees/agent-*` удалять или нет — решает владелец.
+
+Среда, 2026-11-06:
+
+- Mac занят прогонами других проектов (VM colima, мутации nl-sql, pytest autobi). Тест очереди S13 и `test_one_user_does_not_block_the_others` падают по таймингу. На холодном старте web-e2e фикстура `slow_query` с `timeout_ms: 100` может не подняться, а первый тест — упасть по таймауту и потянуть за собой спеки расширений. Упавшее гонять отдельно.
+- `ci_local` отвечает «host busy», если VM не хватает 4 ГБ: повторять позже. Не оборачивать `ci_local` в `timeout`: оборванный прогон оставляет на Mac `linux.sh` в очереди.
+- В `~/.pgpass` на Mac пароль `assist_app` есть только для базы `assist`. Для своей базы — копия файла и `PGPASSFILE`, как в `s14b_alerts.sh`.
+
+Предыдущая сессия S14 «Поставка и эксплуатация» — 2026-10-31/11-01: без агентов («Продолжи доработку, не запускай агентов параллельно»), остановлена на границе — Юля перезагружала Windows-машину. Всё сделанное — в main, push не было: `git log origin/main..HEAD` — 29 коммитов вместе с прошлой сессией.
 
 - Интеграция трёх веток агентов: S14a3b — `6647851`, `a6ae661`, `589637c`, `3413724`; S14b2 — `991b23d`, `92fff56`; S15a — `46f5638`, `5ca7cb6`. Worktree `.claude/worktrees/agent-*` перенесены, но не удалены — удалять или нет, решает владелец.
 - Доработка S14b1 по ревью — `e8289d1`.
@@ -14,22 +46,7 @@
 
 Среда (с сессии 2026-10-28/29). Linux-раннер `ci_local` на iMac общий с другими проектами: прогон ждёт lock (`~/ci_local/.lock_ci-local`), чужие прогоны не трогать; снятый из очереди прогон `ci_local` пометил INCOMPLETE и всё равно выдал штамп push без единого шага — штамп убран из `.git/ci_local/`, такой штамп не основание для push. `core.autocrlf=true` (системный) пишет CRLF при каждом cherry-pick, а `ci_local` и `imac_e2e.sh` упаковывают байты рабочей копии: перед прогоном — `python .myflow/orchestrator/lf_normalize.py D:/SQLplus` (переписывает только файлы, чьи LF-байты совпадают с blob индекса), затем `git add` тех же путей, чтобы обновить stat. Под чужой нагрузкой на Mac (VM colima, swap до 5 ГБ) весь API-набор идёт от 27 до более чем 50 мин вместо 11–13 и падает по таймингу в разных тестах (`test_load_s13.py` — два разных теста за три прогона, `test_admin_connections_s2c3.py`); код этих путей после S13 не менялся. Перед гейтом смотреть `cat ~/ci_local/.lock_ci-local/pid` и `sysctl -n vm.swapusage`. Сетевой сбой 2026-10-29 оборвал всех трёх агентов (ENOTFOUND); `SendMessage` по id продолжил их с того же места.
 
-Открыто, по порядку:
-
-1. S14a3c — доработка по ревью. Задача — `.myflow/orchestrator/s14a3c-followup.md`, ревью — `.myflow/orchestrator/s14a3c_review.md` (1 high, 2 medium). Начато: upstream-тексты лицензий собраны в `.myflow/orchestrator/s14a3c_licences/`, источники и SHA-256 — в `SOURCES.md` там же; в репозитории изменений нет.
-   - (high) Notices. Reviewed-тексты с URL и SHA-256 — в месте, которое читает `tools/notices.py`. Генератор падает, если у пакета нет ни своего файла лицензии, ни reviewed-текста; неиспользуемая запись — тоже ошибка. `react-remove-scroll-bar` 2.3.8: файла лицензии нет ни в tarball, ни в коммите публикации (gitHead `b3b1287` на GitHub нет); MIT LICENSE upstream добавил позже, коммит `7301c160`. pglast 8.4: файла лицензии в репозитории нет; GPL-3.0-or-later и копирайт — в README.rst тега v8.4, текст GPL — gnu.org (ещё не скачан). В wheel pglast собраны libpg_query (BSD-3-Clause), парсер PostgreSQL (PostgreSQL License), protobuf-c и xxhash (BSD-2-Clause) — их тексты тоже в notices.
-   - (medium) `tools/provenance.py verify` проверяет toolchain манифеста (раздел есть, формат, диапазоны контракта) и текущий toolchain второй сборки; негативные тесты именно для `verify`.
-   - (medium) `tools/notices.py api --check` вычисляет marker для проверяемого окружения: секция переносится только при ложном marker, истинный marker без пакета — ошибка; тест на `psycopg-binary` с `implementation_name != 'pypy'`.
-   - Правило release build: сборка из чистого clone тега, HEAD сверяется с SHA тега; манифест прогона `ci_local` — проверка среза, а не provenance релиза. Записать в `s14a-supply.md` «Решение» и туда, где описан `delivery.yml`; ссылка из `docs/DEPLOY.md`. Build-зависимости: если `uv build` (uv 0.8.23) берёт хешированный build constraint — закрепить hatchling и его зависимости в `delivery.yml` с корневым тестом, иначе — в «Открыто». Подпись — строка в `docs/V2_GAPS.md`; native-библиотеки `psycopg-binary` — фраза в `docs/LICENSES.md`; tzdata — заявленный предел.
-2. npm по решению Юли: `npm audit fix` без смены major; убрать devDependency `shadcn` (при нужде — `npx shadcn@4.22.1`); minimatch для `@redocly` — через `overrides`, если `api:check` зелёный; пересобрать снимок s12-supply, notices и license policy; `fresh-audit` остаётся строгим гейтом.
-3. M-SHUTDOWN по решению Юли — поправить контракт, код не трогать: выход не позже 35 с, если отмены укладываются в своё ожидание; жёсткий предел по коду — 44 с; systemd добивает через 60 с (`docs/EXEC_PIPELINE.md` §9.2, спека, `docs/ACCEPTANCE.md` §7.5).
-4. Расхождения, решаю сам. (а) Draft с `row_cap` 201–500 или `byte_cap` больше 2 MiB сохраняется, а Preview затем даёт 400 — правка с тестами. (б) Форма `default_budget` подключения принимает потолки экспорта, а API отвечает 400 `invalid_request` для view, drill и preview — правка с тестами. (в) tie-breaker в `docs/ACCEPTANCE.md` §4 (и REF-3 без `product_id`), (г) текст `run.schema_drift` в `docs/SCREENS.md` §2.2 против `messages.ts`, (д) матрица 16/17/18 в ADR-001 против CI на 16 — документы привести к коду, решение записать в заметку среза.
-5. `docs/ADMIN.md` §6.6 и §8 — сверить с итоговыми командами и юнитами (§8.1 обновлён в `0d50da2`).
-6. Юниты на Linux: `python C:/Users/uedom/.claude/scripts/ci_local.py --repo D:/SQLplus --workflow deploy-check.yml --runner linux` (`systemd-analyze verify` новых юнитов, `nginx -t`). 2026-11-01 прогон не стартовал: «host busy» — на iMac было 2,1 ГБ свободно, а VM нужно 4 ГБ. Цепочку `OnFailure=` проверить на первом Linux-развёртывании по `docs/DEPLOY.md` §9.1.
-7. Алерты вручную — «Открыто» в [s14b-ops.md](s14b-ops.md), на iMac.
-8. Гейт и push: весь API-набор и `web-e2e` на iMac, когда Mac свободен; лёгкие шаги на Windows (`.myflow/config.json` → `gate.steps`); полный `ci_local.py --runner linux` → PASS → push main. Перед push проверить список jobs в отчёте: снятый из очереди прогон уже давал штамп без шагов.
-9. S13 в тихое окно Windows, без агентов и чужих pytest: `defender_mfirst.ps1 add` → M-FIRST (`-g "S13 M-FIRST"`, команда в [docs/PERF.md](docs/PERF.md)) → `remove` → `status`; executor-тесты на Windows на 16, 17 и 18 (список — [s13-load.md](s13-load.md), S13d); затем PERF.md и `docs/evidence/s13-m-first-windows-1m.json`. Кластеры 17 и 18 остаются на обеих машинах.
-10. S15: `README.md` (статус от 2026-10-01; 5-минутный старт по `DEPLOY.md` §3, таблица документов со ссылками на USER, AUTHORING, ADMIN, DEPLOY, OPS), `CHANGELOG.md`, версия 1.0.0rc1, полный ACCEPTANCE на iMac с ручным повтором `M-INSTALL`, R4 sol; тег подписывает владелец.
+Её «Открыто» (10 пунктов) разобрано в сессии 2026-11-06, выше.
 
 Предыдущий срез — S14a «Упаковка, миграции, бэкап, shutdown», части S14a1–S14a3a (2026-10-28). S14a1 (`0197d83`): `M-SHUTDOWN` через console script `sqlplus serve` и сигнал ОС — SIGTERM на iMac, `CTRL_BREAK_EVENT` группе процессов на Windows: 503 новым run и export, export отменён через 30 с с HTTP 499, процесс исчез через 30,4–30,7 с, код 0. Находка в продукте: клиент run, отменённого по shutdown, получал HTTP 500 `internal` — watcher теперь даёт ответу 2 с на конец; `drain()` больше не бросает `TimeoutError` — [s14a-shutdown.md](s14a-shutdown.md). S14a2 (`f511a7a`): `sqlplus maintenance reap` и `sqlplus maintenance purge` для таймера развёртывания, пакет admin purge вынесен в `sqlplus.retention`, route S10 зовёт его же, 6 мутаций убиты — [s14a-maintenance.md](s14a-maintenance.md). S14a3a (`2a36c7d`): при `SQLPLUS_WEB_ROOT` процесс `sqlplus serve` отдаёт HTML shell из снимка `web/dist`, сделанного при старте, с профилем `preview.headers` и HSTS по правилу API: файл сборки — по точному пути, отсутствующее под `/assets/` — 404, любой другой путь — `index.html` для клиентского роутера. Шесть браузерных спеков проходят на production-раздаче без Vite preview — 69 passed; браузерный прогон нашёл, что первое правило путей отдавало slug с точкой голым 404. HSTS preview потерял `includeSubDomains` — одна политика с API. S12-WEB-01 закрыт для production-раздачи, HSTS по настоящему TLS — `M-INSTALL` — [s14a-web-shell.md](s14a-web-shell.md). Весь API-набор на iMac — 1932 passed и 4 skipped за 720 с, 10 мутаций `web_shell.py` убиты. Флаг `--web-root` обвязки `imac_e2e.sh` гоняет спеки против `sqlplus serve` (`SQLPLUS_WEB_URL=http://localhost:8765`: `page.request` Playwright шлёт `Secure`-cookie по HTTP только на `localhost`). MyFlow не использовался, push не сделан.
 
