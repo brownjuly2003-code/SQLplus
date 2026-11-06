@@ -56,6 +56,14 @@ _CONNECTION_KEYS = frozenset(next(iter(PROFILE_DEFAULTS.values()))) - {"page_siz
 _REVISION_KEYS = frozenset(
     {"row_cap", "byte_cap", "cell_cap", "timeout_ms", "overall_timeout_ms"}
 )
+# EXEC_PIPELINE.md §6.2: a connection budget applies to every profile, so its
+# ceiling is the largest profile value of each key (the export one). A report
+# `budget` (view, drill, preview) is capped by the view profile, its
+# `export_budget` by the export one.
+CONNECTION_BUDGET_CEILINGS: dict[str, int] = {
+    key: max(profile[key] for profile in PROFILE_DEFAULTS.values())
+    for key in sorted(_CONNECTION_KEYS)
+}
 
 
 class InvalidRequest(ValueError):
@@ -126,8 +134,13 @@ def resolve_budget(
     if kind not in PROFILE_DEFAULTS:
         raise InvalidRequest()
     values = dict(PROFILE_DEFAULTS[kind])
-    _apply_stricter(values, connection_budget, _CONNECTION_KEYS)
-    _apply_stricter(values, revision_budget, _REVISION_KEYS)
+    _apply_stricter(values, connection_budget, CONNECTION_BUDGET_CEILINGS)
+    revision_profile = PROFILE_DEFAULTS["export" if kind == "export" else "view"]
+    _apply_stricter(
+        values,
+        revision_budget,
+        {key: revision_profile[key] for key in _REVISION_KEYS},
+    )
     effective_offset = _positive_offset(offset, values["row_cap"])
     if kind in {"preview", "export"} and effective_offset != 0:
         raise InvalidRequest()
@@ -161,19 +174,25 @@ def resolve_budget(
 
 
 def _apply_stricter(
-    values: dict[str, int], source: Mapping[str, object] | None, allowed: frozenset[str]
+    values: dict[str, int],
+    source: Mapping[str, object] | None,
+    ceilings: Mapping[str, int],
 ) -> None:
+    """Tighten `values` by a layer that is valid against its own ceilings.
+
+    A value above the profile of this kind leaves the profile value: a
+    connection cap of 1000 rows limits an export, and a draft `row_cap` of
+    300 gives a preview its 200 (AUTHORING §11, ADMIN §3.7).
+    """
     if source is None:
         return
     if not isinstance(source, Mapping):
         raise InvalidRequest()
     for key, candidate in source.items():
-        if key not in allowed:
+        if key not in ceilings:
             raise InvalidRequest()
-        integer = _positive_integer(candidate)
-        if integer > values[key]:
-            raise InvalidRequest()
-        values[key] = integer
+        integer = _positive_integer(candidate, maximum=ceilings[key])
+        values[key] = min(values[key], integer)
 
 
 def _apply_runtime(

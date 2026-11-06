@@ -31,6 +31,7 @@ from sqlplus.execution import (
     reap_runs,
     resolve_budget,
 )
+from sqlplus.execution.budget import CONNECTION_BUDGET_CEILINGS, PROFILE_DEFAULTS
 from sqlplus.jcs import JCSRejected, canonicalize, sha256_hex
 from sqlplus.execution.runs import _REAPER_SQL
 
@@ -362,8 +363,11 @@ def test_budget_strict_layers_runtime_and_page_clamp() -> None:
 @pytest.mark.parametrize(
     ("kwargs"),
     [
-        {"connection_budget": {"row_cap": 501}},
+        {"connection_budget": {"row_cap": 200_001}},
+        {"connection_budget": {"page_size": 1}},
         {"revision_budget": {"byte_cap": 8_388_609}},
+        {"revision_budget": {"row_cap": 501}},
+        {"revision_budget": {"lock_timeout": 1}},
         {"runtime": {"timeout_ms": 5_001}},
         {"runtime": {"row_cap": 1}},
         {"runtime": {"page_size": 0}},
@@ -378,6 +382,67 @@ def test_budget_rejects_raise_unknown_nonpositive_and_bad_offset(
     with pytest.raises(InvalidRequest) as caught:
         resolve_budget("view", **kwargs)
     assert caught.value.error_class == "invalid_request"
+
+
+def test_a_layer_above_the_profile_of_the_kind_leaves_the_profile_value() -> None:
+    """A connection value valid up to the export ceilings and a draft value
+    valid up to the view profile never turn a run into HTTP 400: each kind
+    takes the stricter of its profile and the layer (AUTHORING §11, ADMIN §3.7).
+    """
+    connection = {"row_cap": 1_000, "byte_cap": 4 * 1024 * 1024, "timeout_ms": 60_000}
+    draft = {"row_cap": 300, "byte_cap": 4 * 1024 * 1024}
+    for kind in ("view", "drill"):
+        budget = resolve_budget(
+            kind, connection_budget=connection, revision_budget=draft
+        )
+        assert (budget.row_cap, budget.byte_cap, budget.timeout_ms) == (
+            300,
+            4 * 1024 * 1024,
+            5_000,
+        )
+    preview = resolve_budget(
+        "preview", connection_budget=connection, revision_budget=draft
+    )
+    assert (preview.row_cap, preview.byte_cap, preview.page_size) == (
+        200,
+        2 * 1024 * 1024,
+        200,
+    )
+    export = resolve_budget(
+        "export", connection_budget=connection, revision_budget={"row_cap": 150_000}
+    )
+    assert (export.row_cap, export.byte_cap, export.timeout_ms) == (
+        1_000,
+        4 * 1024 * 1024,
+        60_000,
+    )
+
+
+@pytest.mark.parametrize("kind", ["view", "preview", "drill", "export"])
+def test_connection_ceilings_are_the_largest_profile_values(kind: str) -> None:
+    stored = resolve_budget(
+        kind, connection_budget=CONNECTION_BUDGET_CEILINGS
+    ).as_dict()
+    for key, value in PROFILE_DEFAULTS[kind].items():
+        if key != "page_size":
+            assert stored[key] == value, key
+    assert CONNECTION_BUDGET_CEILINGS == {
+        key: value
+        for key, value in PROFILE_DEFAULTS["export"].items()
+        if key != "page_size"
+    }
+
+
+def test_a_report_budget_is_capped_by_the_profile_of_its_field() -> None:
+    """`budget` serves view, drill and preview, `export_budget` the export."""
+    for kind in ("view", "drill", "preview"):
+        with pytest.raises(InvalidRequest):
+            resolve_budget(kind, revision_budget={"row_cap": 501})
+    assert resolve_budget("export", revision_budget={"row_cap": 200_000}).row_cap == (
+        200_000
+    )
+    with pytest.raises(InvalidRequest):
+        resolve_budget("export", revision_budget={"row_cap": 200_001})
 
 
 def test_budget_export_has_no_page_and_preview_rejects_runtime() -> None:

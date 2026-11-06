@@ -310,10 +310,14 @@ seal и Git import. Неизвестные поля и произвольные 
 
 `Budget` — object, где допустимы только положительные integer keys
 `row_cap`, `byte_cap`, `cell_cap`, `timeout_ms`, `overall_timeout_ms`.
-Report-level object может только ужесточать profile default. Connection
+Report-level object может только ужесточать profile default: `budget` — не
+выше профиля view (preview берёт меньшее из своего профиля и `budget`),
+`export_budget` — не выше профиля export. Connection
 `default_budget` дополнительно допускает `lock_timeout`,
-`idle_in_transaction_session_timeout`, `queue_timeout_ms`,
-как определено в `EXEC_PIPELINE.md` §6. Неизвестный key запрещён.
+`idle_in_transaction_session_timeout`, `queue_timeout_ms`; его потолок —
+профиль export, каждый kind берёт меньшее из своего профиля и значения
+подключения, как определено в `EXEC_PIPELINE.md` §6.2. Неизвестный key
+запрещён.
 Concurrency хранится отдельно: `connection.max_concurrency` и global
 `max_concurrent_runs`, не внутри `default_budget`.
 

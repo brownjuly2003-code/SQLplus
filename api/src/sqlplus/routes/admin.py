@@ -27,6 +27,7 @@ from sqlplus.app import ApiError, UTF8JSONResponse, api_error, service_unavailab
 from sqlplus.clock import rfc3339
 from sqlplus.cursors import CursorInvalid
 from sqlplus.db import assist_connection
+from sqlplus.execution.budget import CONNECTION_BUDGET_CEILINGS
 from sqlplus.keys import decode_master_key
 from sqlplus.passwords import run_argon2, violates_password_policy
 from sqlplus.routes.admin_extensions import (
@@ -63,18 +64,6 @@ _CONNECTION_ENDPOINT = "admin.connections"
 _SSLMODES = Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"]
 _BUDGET = dict[str, StrictInt]
 
-# EXEC_PIPELINE.md §6.1–§6.2: connection budget limits apply to every
-# profile. A single table prevents divergent validation in the handlers.
-CONNECTION_BUDGET_CEILINGS = {
-    "row_cap": 200_000,
-    "byte_cap": 67_108_864,
-    "cell_cap": 65_536,
-    "timeout_ms": 60_000,
-    "overall_timeout_ms": 120_000,
-    "lock_timeout": 1_000,
-    "idle_in_transaction_session_timeout": 65_000,
-    "queue_timeout_ms": 10_000,
-}
 
 _CONNECTION_COLUMNS = (
     "id",

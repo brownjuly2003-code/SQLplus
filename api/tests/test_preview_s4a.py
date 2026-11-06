@@ -315,6 +315,42 @@ def test_preview_rejects_missing_right_before_target(
         assert conn.execute("SELECT count(*) FROM run").fetchone() == (0,)
 
 
+def test_preview_takes_its_profile_under_a_looser_draft_or_connection_budget(
+    db_url: str, client: TestClient
+) -> None:
+    """AUTHORING §11, ADMIN §3.7: a draft `row_cap` of 201..500 or a `byte_cap`
+    above 2 MiB is valid for view, and a connection budget may reach the export
+    ceilings; Preview then runs under its own profile instead of HTTP 400."""
+    draft, headers = _draft(
+        db_url, client, "SELECT n::integer AS id FROM generate_series(1, 205) AS n"
+    )
+    with psycopg.connect(db_url) as conn:
+        conn.execute(
+            "UPDATE connection SET default_budget = %s WHERE name = 'preview'",
+            (Jsonb({"row_cap": 100_000, "byte_cap": 64 * 1024 * 1024}),),
+        )
+    body = _put_body(draft)
+    body["budget"] = {"row_cap": 300, "byte_cap": 4 * 1024 * 1024}
+    saved = client.put(
+        "/api/v1/reports/preview_report/draft", json=body, headers=headers
+    )
+    assert saved.status_code == 200, saved.text
+    response = client.post(
+        "/api/v1/reports/preview_report/preview",
+        json={"version": saved.json()["version"], "parameters": {}},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    records = [json.loads(line) for line in response.content.splitlines()]
+    assert records[0]["page"] == {"offset": 0, "size": 200}
+    assert len([record for record in records if record["type"] == "row"]) == 200
+    assert records[-1]["truncation_reasons"] == ["row_cap"]
+    with psycopg.connect(db_url) as conn:
+        row = conn.execute("SELECT budget FROM run WHERE kind = 'preview'").fetchone()
+    assert row is not None
+    assert (row[0]["row_cap"], row[0]["byte_cap"]) == (200, 2 * 1024 * 1024)
+
+
 def test_preview_rejects_duplicate_alias_and_stale_version(
     db_url: str, client: TestClient
 ) -> None:

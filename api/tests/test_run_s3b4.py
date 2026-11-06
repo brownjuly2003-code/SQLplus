@@ -219,6 +219,46 @@ def test_viewer_without_connection_acl_gets_full_stream_and_status(
     assert "params_hash" not in status.json()
 
 
+def test_view_takes_its_profile_under_a_connection_budget_at_export_ceilings(
+    db_url: str, client: TestClient
+) -> None:
+    """ADMIN §3.7: the connection form accepts the export ceilings; a view
+    under them keeps its profile and still takes a stricter value."""
+    owner_id = _user(db_url, "s3b4-owner", "author")
+    viewer_id = _user(db_url, "s3b4-viewer")
+    connection_id, _ = _seed_report(db_url, owner_id=owner_id, viewer_id=viewer_id)
+    with psycopg.connect(db_url) as conn:
+        conn.execute(
+            "UPDATE connection SET default_budget = %s WHERE id = %s",
+            (
+                Jsonb(
+                    {
+                        "row_cap": 100_000,
+                        "byte_cap": 64 * 1024 * 1024,
+                        "timeout_ms": 60_000,
+                        "cell_cap": 1_024,
+                    }
+                ),
+                connection_id,
+            ),
+        )
+    headers = _login(client, "s3b4-viewer")
+    response = client.post(
+        "/api/v1/reports/s3b4-report/run", json={"parameters": {}}, headers=headers
+    )
+    assert response.status_code == 200, response.text
+    assert _records(response)[-1]["completeness"] == "complete"
+    with psycopg.connect(db_url) as conn:
+        row = conn.execute("SELECT budget FROM run").fetchone()
+    assert row is not None
+    assert (
+        row[0]["row_cap"],
+        row[0]["byte_cap"],
+        row[0]["timeout_ms"],
+        row[0]["cell_cap"],
+    ) == (500, 8 * 1024 * 1024, 5_000, 1_024)
+
+
 def test_run_timeout_rejects_explicit_null_and_keeps_valid_overrides(
     db_url: str, client: TestClient
 ) -> None:

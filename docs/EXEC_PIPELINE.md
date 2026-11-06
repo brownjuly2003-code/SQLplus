@@ -684,10 +684,24 @@ Effective budget сохраняется целиком в `run.budget`. Resoluti
    runtime keys не использует.
 
 «Более строгий» для всех числовых caps/timeouts означает меньшее положительное
-значение. Повышение выше profile default запрещено. Автор в draft может только
-понижать `row_cap`, `byte_cap`, `cell_cap`, `timeout_ms` и
-`overall_timeout_ms`; остальные ключи меняет только admin. Viewer не меняет
-budget, кроме `page_size` у view/drill и уменьшения `timeout_ms` у view.
+значение. Каждый слой проверяется по своему потолку, а применяется к kind как
+`min(profile, слой)`: значение выше профиля этого kind оставляет значение
+профиля. Потолки слоёв:
+
+- `connection.default_budget` действует на все kinds, поэтому его потолок —
+  наибольшее значение профиля по каждому ключу, то есть export (200000 строк,
+  64 MiB, 60000 ms и т. д.). Лимит 1000 строк ограничивает export, а view,
+  drill и preview остаются на 500 и 200.
+- report `budget` (view, drill, preview) — не выше профиля view; preview берёт
+  из него `min(200, row_cap)` и `min(2 MiB, byte_cap)`. `export_budget` — не
+  выше профиля export.
+- runtime `page_size` и `timeout_ms` выше resolved значения, неизвестный
+  ключ, не integer и значение вне потолка слоя — `400 invalid_request`.
+
+Автор в draft может только понижать `row_cap`, `byte_cap`, `cell_cap`,
+`timeout_ms` и `overall_timeout_ms`; остальные ключи меняет только admin.
+Viewer не меняет budget, кроме `page_size` у view/drill и уменьшения
+`timeout_ms` у view.
 
 Hard ceilings v1 равны profile defaults для row/byte/cell/timeouts. Admin
 может задать `connection.max_concurrency` от 1 до 32; default в
