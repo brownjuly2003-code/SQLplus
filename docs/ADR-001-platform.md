@@ -70,7 +70,7 @@ SQLplus строится как собственный продукт: **FastAPI
 
 | Компонент | Версия | Лицензия | Примечание |
 |---|---|---|---|
-| PostgreSQL | 16.15 (2026-08-13), EOL 16 — 2028-11-09 | PostgreSQL | Целевые: 16–18. Dev на 16, CI-матрица 16/17/18 с S13 |
+| PostgreSQL | 16.15 (2026-08-13), EOL 16 — 2028-11-09 | PostgreSQL | Целевые: 16–18. Dev и CI (`postgres:16` в `ci.yml`) на 16; 17 и 18 — локальные кластеры `env/pg_matrix.py` на iMac и Windows с S13d (`docs/PERF.md`, «Матрица PostgreSQL 16/17/18») |
 | Python | **3.13.15** | PSF | Product baseline. Wheel-only snapshot PASS на 3.13.7 Windows и 3.13.13 Intel iMac; 3.14 — только после RC и отдельного решения |
 | FastAPI | 0.141.1 (2026-07-29) | MIT | |
 | Pydantic | 2.13.5 | MIT | Wheel-only PASS на обеих машинах |
@@ -99,6 +99,7 @@ SQLplus строится как собственный продукт: **FastAPI
 | EDB installer | PostgreSQL 16.15 Windows x64 | PostgreSQL | Служба Windows для разработки |
 
 ## Журнал
+- 2026-11-06 — S15: строка PostgreSQL приведена к факту S13d. CI-матрицы 16/17/18 нет: workflow гоняют сервис `postgres:16`, а 17 и 18 проверяются на локальных кластерах `env/pg_matrix.py` (iMac — весь API-набор, Windows — executor-тесты); в CI идёт только статический `tests/test_s13_pg_matrix.py`.
 - 2026-10-26 — S12: лицензия pglast исправлена с BSD на GPL-3.0-or-later по `License-Expression` wheel 8.4; BSD — лицензия libpg_query внутри пакета. Утверждённая license policy допускает pglast и LGPL psycopg только при установке владельцем на своей инфраструктуре; передача сборки третьим лицам — новое решение (`docs/LICENSES.md`).
 - 2026-09-24 — S2c1, D9: AEAD library для envelope секретов — `pycryptodomex==3.23.0` (exact pin в `api/pyproject.toml` и `api/uv.lock`). `cryptography` 49.0.0+ не публикует wheel для Intel macOS (проект wheel-only, iMac — Intel), а 48.0.1 несёт три advisories (GHSA-m2h6-j472-rp4c, GHSA-jwv3-5hgf-82ww, GHSA-g6cj-pr64-35w5 — X.509/PKCS7, не AES-GCM); pycryptodomex 3.23.0 — abi3 wheels для win_amd64 и macOS x86_64/universal2, без зависимостей и известных advisories.
 - 2026-09-12 — S1c: toolchain snapshot закреплён, выбран TypeScript 6.0.3 и `argon2-cffi-bindings==25.1.0`. По evidence S1b ADR-C2 поднят 2→4, ADR-C5 2→5, Custom axis B 89→114; оба kill-порога пройдены, GO на S2a. После повышения S14a до L остаётся 21 слайс: прогноз 35–59 рабочих дней с резервом.

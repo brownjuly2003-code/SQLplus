@@ -108,7 +108,7 @@
 
 - Один statement, корень `SELECT` (допустим `WITH … SELECT`). Плейсхолдеры только `:name` (`ARCHITECTURE.md` §4.1).
 - Явные уникальные алиасы всех выходных колонок (`ARCHITECTURE.md` §4.3).
-- `sort_contract` с direction, `nulls` и обязательным tie-breaker из `key_columns` (`ARCHITECTURE.md` §4.3; seal без него — понятная ошибка, `plan.md` S7a).
+- `sort_contract` с direction, `nulls` и `tie_breaker`; tie-breaker — ровно все колонки `key_columns`, каждая из них `sortable` (`ARCHITECTURE.md` §4.3; `docs/AUTHORING.md` §9; seal без этого — понятная ошибка, `plan.md` S7a).
 - `sensitivity` параметров в v1 только `none` (`ARCHITECTURE.md` §3.2).
 - `visualization` = `table`. У `REF-1` дополнительно заполняется `chart_config` (столбики), чтобы S6b мог включить график без нового отчёта.
 - `export_allowed` = true. `budget` и `export_budget` — по §7.7; для экземпляра на `northwind_1m` у `REF-3` `export_budget.row_cap = 200000` (`plan.md` S9).
@@ -134,8 +134,11 @@
 
 `sort_contract` (порядок, seal обязателен):
 
-1. `{column: month, direction: asc, nulls: last}`
-2. `{column: category_id, direction: asc, nulls: last}` — tie-breaker, входит в `key_columns`
+1. `{column: month, direction: asc, nulls: last, tie_breaker: true}`
+2. `{column: category_id, direction: asc, nulls: last, tie_breaker: true}`
+
+Обе колонки входят в `key_columns`, поэтому обе — tie-breaker: seal требует
+отметку на каждой ключевой колонке, не только на последней.
 
 Эскиз SQL (имена таблиц и колонок — как в `pthom/northwind_psql`):
 
@@ -208,8 +211,8 @@ REF-2/REF-3 и их копии имеют `chart_config=null`. В API-фикст
 
 `sort_contract`:
 
-1. `{column: order_date, direction: asc, nulls: last}`
-2. `{column: order_id, direction: asc, nulls: last}` — tie-breaker
+1. `{column: order_date, direction: asc, nulls: last, tie_breaker: false}`
+2. `{column: order_id, direction: asc, nulls: last, tie_breaker: true}`
 
 Эскиз SQL:
 
@@ -263,8 +266,8 @@ GROUP BY
 
 `sort_contract` (порядок совпадает с PK `order_details (order_id, product_id)` канона; после S0c тип ключа расширен до `integer`, состав тот же):
 
-1. `{column: order_id, direction: asc, nulls: last}`
-2. `{column: product_id, direction: asc, nulls: last}` — tie-breaker
+1. `{column: order_id, direction: asc, nulls: last, tie_breaker: true}`
+2. `{column: product_id, direction: asc, nulls: last, tie_breaker: true}`
 
 Это **index-aligned** дефолт. Обёртка `ARCHITECTURE.md` §4.2 накладывает `ORDER BY <sort_contract> LIMIT :cap+1 OFFSET :off` снаружи `bind_sql`; совпадение с PK — предусловие независимости масштаба `M-FIRST` (§7.6). Для замера первой страницы дефолтный порядок эталона на неключевую колонку менять нельзя. Сверка 2026-09-11: менять §4.3 не пришлось — контракт уже был `(order_id, product_id)` ASC.
 
@@ -286,7 +289,7 @@ JOIN categories AS c ON c.category_id = p.category_id
 WHERE od.order_id = COALESCE(:order_id, od.order_id)
 ```
 
-Колонки: все `sensitivity=none`, `is_link_trigger=false` (лист графа). `sortable=true` для `order_id`, `product_name`, `quantity`, `line_amount`; остальные по усмотрению автора, но не меньше `key_columns`.
+Колонки: все `sensitivity=none`, `is_link_trigger=false` (лист графа). `sortable=true` для `order_id`, `product_id`, `product_name`, `quantity`, `line_amount`; остальные по усмотрению автора. `order_id` и `product_id` — ключевые и tie-breaker, без `sortable` seal их не примет.
 
 Связей нет.
 
@@ -295,7 +298,7 @@ WHERE od.order_id = COALESCE(:order_id, od.order_id)
 Инварианты seal (API S4b и UI S7a; связей не требуют):
 
 - Preview хотя бы раз успешен; колонки захвачены; дубликаты алиасов отсутствуют (иначе `sql_rejected` с именем колонки, `plan.md` S4a).
-- `sort_contract` заполнен, tie-breaker из `key_columns` присутствует. Seal без него — ошибка с понятным текстом (`plan.md` S7a).
+- `sort_contract` заполнен; tie-breaker отмечены ровно все `key_columns`, и каждая из них `sortable`. Seal без этого — ошибка с понятным текстом (`plan.md` S7a; `docs/AUTHORING.md` §9).
 - Эвристика уникальности `key_columns` на preview-выборке может предупредить; это не блокер (`ARCHITECTURE.md` §4.3).
 
 S7a (UI автора) **не** создаёт `draft_link` / `revision_link` и не открывает редактор связей (его ещё нет: `plan.md` S7b). До S7b у эталонов `is_link_trigger=false`, связей нет. Seal и publish трёх отчётов от связей не зависят. Колонки с `is_link_trigger=да` и блоки `revision_link` в §4.1–§4.2 — целевое состояние после S7b.
