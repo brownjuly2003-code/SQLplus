@@ -418,11 +418,14 @@ def _stop_parts_s() -> dict[str, float]:
 def _upstream_silence_s() -> float:
     """The longest a run response can stay silent: overall, cancel, settle."""
     # A connection budget only tightens a profile default (EXEC_PIPELINE.md
-    # §6); its ceiling counts too, in case that rule ever loosens.
-    tables = (
-        _assignments(_tree("execution/budget.py"))["PROFILE_DEFAULTS"],
-        _assignments(_tree("routes/admin.py"))["CONNECTION_BUDGET_CEILINGS"],
-    )
+    # §6.2); its ceiling counts too, in case that rule ever loosens. The
+    # ceiling is the largest profile value of each key, or a literal table.
+    budget = _assignments(_tree("execution/budget.py"))
+    ceilings = budget["CONNECTION_BUDGET_CEILINGS"]
+    if not isinstance(ceilings, ast.Dict):
+        derived = ast.unparse(ceilings)
+        assert "max(" in derived and "PROFILE_DEFAULTS.values()" in derived, derived
+    tables = (budget["PROFILE_DEFAULTS"], ceilings)
     overall = [
         _value(value, {})
         for table in tables
