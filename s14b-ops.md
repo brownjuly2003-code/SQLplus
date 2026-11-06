@@ -21,8 +21,8 @@ api были только события `http.access` и смены состо�
   летнее время в окнах и cutoff reaper (раздел «Доработка по ревью»).
 - [ ] Юниты `sqlplus-alerts.*`, `sqlplus-metrics.*` и уведомитель —
   оркестратор, в `deploy/systemd/` (раздел «Юниты»).
-- [ ] Репетиция RPO 24 ч / RTO 2 ч с замером и ручное воспроизведение
-  каждого алерта — оркестратор на iMac (раздел «Открыто»).
+- [x] Репетиция RPO 24 ч / RTO 2 ч с замером — S14a5 (2026-10-29), ручное
+  воспроизведение каждого алерта — iMac 2026-11-06 (раздел «Прогоны»).
 
 ## Решение
 
@@ -371,6 +371,30 @@ TLS-сокет, а у исходного сокета после `wrap_socket` �
   stderr) и `systemd-cat`.
 - **Линтер.** `ruff` 0.15.22: format и check чистые.
 
+### Алерты вручную (iMac, 2026-11-06)
+
+Шаги 1, 6 и 7 раздела «Открыто» прошли одним скриптом
+`.myflow/orchestrator/s14b_alerts.sh` (вне репозитория, `nohup` на Mac) на
+дереве `5a1cc76`, сразу после `imac_e2e.sh --api-pytest`. Шаги 2–5 не
+делались: репетицию RPO и RTO закрыл S14a5, алертам хватает пустой базы
+`assist_s14b_drill`. В `~/.pgpass` пароль `assist_app` есть только для базы
+`assist`. Скрипт кладёт в `$D` копию файла с той же строкой для
+`assist_s14b_drill` и ставит `PGPASSFILE`. Пароли не попадают ни в argv, ни
+в вывод.
+
+| проверка | ожидалось | получено |
+|---|---|---|
+| исходное состояние | три `ok`, exit=0 | так |
+| api остановлен | `checks.api=unavailable`, exit=1 | так; после `serve` — exit=0 |
+| `assist` недоступна для CLI (порт 5999) | `api=ok`, `assist=unavailable`, `migrations=unknown`, run-алерты `unknown`, exit=1; host, порта и user в выводе нет | так, и `journal=unknown` |
+| зависшая проверка revision (lock `alembic_version`) | 6–8 с, `api=not_ready`, `assist=unavailable`, exit=1 | 7 с, так; после lock — exit=0 |
+| `queue_timeout` | `firing`, count=1, exit=1 | так; после DELETE — exit=0 |
+| `timeout_share`, 2 из 12 | `firing`, exit=1 | так |
+| `timeout_share`, 2 из 20 (ровно 10 %) | `ok`, exit=0 | так |
+
+Уборка: база удалена, кластер 5433 остановлен (его запускал сам скрипт),
+`$D` удалён.
+
 ## Открыто
 
 ### Юниты и проверки на Linux
@@ -378,7 +402,11 @@ TLS-сокет, а у исходного сокета после `wrap_socket` �
 - Цепочку `OnFailure=` проверить на первом Linux-развёртывании по
   `docs/DEPLOY.md` §9.1. На iMac systemd нет, а `systemd-analyze verify` в
   `deploy-check.yml` проверяет файлы юнитов, но ничего не запускает.
-- `ci_local.py --runner linux` (DoD S14b) и весь API-набор на iMac.
+- `ci_local.py --runner linux` (DoD S14b). Весь API-набор на iMac по
+  `5a1cc76` (2026-11-06): 2040 passed, 1 failed, 4 skipped. Упал тест
+  очереди S13 `test_two_slots_run_two_queue_two_and_time_out_the_fifth`
+  под чужой нагрузкой Mac: тот же файл на `73c140d`, коммите зелёного
+  evidence, падает так же, а отдельно тест проходит на обоих.
 - Браузерные проверки не нужны: UI не менялся.
 
 ### Репетиция RPO 24 ч / RTO 2 ч на iMac
