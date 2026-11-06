@@ -84,13 +84,19 @@ Apache-2.0. Запись привязана к версии: после обно
   workflow `delivery.yml`; `locks` — сверка с lock-файлами в корневых тестах.
   Версия и лицензия — из снимка `security/s12-supply/` и записей `reviewed`,
   то есть те, что прошли политику.
+- Пакет, который не несёт файла лицензии, получает reviewed-текст upstream:
+  [notice-texts.json](security/s12-licenses/notice-texts.json) — URL на
+  commit и SHA-256 файла в `security/s12-licenses/texts/`. Без своего файла
+  и без reviewed-текста notices не пишутся. Таких пакетов два:
+  react-remove-scroll-bar 2.3.8 — MIT LICENSE репозитория upstream; pglast
+  8.4 — строки лицензии и copyright из README.rst тега v8.4, текст GPL-3.0 и
+  лицензии собранного в его парсер libpg_query (BSD-3-Clause, PostgreSQL
+  License, protobuf-c и xxHash — BSD-2-Clause).
 
 ## Не закрыто
 
-- Файла лицензии нет в дистрибутиве у двух поставляемых пакетов: wheel
-  pglast 8.4 (GPL-3.0-or-later) и npm-пакет react-remove-scroll-bar 2.3.8
-  (MIT); notices называют их без текста. При передаче третьим лицам текст GPL
-  и copyright MIT прикладывают отдельно.
+- pglast 8.4 (GPL-3.0-or-later): текст GPL и copyright теперь в notices, но
+  передача сборки третьим лицам по-прежнему требует нового решения по GPL.
 - Тексты лицензий собраны у всех поставляемых пакетов, но с SPDX-выражением
   сверены только у 7 пакетов `reviewed`; допуск остальных идёт по metadata
   upstream.
@@ -100,7 +106,10 @@ Apache-2.0. Запись привязана к версии: после обно
   только на Windows.
 - Лицензии native libraries внутри psycopg-binary (libpq и её зависимости)
   в SBOM и notices не видны; для модели v1 они условий не добавляют, при
-  передаче третьим лицам их проверяют.
+  передаче третьим лицам их проверяют. Wheel SQLplus psycopg-binary не
+  включает, владелец ставит его из PyPI; если поставка начнёт включать venv,
+  образ или набор сторонних wheels, нужны notices native-библиотек каждой
+  платформы, которые туда фактически попали.
 - Юридическая проверка не проводилась.
 
 ## Формат политики

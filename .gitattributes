@@ -11,3 +11,4 @@
 /api/THIRD-PARTY-NOTICES.txt text eol=lf
 /web/index.html text eol=lf
 /web/public/*.txt text eol=lf
+/docs/security/s12-licenses/texts/** text eol=lf

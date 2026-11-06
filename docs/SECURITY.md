@@ -53,10 +53,15 @@ Secret scan (S12-SUPPLY-01, 2026-10-26) — `tools/secret_scan.py`: формат
 Provenance и notices поставки (S12-SUPPLY-01, 2026-10-28) —
 `tools/provenance.py`: манифест release build — commit и чистота дерева,
 toolchain, SHA-256 locks, wheel, sdist и каждого файла `web/dist`; `verify`
-сверяет с ним вторую сборку. Грязное дерево, toolchain вне контракта или любое
-расхождение — exit 1, release blocked. `tools/notices.py` пишет и сверяет
-notices web bundle и runtime-пакетов API; workflow `delivery.yml` —
-[s14a-supply.md](../s14a-supply.md).
+сверяет с ним вторую сборку. Грязное дерево, toolchain вне контракта — в
+манифесте или у второй сборки — или любое расхождение — exit 1, release
+blocked. Build-зависимости wheel закреплены с хешами
+(`api/build-constraints.txt`, `uv build --require-hashes`). `tools/notices.py`
+пишет и сверяет notices web bundle и runtime-пакетов API, пакет без текста
+лицензии — FAIL; workflow `delivery.yml` —
+[s14a-supply.md](../s14a-supply.md). Release собирается в чистом clone тега
+со сверкой HEAD с commit тега; манифест прогона `ci_local.py` — проверка
+среза, не provenance выпуска (там же, «Доработка по ревью»).
 
 Дополнительные доказательства S12 — `api/tests/test_sql_adversarial_s12.py`:
 
@@ -992,7 +997,7 @@ security mechanism скрытым operational assumption или UI-only запр
 | S12-DOS-01 | Fairness/starvation, slow clients, queue churn, compressed/request bombs, huge cell и cancellation storms | Пороговые измерения S1b/S13 и отсутствие pool/session leak |
 | S12-WEB-01 | CSP (`script-src`, `object-src`, `base-uri`, `frame-ancestors`), HSTS, cookie scope, CORS, cache headers и XSS в metadata/NL/error strings | Browser tests на production header profile без unsafe inline/eval. Частично 2026-10-24: `Cache-Control: no-store` на каждом response API, CORS не включён (ни одного `Access-Control-*`, preflight — `404 not_found`) — `api/tests/test_web_profile_s12.py`; CSP и HSTS профиля HTML shell — `web/tests/foundation.spec.ts`; cookie scope: имя `__Host-sqlplus_session`, точный разбор `Cookie`, два значения — `401` (§5.3) — `api/tests/test_cookie_scope_s12.py`. 2026-10-25: XSS-корпус metadata, admin-списков и error strings — `web/tests/xss-corpus.spec.ts`; `message_key` только собственный ключ таблицы сообщений; модальные overlay без CSP-нарушения — `web/tests/foundation.spec.ts` ([s12-web-xss.md](../s12-web-xss.md)). 2026-10-28: production-раздача HTML — `sqlplus serve` с `SQLPLUS_WEB_ROOT` и тем же профилем; foundation, catalog, csrf-fetch-site, report-export, report-stream и admin-users проходят на ней без Vite preview ([s14a-web-shell.md](../s14a-web-shell.md)). Открыто: HSTS в браузере по настоящему TLS — `M-INSTALL` (S14a5) |
 | S12-AUDIT-01 | Log injection, trace spoofing, journal ACL, retention races, IP/user-agent privacy и operator tampering | Safe structured schema; documented external log trust/retention |
-| S12-SUPPLY-01 | Locked dependencies, advisories, licenses, SBOM completeness, artifact provenance и secret scan | Reproducible clean gate либо release blocked. Secret scan закрыт 2026-10-26: `tools/secret_scan.py --history` по рабочему дереву и всем refs — 0 находок вне allowlist из 6 sentinels, workflow `secret-scan.yml`; residual — §9. License policy утверждена 2026-10-26: `docs/security/s12-licenses/policy.json` v2, copyleft только у названных пакетов, Python-пакет без expression — по записи `reviewed` с точной версией; job `verify` — `PASS web=522 api=40 license-policy=PASS`; residual — §9. Provenance artifacts — 2026-10-28: `tools/provenance.py record|verify`, release blocked = exit 1 на грязном дереве, toolchain вне контракта и любом расхождении второй сборки; wheel, sdist и `web/dist` одного commit совпадают байт в байт; notices поставки — `tools/notices.py --check` ([s14a-supply.md](../s14a-supply.md)). Открыто: прогон job `delivery` в ubuntu-контейнере; где выполняется release build с настоящим commit в манифесте (`ci_local.py` коммитит копию дерева заново) — S14a4 |
+| S12-SUPPLY-01 | Locked dependencies, advisories, licenses, SBOM completeness, artifact provenance и secret scan | Reproducible clean gate либо release blocked. Secret scan закрыт 2026-10-26: `tools/secret_scan.py --history` по рабочему дереву и всем refs — 0 находок вне allowlist из 6 sentinels, workflow `secret-scan.yml`; residual — §9. License policy утверждена 2026-10-26: `docs/security/s12-licenses/policy.json` v2, copyleft только у названных пакетов, Python-пакет без expression — по записи `reviewed` с точной версией; job `verify` — `PASS web=522 api=40 license-policy=PASS`; residual — §9. Provenance artifacts — 2026-10-28: `tools/provenance.py record|verify`, release blocked = exit 1 на грязном дереве, toolchain вне контракта и любом расхождении второй сборки; wheel, sdist и `web/dist` одного commit совпадают байт в байт; notices поставки — `tools/notices.py --check` ([s14a-supply.md](../s14a-supply.md)). Доработка по ревью — 2026-11-06: `verify` проверяет toolchain манифеста и второй сборки, build-зависимости wheel закреплены с хешами, пакет без текста лицензии — FAIL (reviewed-тексты upstream с SHA-256), правило release build — чистый clone тега со сверкой SHA. Открыто: прогон job `delivery` в ubuntu-контейнере; выпуска по правилу ещё не было |
 
 S12 может ужесточить controls, но не ослаблять SI-01…SI-21 без явного
 изменения архитектуры и повторного design review.

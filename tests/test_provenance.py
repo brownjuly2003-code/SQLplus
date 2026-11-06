@@ -19,6 +19,13 @@ GIT = shutil.which("git")
 pytestmark = pytest.mark.skipif(GIT is None, reason="needs git")
 WHEEL = "sqlplus-0.1.0-py3-none-any.whl"
 SDIST = "sqlplus-0.1.0.tar.gz"
+PYPROJECT = """\
+[project]
+requires-python = ">=3.13,<3.14"
+
+[build-system]
+requires = ["hatchling==1.33.0"]
+"""
 
 
 def write(path: Path, data: str | bytes) -> None:
@@ -36,6 +43,15 @@ def fake_tool(bin_dir: Path, name: str, output: str) -> None:
         (bin_dir / name).chmod(0o755)
 
 
+def make_wheel(path: Path, generator: str) -> None:
+    path.unlink(missing_ok=True)
+    with zipfile.ZipFile(path, "w") as wheel:
+        wheel.writestr(
+            "sqlplus-0.1.0.dist-info/WHEEL",
+            f"Wheel-Version: 1.0\nGenerator: {generator}\n",
+        )
+
+
 def git(repo: Path, *args: str) -> str:
     return subprocess.run(
         [GIT, "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
@@ -49,7 +65,7 @@ def git(repo: Path, *args: str) -> str:
 @pytest.fixture
 def build(tmp_path: Path) -> dict:
     repo = tmp_path / "repo"
-    write(repo / "api/pyproject.toml", '[project]\nrequires-python = ">=3.13,<3.14"\n')
+    write(repo / "api/pyproject.toml", PYPROJECT)
     write(repo / "web/package.json", json.dumps({"engines": {"node": ">=24.21.0 <25"}}))
     write(repo / "api/uv.lock", "version = 1\n")
     write(repo / "web/package-lock.json", "{}\n")
@@ -58,11 +74,7 @@ def build(tmp_path: Path) -> dict:
     git(repo, "commit", "-q", "-m", "release")
     dist = tmp_path / "dist"
     dist.mkdir()
-    with zipfile.ZipFile(dist / WHEEL, "w") as wheel:
-        wheel.writestr(
-            "sqlplus-0.1.0.dist-info/WHEEL",
-            "Wheel-Version: 1.0\nGenerator: hatchling 1.33.0\n",
-        )
+    make_wheel(dist / WHEEL, "hatchling 1.33.0")
     write(dist / SDIST, b"sdist bytes")
     write(dist / ".gitignore", "*\n")
     web = tmp_path / "web"
@@ -156,6 +168,79 @@ def test_a_toolchain_outside_the_contract_blocks_the_release(build: dict) -> Non
     git(build["repo"], "commit", "-q", "-am", "python 3.99")
     blocked = call(build, "record")
     assert blocked.returncode == 1 and "outside requires-python" in blocked.stderr
+
+
+def test_a_build_backend_other_than_the_pinned_one_blocks_the_release(
+    build: dict,
+) -> None:
+    make_wheel(build["dist"] / WHEEL, "hatchling 1.27.0")
+    blocked = call(build, "record")
+    assert blocked.returncode == 1
+    assert "build backend hatchling 1.27.0 is not hatchling 1.33.0" in blocked.stderr
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ("no toolchain", "the manifest names no toolchain"),
+        ("no node", "the manifest: invalid toolchain"),
+        ("malformed", "the manifest: invalid toolchain"),
+        ("python", "the manifest: Python 3.11.9 is outside requires-python"),
+        ("node", "the manifest: Node 22.12.0 is outside engines"),
+        ("backend", "the manifest: build backend hatchling 1.27.0 is not"),
+    ],
+)
+def test_verify_blocks_a_manifest_toolchain_outside_the_contract(
+    build: dict, change: str, message: str
+) -> None:
+    assert call(build, "record").returncode == 0
+    data = manifest(build)
+    tools = data["toolchain"]
+    if change == "no toolchain":
+        del data["toolchain"]
+    elif change == "no node":
+        del tools["node"]
+    elif change == "malformed":
+        tools["node"] = "twenty-four"
+    elif change == "python":
+        tools["python"] = "3.11.9"
+    elif change == "node":
+        tools["node"] = "22.12.0"
+    else:
+        tools["build_backend"] = "hatchling 1.27.0"
+    write(build["repo"].parent / "manifest.json", json.dumps(data))
+    refused = call(build, "verify")
+    assert refused.returncode == 1
+    assert "release blocked" in refused.stderr and message in refused.stderr
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ("node", "this build: Node 22.12.0 is outside engines"),
+        ("backend", "this build: build backend hatchling 1.27.0 is not"),
+    ],
+)
+def test_verify_blocks_a_second_build_outside_the_contract(
+    build: dict, change: str, message: str
+) -> None:
+    assert call(build, "record").returncode == 0
+    if change == "node":
+        fake_tool(build["tools"], "node", "v22.12.0")
+    else:
+        make_wheel(build["dist"] / WHEEL, "hatchling 1.27.0")
+    refused = call(build, "verify")
+    assert refused.returncode == 1 and message in refused.stderr
+
+
+def test_verify_takes_another_uv_or_npm_the_contract_does_not_pin(
+    build: dict,
+) -> None:
+    assert call(build, "record").returncode == 0
+    fake_tool(build["tools"], "npm", "11.20.0")
+    fake_tool(build["tools"], "uv", "uv 0.9.0 (fake 2026-01-01)")
+    verified = call(build, "verify")
+    assert verified.returncode == 0, verified.stderr
 
 
 @pytest.mark.parametrize("change", ["second wheel", "no sdist", "no index.html"])

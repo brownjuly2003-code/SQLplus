@@ -121,6 +121,12 @@ npm run build
 - `--ignore-scripts`: npm под root не выполняет lifecycle-скрипты
   зависимостей. В lock такой скрипт есть только у `fsevents`, и тот нужен
   только на macOS.
+- Выпуск собирают из чистого clone тега со сверкой commit и записывают
+  манифест `tools/provenance.py` — правило в
+  [s14a-supply.md](../s14a-supply.md), «Доработка по ревью». `uv sync` здесь
+  собирает пакет SQLplus из checkout сам: build-зависимости он берёт без
+  hash-закрепления `api/build-constraints.txt`, флага для них у `uv sync`
+  нет.
 
 ### 2.3 Настройки и ключ
 

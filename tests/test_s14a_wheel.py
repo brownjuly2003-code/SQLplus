@@ -9,6 +9,7 @@ without them the module is skipped.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -23,6 +24,9 @@ API = ROOT / "api"
 UV = shutil.which("uv")
 GIT = shutil.which("git")
 NOTICES = "THIRD-PARTY-NOTICES.txt"
+CONSTRAINTS = "build-constraints.txt"
+DELIVERY = ROOT / ".github" / "workflows" / "delivery.yml"
+HASH = r"--hash=sha256:[0-9a-f]{64}"
 # What the wheel, the sdist and web/dist copy byte for byte. Without eol=lf a
 # Windows checkout (core.autocrlf) gives these files CRLF, and a build there
 # differs from a build of the same commit on Linux.
@@ -59,7 +63,8 @@ def project() -> tuple[str, str]:
 def built(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
     out = tmp_path_factory.mktemp("dist")
     subprocess.run(
-        [UV, "build", "--directory", str(API), "--out-dir", str(out), "--quiet"],
+        [UV, "build", "--directory", str(API), "--out-dir", str(out), "--quiet"]
+        + ["--build-constraints", str(API / CONSTRAINTS), "--require-hashes"],
         check=True,
         capture_output=True,
         timeout=600,
@@ -98,6 +103,39 @@ def test_every_file_the_archives_copy_is_lf_in_every_checkout() -> None:
         assert worktree in ("w/lf", "w/none"), (
             f"{path} is {worktree} here: delete it and check it out again"
         )
+
+
+def test_the_build_dependencies_are_pinned_with_hashes() -> None:
+    with (API / "pyproject.toml").open("rb") as stream:
+        requires = tomllib.load(stream)["build-system"]["requires"]
+    lines = (API / CONSTRAINTS).read_text(encoding="utf-8").splitlines()
+    pins: dict[str, list[str]] = {}
+    current = None
+    for line in lines:
+        text = line.split("#", 1)[0].strip().removesuffix("\\").strip()
+        if not text:
+            continue
+        if line.startswith((" ", "\t")):
+            assert current is not None and re.fullmatch(HASH, text), line
+            pins[current].append(text)
+        else:
+            assert re.fullmatch(r"[a-z0-9-]+==[0-9][0-9a-z.]*", text), line
+            current = text
+            pins[current] = []
+    assert pins and all(pins.values()), "every pin needs a hash"
+    # The backend itself is pinned by [build-system]; the file pins it to the
+    # same version and pins all it needs.
+    assert len(requires) == 1 and requires[0] in pins
+    assert {pin.split("==")[0] for pin in pins} >= {"hatchling", "packaging"}
+    # Every build of the release uses it, in hash mode.
+    builds = [
+        line
+        for line in DELIVERY.read_text(encoding="utf-8").splitlines()
+        if "uv build" in line
+    ]
+    assert len(builds) == 2
+    for line in builds:
+        assert f"--build-constraints {CONSTRAINTS} --require-hashes" in line, line
 
 
 def test_the_wheel_holds_the_package_its_migrations_and_the_notices(

@@ -144,10 +144,12 @@ The same check with `--locked` is what the repository gate runs.
 From the repository root:
 
 ```
-uv build --directory api
+uv build --directory api --build-constraints build-constraints.txt --require-hashes
 ```
 
-The wheel holds `src/sqlplus` — with `alembic/env.py`, `script.py.mako` and
+`build-constraints.txt` pins the build backend (`hatchling`, equal to
+`[build-system]`) and what it pulls in, with hashes; after a change of
+`[build-system]` regenerate it as its header says. The wheel holds `src/sqlplus` — with `alembic/env.py`, `script.py.mako` and
 every revision — and `THIRD-PARTY-NOTICES.txt` in `.dist-info/licenses/`; the
 sdist holds the same sources, `uv.lock` and the notices. `alembic -c
 api/alembic.ini` runs the migrations of the installed package
@@ -155,8 +157,11 @@ api/alembic.ini` runs the migrations of the installed package
 `uv sync --frozen --no-dev --no-editable`. `tests/test_s14a_wheel.py` checks
 both archives and that install; after a lock change regenerate the notices
 with `python tools/notices.py api --site-packages <site-packages of that
-install>`. A release build is recorded and verified by `tools/provenance.py`
-([s14a-supply.md](../s14a-supply.md)).
+install>`; a package that ships no licence file takes a reviewed upstream
+text from `docs/security/s12-licenses/notice-texts.json`, without one the
+generator fails. A release build is made from a clean clone of its tag and
+is recorded and verified by `tools/provenance.py`
+([s14a-supply.md](../s14a-supply.md), «Доработка по ревью»).
 
 ## Migrations
 

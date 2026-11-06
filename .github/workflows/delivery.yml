@@ -1,9 +1,11 @@
 name: delivery
 
-# S14a3c: the delivery artifacts. Builds web/dist, the wheel and the sdist,
-# records their provenance, builds all of them again and requires the same
-# bytes; checks the archive contents, the non-editable install and that the
-# third-party notices match the bundle and the runtime packages.
+# S14a3c: the delivery artifacts. Builds web/dist, the wheel and the sdist
+# (build dependencies pinned with hashes, api/build-constraints.txt), records
+# their provenance, builds all of them again and requires the same bytes and
+# a toolchain inside the contract; checks the archive contents, the
+# non-editable install and that the third-party notices match the bundle and
+# the runtime packages.
 on:
   pull_request:
     paths-ignore: ['**.md']
@@ -44,7 +46,7 @@ jobs:
         working-directory: web
         run: npm run build
       - name: Build the wheel and the sdist
-        run: uv build --directory api --out-dir "$RUNNER_TEMP/dist-1"
+        run: uv build --directory api --build-constraints build-constraints.txt --require-hashes --out-dir "$RUNNER_TEMP/dist-1"
       - name: Record provenance (a dirty tree or a toolchain outside the contract fails)
         run: >-
           python tools/provenance.py record
@@ -54,7 +56,7 @@ jobs:
         working-directory: web
         run: node scripts/bundle-inventory.mjs "$RUNNER_TEMP/web-2" "$RUNNER_TEMP/inventory.json"
       - name: Build the wheel and the sdist again
-        run: uv build --directory api --out-dir "$RUNNER_TEMP/dist-2"
+        run: uv build --directory api --build-constraints build-constraints.txt --require-hashes --out-dir "$RUNNER_TEMP/dist-2"
       - name: The second build has the same bytes
         run: >-
           python tools/provenance.py verify
@@ -66,7 +68,8 @@ jobs:
         run: |
           UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/runtime" uv sync --directory api --frozen --no-dev --no-editable
           site="$("$RUNNER_TEMP/runtime/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
-          python tools/notices.py api --site-packages "$site" --check
+          # The Python of the installation: the markers of the lock are evaluated for it.
+          "$RUNNER_TEMP/runtime/bin/python" tools/notices.py api --site-packages "$site" --check
       - name: Archive contents, install, notices and provenance tests
         run: python -m pytest -q tests/test_s14a_wheel.py tests/test_notices.py tests/test_provenance.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

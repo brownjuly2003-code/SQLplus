@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import shutil
@@ -16,6 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "tools" / "notices.py"
 WEB_NOTICES = "web/public/THIRD-PARTY-NOTICES.txt"
 API_NOTICES = "api/THIRD-PARTY-NOTICES.txt"
+REVIEWED = "docs/security/s12-licenses/notice-texts.json"
+TEXTS = "docs/security/s12-licenses/texts"
 
 WEB_PACKAGES = {
     "node_modules/lib-a": "1.0.0",
@@ -57,7 +60,7 @@ source = { editable = "." }
 dependencies = [
     { name = "alpha" },
     { name = "beta", extra = ["fast"] },
-    { name = "winonly", marker = "sys_platform == 'win32'" },
+    { name = "elsewhere", marker = "sys_platform == 'emscripten'" },
 ]
 
 [package.dev-dependencies]
@@ -88,7 +91,7 @@ version = "3.0"
 source = { registry = "https://pypi.org/simple" }
 
 [[package]]
-name = "winonly"
+name = "elsewhere"
 version = "4.0"
 source = { registry = "https://pypi.org/simple" }
 
@@ -102,9 +105,14 @@ PY_LICENSES = {
     "beta": None,
     "beta-speedups": "BSD-3-Clause",
     "gamma": "Apache-2.0",
-    "winonly": "MIT",
+    "elsewhere": "MIT",
     "devtool": "MIT",
 }
+# Packages that ship no licence file get a reviewed upstream text.
+REVIEWED_TEXTS = [
+    ("web", "nested", "8.0.0", "nested-8.0.0/LICENSE", "Copyright nested\nMIT."),
+    ("api", "gamma", "3.0", "gamma-3.0/NOTICE", "Copyright gamma\nApache."),
+]
 
 
 def write(path: Path, text: str | bytes) -> None:
@@ -124,6 +132,26 @@ def dist_info(site: Path, name: str, version: str, files: dict, declared=()) -> 
         write(directory / relative, text)
 
 
+def reviewed(root: Path, items: list[tuple[str, str, str, str, str]]) -> list[dict]:
+    entries = []
+    for ecosystem, name, version, file, text in items:
+        write(root / TEXTS / file, text + "\n")
+        entries.append(
+            {
+                "ecosystem": ecosystem,
+                "name": name,
+                "version": version,
+                "title": f"{file} (upstream, not in the package)",
+                "source": f"https://example.invalid/{file}",
+                "file": file,
+                "sha256": hashlib.sha256((text + "\n").encode()).hexdigest(),
+                "reason": "test",
+            }
+        )
+    write(root / REVIEWED, json.dumps({"version": 1, "texts": entries}))
+    return entries
+
+
 @pytest.fixture
 def tree(tmp_path: Path) -> Path:
     web = tmp_path / "web"
@@ -137,7 +165,11 @@ def tree(tmp_path: Path) -> Path:
         )
         write(web / key / "LICENSE", f"Copyright {name} \r\nPermission granted.\t\r\n")
         write(web / key / "README.md", "not a licence")
+        write(
+            web / key / "package.json", json.dumps({"name": name, "version": version})
+        )
     write(web / "node_modules/styled/LICENSE", "Copyright styled\rOld line ends.\r")
+    (web / "node_modules/lib-a/node_modules/nested/LICENSE").unlink()
     packages["node_modules/bundler"]["dev"] = True
     write(
         web / "package-lock.json",
@@ -189,9 +221,19 @@ def tree(tmp_path: Path) -> Path:
     dist_info(site, "beta", "2.0", {"LICENSE.txt": "beta licence"}, ["LICENSE.txt"])
     dist_info(site, "beta-speedups", "2.0", {"COPYING": "speedups licence"})
     dist_info(site, "gamma", "3.0", {})
-    dist_info(site, "winonly", "4.0", {"licenses/LICENSE": "win licence"}, ["LICENSE"])
+    dist_info(
+        site, "elsewhere", "4.0", {"licenses/LICENSE": "other licence"}, ["LICENSE"]
+    )
     dist_info(site, "devtool", "5.0", {"licenses/LICENSE": "dev licence"}, ["LICENSE"])
+    reviewed(tmp_path, REVIEWED_TEXTS)
     return tmp_path
+
+
+def load_tool():
+    spec = importlib.util.spec_from_file_location("notices", TOOL)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def run(root: Path, *args: str) -> subprocess.CompletedProcess:
@@ -245,6 +287,11 @@ def test_web_lists_what_the_bundle_renders_styles_or_copies(tree: Path) -> None:
     assert "LICENSE\n\nCopyright lib-a\nPermission granted." in lib
     assert "not a licence" not in lib
     assert "LICENSE\n\nCopyright styled\nOld line ends." in section(notices, "styled")
+    assert (
+        "nested-8.0.0/LICENSE (upstream, not in the package)\n"
+        "Source: https://example.invalid/nested-8.0.0/LICENSE\n\n"
+        "Copyright nested\nMIT.\n"
+    ) in section(notices, "nested")
 
 
 def test_web_check_fails_when_a_text_or_a_lock_version_drifts(tree: Path) -> None:
@@ -264,7 +311,16 @@ def test_web_check_fails_when_a_text_or_a_lock_version_drifts(tree: Path) -> Non
     sbom = json.loads(sbom_path.read_text(encoding="utf-8"))
     next(c for c in sbom["components"] if c["name"] == "tw")["version"] = "6.0.1"
     write(sbom_path, json.dumps(sbom))
-    assert web(tree, "--check").returncode == 1
+    # node_modules still holds 6.0.0: its texts are not those of the lock.
+    stale = web(tree, "--check")
+    assert stale.returncode == 1
+    assert "tw 6.0.0 is installed, the lock has 6.0.1" in stale.stderr
+    write(
+        tree / "web/node_modules/tw/package.json",
+        json.dumps({"name": "tw", "version": "6.0.1"}),
+    )
+    drifted = web(tree, "--check")
+    assert drifted.returncode == 1 and "differs from the build" in drifted.stderr
 
 
 @pytest.mark.parametrize(
@@ -293,7 +349,7 @@ def test_api_lists_the_runtime_closure_with_markers_and_without_dev(tree: Path) 
         "beta": ["2.0", "BSD-2-Clause"],
         "beta-speedups": ["2.0", "BSD-3-Clause"],
         "gamma": ["3.0", "Apache-2.0"],
-        "winonly": ["4.0", "MIT"],
+        "elsewhere": ["4.0", "MIT"],
     }
     assert "Installed only where: implementation_name != 'pypy'" in section(
         notices, "beta-speedups"
@@ -301,22 +357,129 @@ def test_api_lists_the_runtime_closure_with_markers_and_without_dev(tree: Path) 
     assert "licenses/LICENSE\n\nalpha licence" in section(notices, "alpha")
     assert "LICENSE.txt\n\nbeta licence" in section(notices, "beta")
     assert "COPYING\n\nspeedups licence" in section(notices, "beta-speedups")
-    assert "ships no licence file" in section(notices, "gamma")
+    assert (
+        "gamma-3.0/NOTICE (upstream, not in the package)\n"
+        "Source: https://example.invalid/gamma-3.0/NOTICE\n\n"
+        "Copyright gamma\nApache.\n"
+    ) in section(notices, "gamma")
+    assert "ships no licence file" not in notices.read_text(encoding="utf-8")
 
 
 def test_api_keeps_only_the_text_of_a_package_its_marker_excludes(tree: Path) -> None:
     assert api(tree).returncode == 0
     written = (tree / API_NOTICES).read_bytes()
-    shutil.rmtree(tree / "site/winonly-4.0.dist-info")
+    shutil.rmtree(tree / "site/elsewhere-4.0.dist-info")
     kept = api(tree, "--check")
-    assert kept.returncode == 0 and "kept=winonly" in kept.stdout
+    assert kept.returncode == 0 and "kept=elsewhere" in kept.stdout
     assert (tree / API_NOTICES).read_bytes() == written
     shutil.rmtree(tree / "site/gamma-3.0.dist-info")
     missing = api(tree, "--check")
     assert missing.returncode == 1 and "gamma 3.0 is not installed" in missing.stderr
-    (tree / API_NOTICES).unlink()
     dist_info(tree / "site", "gamma", "3.0", {})
-    assert "winonly 4.0 has no text to keep" in api(tree).stderr
+    # The marker holds on CPython: the package must be installed here.
+    shutil.rmtree(tree / "site/beta_speedups-2.0.dist-info")
+    holds = api(tree, "--check")
+    assert holds.returncode == 1
+    assert "beta-speedups 2.0 is not installed, but its marker holds" in holds.stderr
+    dist_info(tree / "site", "beta-speedups", "2.0", {"COPYING": "speedups licence"})
+    (tree / API_NOTICES).unlink()
+    assert "elsewhere 4.0 has no text to keep" in api(tree).stderr
+
+
+@pytest.mark.parametrize(
+    ("marker", "expected"),
+    [
+        ("sys_platform == 'win32'", True),
+        ("sys_platform != 'win32'", False),
+        ("'win32' == sys_platform", True),
+        ("implementation_name != 'pypy' and sys_platform == 'linux'", False),
+        ("sys_platform == 'linux' or platform_machine == 'AMD64'", True),
+        (
+            '(sys_platform == "linux" or sys_platform == "win32") and os_name == "nt"',
+            True,
+        ),
+        ("python_version < '3.14'", True),
+        ("python_full_version >= '3.13.10'", False),
+        ("python_version > '3.9'", True),
+    ],
+)
+def test_a_marker_is_evaluated_for_the_checked_environment(
+    marker: str, expected: bool
+) -> None:
+    environment = {
+        "implementation_name": "cpython",
+        "os_name": "nt",
+        "platform_machine": "AMD64",
+        "python_full_version": "3.13.7",
+        "python_version": "3.13",
+        "sys_platform": "win32",
+    }
+    assert load_tool().marker_holds(marker, environment) is expected
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        "sys_platform in 'win32 linux'",
+        "extra == 'fast'",
+        "sys_platform == 'win32' and",
+        "(sys_platform == 'win32'",
+        "sys_platform < 'win32'",
+        "sys_platform == 'win32')",
+        "unknown_variable == 'x'",
+    ],
+)
+def test_a_marker_it_cannot_evaluate_is_an_error(marker: str) -> None:
+    tool = load_tool()
+    with pytest.raises(tool.NoticeError):
+        tool.marker_holds(marker, {"sys_platform": "win32", "python_version": "3.13"})
+
+
+@pytest.mark.parametrize("ecosystem", ["web", "api"])
+def test_a_package_without_a_licence_file_needs_a_reviewed_text(
+    tree: Path, ecosystem: str
+) -> None:
+    reviewed(tree, [item for item in REVIEWED_TEXTS if item[0] != ecosystem])
+    result = web(tree) if ecosystem == "web" else api(tree)
+    name = "nested 8.0.0" if ecosystem == "web" else "gamma 3.0"
+    assert result.returncode == 1
+    assert f"{name} ships no licence file and has no reviewed text" in result.stderr
+    target = WEB_NOTICES if ecosystem == "web" else API_NOTICES
+    assert not (tree / target).exists()
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ("edited text", "does not match its SHA-256"),
+        ("unused", "reviewed text of shaken 3.0.0 is not used"),
+        ("another version", "reviewed text of nested 8.0.1 is not used"),
+        ("other ecosystem", "reviewed text of gamma 3.0 is not used"),
+        ("outside", "is outside"),
+    ],
+)
+def test_a_reviewed_text_must_match_its_digest_and_be_used(
+    tree: Path, change: str, message: str
+) -> None:
+    assert web(tree).returncode == 0 and api(tree).returncode == 0
+    assert run(tree, "locks").returncode == 0
+    items = list(REVIEWED_TEXTS)
+    if change == "unused":
+        items.append(("web", "shaken", "3.0.0", "shaken/LICENSE", "x"))
+    elif change == "another version":
+        items[0] = ("web", "nested", "8.0.1") + items[0][3:]
+    elif change == "other ecosystem":
+        items.append(("web",) + items[1][1:3] + ("gamma-web/NOTICE", "x"))
+    entries = reviewed(tree, items)
+    if change == "edited text":
+        write(tree / TEXTS / "nested-8.0.0/LICENSE", "Copyright nested\nMIT!\n")
+    elif change == "outside":
+        write(tree / "docs/security/LICENSE", "x\n")
+        entries[0]["file"] = "../LICENSE"
+        entries[0]["sha256"] = hashlib.sha256(b"x\n").hexdigest()
+        write(tree / REVIEWED, json.dumps({"version": 1, "texts": entries}))
+    for result in (web(tree), run(tree, "locks")):
+        assert result.returncode == 1 and message in result.stderr
 
 
 def test_api_check_fails_on_another_version_or_text(tree: Path) -> None:

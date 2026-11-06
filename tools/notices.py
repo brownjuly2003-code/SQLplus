@@ -7,12 +7,17 @@ asset. ``api`` lists the runtime closure of api/uv.lock without the dev group,
 which ``uv sync --frozen --no-dev --no-editable`` installs. Versions come from
 the lockfiles, license expressions from the supply snapshot and the license
 policy, texts from the licence files the packages ship (web/node_modules, the
-dist-info directories of an installed environment).
+dist-info directories of an installed environment). A package that ships none
+needs a reviewed upstream text (REVIEWED: source URL and SHA-256 of a file
+under TEXTS); without one the notices are not written.
 
 Without --check the notices file is written; with --check it is regenerated
-and compared, and any difference fails. ``locks`` needs neither a build nor an
-environment: both committed files name the SHA-256 of the lock they were made
-from, and every package line must still be in that lock.
+and compared, and any difference fails. ``api`` evaluates the markers of the
+lock for the Python that runs it: run it with the Python of the installation.
+``locks`` needs neither a build nor an environment: both committed files name
+the SHA-256 of the lock they were made from, every package line must still be
+in that lock, and every reviewed text must match its SHA-256 and belong to a
+listed package.
 """
 
 from __future__ import annotations
@@ -21,6 +26,8 @@ import argparse
 import difflib
 import hashlib
 import json
+import os
+import platform
 import re
 import sys
 import tomllib
@@ -33,6 +40,8 @@ WEB_NOTICES = "web/public/THIRD-PARTY-NOTICES.txt"
 API_NOTICES = "api/THIRD-PARTY-NOTICES.txt"
 SNAPSHOT = "docs/security/s12-supply"
 POLICY = "docs/security/s12-licenses/policy.json"
+REVIEWED = "docs/security/s12-licenses/notice-texts.json"
+TEXTS = "docs/security/s12-licenses/texts"
 API_ROOT = "sqlplus"
 # Files of web/src that are copies of package files ship under that package.
 VENDORED = {"src/assets/ag-grid-quartz.woff2": "ag-grid-community"}
@@ -40,6 +49,8 @@ LICENCE_FILE = re.compile(r"(?i)(licen[cs]e|copying|notice|unlicense)([.-].*)?")
 CSS_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 CSS_IMPORT = re.compile(r"@(?:import|plugin)\s+(?:url\(\s*)?([\"'])([^\"']+)\1")
 LOCK_LINE = re.compile(r"^Lock: (\S+) sha256 ([0-9a-f]{64})$", re.M)
+MARKER_TOKEN = re.compile(r"\s*(\(|\)|==|!=|<=|>=|<|>|'[^']*'|\"[^\"]*\"|\w+)")
+VERSION_VARIABLES = {"python_version", "python_full_version"}
 RULE = "=" * 79
 LINE = "-" * 79
 
@@ -80,6 +91,54 @@ def licence_text(path: Path, owner: str) -> str:
     text = "\n".join(line.rstrip() for line in text.split("\n")).strip("\n")
     require(RULE not in text.split("\n"), f"licence file of {owner} has a rule line")
     return text
+
+
+def reviewed_texts(root: Path) -> dict[tuple[str, str, str], list[tuple[str, str]]]:
+    """(ecosystem, name, version) -> the reviewed texts of that package: a
+    licence text it needs but does not ship, taken from upstream. The file
+    must have the SHA-256 the review recorded."""
+    data = read_json(root / REVIEWED)
+    require(data.get("version") == 1, "unsupported reviewed texts")
+    found: dict[tuple[str, str, str], list[tuple[str, str]]] = {}
+    for item in data["texts"]:
+        require(item["ecosystem"] in ("web", "api"), "invalid reviewed text")
+        relative = Path(item["file"])
+        require(
+            not relative.is_absolute() and ".." not in relative.parts,
+            f"reviewed text {item['file']} is outside {TEXTS}",
+        )
+        path = root / TEXTS / relative
+        require(
+            sha256(path) == item["sha256"],
+            f"reviewed text {item['file']} does not match its SHA-256",
+        )
+        label = f"{item['title']}\nSource: {item['source']}"
+        key = (item["ecosystem"], item["name"], item["version"])
+        found.setdefault(key, []).append((label, licence_text(path, item["name"])))
+    return found
+
+
+def attach_reviewed(root: Path, ecosystem: str, entries: list[dict]) -> None:
+    """Every package carries a licence text: its own files, a reviewed text,
+    or a section kept from another platform. A reviewed text of a package
+    the notices do not list is an error, as an unused policy entry is."""
+    reviewed = {
+        (name, version): texts
+        for (kind, name, version), texts in reviewed_texts(root).items()
+        if kind == ecosystem
+    }
+    listed = {(entry["name"], entry["version"]) for entry in entries}
+    for name, version in sorted(set(reviewed) - listed):
+        raise NoticeError(f"reviewed text of {name} {version} is not used")
+    for entry in entries:
+        if "kept" in entry:
+            continue
+        entry["texts"] += reviewed.get((entry["name"], entry["version"]), [])
+        require(
+            bool(entry["texts"]),
+            f"{entry['name']} {entry['version']} ships no licence file"
+            " and has no reviewed text",
+        )
 
 
 def package_dir(path: str) -> str:
@@ -180,6 +239,9 @@ def web_entries(root: Path, inventory: dict) -> list[dict]:
         name = package.get("name", key.rpartition("node_modules/")[2])
         version = package["version"]
         require((name, version) in licences, f"{name} {version} is not in the SBOM")
+        # The texts come from node_modules: it must hold the version of the lock.
+        have = read_json(root / "web" / key / "package.json").get("version")
+        require(have == version, f"{name} {have} is installed, the lock has {version}")
         # Nested copies of one version (tslib under echarts and zrender) are
         # the same tarball: one section.
         entry = entries.setdefault(
@@ -201,7 +263,9 @@ def web_entries(root: Path, inventory: dict) -> list[dict]:
     for entry in entries.values():
         files = sorted(entry.pop("files"))
         entry["notes"] = [f"In web/dist: {', '.join(files)}"] if files else []
-    return list(entries.values())
+    result = list(entries.values())
+    attach_reviewed(root, "web", result)
+    return result
 
 
 def api_closure(uv: dict) -> dict[tuple[str, str], list[str]]:
@@ -251,6 +315,84 @@ def api_closure(uv: dict) -> dict[tuple[str, str], list[str]]:
         key: [] if info["always"] else sorted(info["markers"])
         for key, info in closure.items()
     }
+
+
+def marker_environment() -> dict[str, str]:
+    """PEP 508 marker variables of the Python that runs this tool."""
+    return {
+        "implementation_name": sys.implementation.name,
+        "os_name": os.name,
+        "platform_machine": platform.machine(),
+        "platform_python_implementation": platform.python_implementation(),
+        "platform_system": platform.system(),
+        "python_full_version": platform.python_version(),
+        "python_version": ".".join(platform.python_version_tuple()[:2]),
+        "sys_platform": sys.platform,
+    }
+
+
+def marker_holds(marker: str, environment: dict[str, str]) -> bool:
+    """The markers uv.lock writes: a variable against a quoted string with
+    == or !=, versions of python_* also with < <= > >=, joined by and, or and
+    parentheses. Anything else is an error, not a guess."""
+    tokens, position = [], 0
+    while marker[position:].strip():
+        match = MARKER_TOKEN.match(marker, position)
+        require(match is not None, f"unsupported marker {marker!r}")
+        tokens.append(match.group(1))
+        position = match.end()
+    tokens.append("")
+
+    def value(token: str) -> tuple[str, str]:
+        if token[:1] in ("'", '"'):
+            return token[1:-1], ""
+        require(token in environment, f"unsupported marker {marker!r}")
+        return environment[token], token
+
+    def compare(at: int) -> tuple[bool, int]:
+        (left, var_left), (right, var_right) = value(tokens[at]), value(tokens[at + 2])
+        operator = tokens[at + 1]
+        require(bool(var_left) != bool(var_right), f"unsupported marker {marker!r}")
+        if operator in ("==", "!="):
+            return (left == right) == (operator == "=="), at + 3
+        require(
+            operator in ("<", "<=", ">", ">=")
+            and {var_left, var_right} & VERSION_VARIABLES,
+            f"unsupported marker {marker!r}",
+        )
+        a, b = (tuple(int(part) for part in v.split(".")) for v in (left, right))
+        size = max(len(a), len(b))
+        a, b = a + (0,) * (size - len(a)), b + (0,) * (size - len(b))
+        checks = {"<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}
+        return checks[operator], at + 3
+
+    def term(at: int) -> tuple[bool, int]:
+        if tokens[at] == "(":
+            result, at = either(at + 1)
+            require(tokens[at] == ")", f"unsupported marker {marker!r}")
+            return result, at + 1
+        return compare(at)
+
+    def both(at: int) -> tuple[bool, int]:
+        result, at = term(at)
+        while tokens[at] == "and":
+            other, at = term(at + 1)
+            result = result and other
+        return result, at
+
+    def either(at: int) -> tuple[bool, int]:
+        result, at = both(at)
+        while tokens[at] == "or":
+            other, at = both(at + 1)
+            result = result or other
+        return result, at
+
+    try:
+        result, at = either(0)
+    except (IndexError, ValueError) as error:
+        raise NoticeError(f"unsupported marker {marker!r}") from error
+    require(at == len(tokens) - 1, f"unsupported marker {marker!r}")
+    return result
 
 
 def installed(site: Path) -> dict[str, tuple[str, Path]]:
@@ -310,6 +452,7 @@ def api_entries(root: Path, site: Path) -> tuple[list[dict], list[str]]:
             expressions[key] = item["expression"]
     present = installed(site)
     previous = committed_sections(root / API_NOTICES)
+    environment = marker_environment()
     entries, carried = [], []
     for (name, version), markers in sorted(closure.items()):
         licence = expressions.get((name, version))
@@ -324,14 +467,22 @@ def api_entries(root: Path, site: Path) -> tuple[list[dict], list[str]]:
             )
             entry["texts"] = dist_licences(directory, name)
         else:
-            # Not installable on this platform (tzdata outside Windows): keep the
-            # text generated where it is installed; it stays unverified here.
+            # Not installable here (tzdata outside Windows): every marker of the
+            # package is false for this Python. Keep the text generated where
+            # it is installed; it stays unverified here.
             require(bool(markers), f"{name} {version} is not installed")
+            for marker in markers:
+                require(
+                    not marker_holds(marker, environment),
+                    f"{name} {version} is not installed, but its marker holds"
+                    f" here: {marker}",
+                )
             title = section_title(entry)
             require(title in previous, f"{name} {version} has no text to keep")
             entry["kept"] = previous[title]
             carried.append(name)
         entries.append(entry)
+    attach_reviewed(root, "api", entries)
     return entries, carried
 
 
@@ -370,8 +521,6 @@ def render(preamble: str, lock: str, digest: str, entries: list[dict]) -> str:
         out += f"\n{RULE}\n{section_title(entry)}\n"
         for note in entry["notes"]:
             out += f"{note}\n"
-        if not entry["texts"]:
-            out += "\nThe package ships no licence file.\n"
         for label, text in entry["texts"]:
             out += f"{LINE}\n{label}\n\n{text}\n"
     return out
@@ -399,9 +548,10 @@ def check_locks(root: Path) -> list[str]:
     }
     with (root / API_LOCK).open("rb") as stream:
         api = {(p["name"], p["version"]) for p in tomllib.load(stream)["package"]}
-    for notices, lock_name, known in (
-        (WEB_NOTICES, WEB_LOCK, web),
-        (API_NOTICES, API_LOCK, api),
+    reviewed = reviewed_texts(root)
+    for ecosystem, notices, lock_name, known in (
+        ("web", WEB_NOTICES, WEB_LOCK, web),
+        ("api", API_NOTICES, API_LOCK, api),
     ):
         text = (root / notices).read_text(encoding="utf-8")
         stamp = LOCK_LINE.findall(text)
@@ -411,6 +561,12 @@ def check_locks(root: Path) -> list[str]:
         count, rows = int(rows[0]), [row.split() for row in rows[1:] if row]
         require(count == len(rows) > 0, f"{notices} has an invalid package list")
         require(all((r[0], r[1]) in known for r in rows), f"{notices} is stale")
+        listed = {(r[0], r[1]) for r in rows}
+        for kind, name, version in sorted(reviewed):
+            require(
+                kind != ecosystem or (name, version) in listed,
+                f"reviewed text of {name} {version} is not used",
+            )
         results.append(f"{notices}={count}")
     return results
 

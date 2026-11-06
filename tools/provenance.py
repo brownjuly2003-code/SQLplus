@@ -9,11 +9,15 @@ recomputes the same from the checkout and a set of artifacts and compares.
 Release blocked = exit 1. ``record`` refuses a dirty tree (a changed, staged
 or untracked file that is not ignored), a toolchain outside the contract
 (Python per requires-python of api/pyproject.toml, Node per engines of
-web/package.json), and an artifact directory without exactly one wheel and
-one sdist. ``verify`` refuses a manifest of a dirty tree, another commit, a
-dirty tree now, a changed lock, and any artifact or web/dist file that is
-missing, extra or different. ``--allow-dirty`` records a manifest that is
-marked dirty, for trying the tool; it never verifies.
+web/package.json, the build backend per a ``==`` pin of [build-system]
+requires), and an artifact directory without exactly one wheel and one sdist.
+``verify`` refuses a manifest of a dirty tree, another commit, a manifest
+whose toolchain is missing, malformed or outside the contract, a dirty tree
+now, a toolchain of this second build outside the contract, a changed lock,
+and any artifact or web/dist file that is missing, extra or different. uv and
+npm are recorded, not compared: the contract does not pin them.
+``--allow-dirty`` records a manifest that is marked dirty, for trying the
+tool; it never verifies.
 """
 
 from __future__ import annotations
@@ -33,6 +37,8 @@ from pathlib import Path
 LOCKS = ("api/uv.lock", "web/package-lock.json")
 FORMAT = 1
 COMPARATOR = re.compile(r"(>=|<=|==|>|<|=)?\s*v?(\d+(?:\.\d+)*)")
+TOOLS = ("python", "uv", "node", "npm", "build_backend", "platform")
+VERSION = re.compile(r"\d+(?:\.\d+)*")
 
 
 class Blocked(Exception):
@@ -108,12 +114,48 @@ def backend(wheel: Path) -> str:
     return generators[0].strip()
 
 
-def toolchain(root: Path, wheel: Path) -> dict:
+def contract(root: Path) -> dict:
     with (root / "api/pyproject.toml").open("rb") as stream:
-        python_range = tomllib.load(stream)["project"]["requires-python"]
-    node_range = json.loads((root / "web/package.json").read_text(encoding="utf-8"))[
-        "engines"
-    ]["node"]
+        pyproject = tomllib.load(stream)
+    package = json.loads((root / "web/package.json").read_text(encoding="utf-8"))
+    pins = [
+        requirement.replace(" ", "").split("==")
+        for requirement in pyproject.get("build-system", {}).get("requires", [])
+        if "==" in requirement
+    ]
+    return {
+        "python": pyproject["project"]["requires-python"],
+        "node": package["engines"]["node"],
+        # A wheel says `Generator: hatchling 1.33.0`.
+        "backends": {f"{name} {version}" for name, version in pins},
+    }
+
+
+def check_toolchain(tools: object, terms: dict, whose: str) -> None:
+    require(
+        isinstance(tools, dict)
+        and sorted(tools) == sorted(TOOLS)
+        and all(isinstance(tools[key], str) and tools[key] for key in TOOLS)
+        and all(VERSION.fullmatch(tools[key]) for key in ("python", "node")),
+        f"{whose}: invalid toolchain",
+    )
+    require(
+        satisfies(tools["python"], terms["python"], ","),
+        f"{whose}: Python {tools['python']} is outside requires-python"
+        f" {terms['python']}",
+    )
+    require(
+        satisfies(tools["node"], terms["node"], " "),
+        f"{whose}: Node {tools['node']} is outside engines {terms['node']}",
+    )
+    require(
+        not terms["backends"] or tools["build_backend"] in terms["backends"],
+        f"{whose}: build backend {tools['build_backend']} is not"
+        f" {' or '.join(sorted(terms['backends']))} of [build-system]",
+    )
+
+
+def toolchain(root: Path, wheel: Path) -> dict:
     tools = {
         "python": platform.python_version(),
         "uv": run(root, "uv", "--version").split()[1],
@@ -122,15 +164,12 @@ def toolchain(root: Path, wheel: Path) -> dict:
         "build_backend": backend(wheel),
         "platform": f"{sys.platform}-{platform.machine()}",
     }
-    require(
-        satisfies(tools["python"], python_range, ","),
-        f"Python {tools['python']} is outside requires-python {python_range}",
-    )
-    require(
-        satisfies(tools["node"], node_range, " "),
-        f"Node {tools['node']} is outside engines {node_range}",
-    )
+    check_toolchain(tools, contract(root), "this build")
     return tools
+
+
+def built_wheel(dist: Path) -> Path:
+    return next(path for name, path in artifacts(dist).items() if name.endswith(".whl"))
 
 
 def artifacts(dist: Path) -> dict[str, Path]:
@@ -166,10 +205,11 @@ def record(root: Path, dist: Path, web_dist: Path, allow_dirty: bool) -> dict:
         tree["clean"] or allow_dirty,
         "the tree has changed or untracked files: " + ", ".join(tree["changed"]),
     )
-    wheel = next(
-        path for name, path in artifacts(dist).items() if name.endswith(".whl")
-    )
-    manifest = {"format": FORMAT, "source": tree, "toolchain": toolchain(root, wheel)}
+    manifest = {
+        "format": FORMAT,
+        "source": tree,
+        "toolchain": toolchain(root, built_wheel(dist)),
+    }
     manifest.update(measure(root, dist, web_dist))
     return manifest
 
@@ -198,6 +238,9 @@ def verify(root: Path, manifest: dict, dist: Path, web_dist: Path) -> list[str]:
         tree["clean"],
         "the tree has changed or untracked files: " + ", ".join(tree["changed"]),
     )
+    require("toolchain" in manifest, "the manifest names no toolchain")
+    check_toolchain(manifest["toolchain"], contract(root), "the manifest")
+    toolchain(root, built_wheel(dist))
     actual = measure(root, dist, web_dist)
     found = []
     for key, label in (("locks", "lock"), ("api", "api"), ("web", "web/dist")):
