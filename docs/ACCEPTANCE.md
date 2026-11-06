@@ -556,10 +556,24 @@ Fail: хотя бы один из одиннадцати запусков име
 5. После cleanup приложение выставляет `server.should_exit=true`; `exit_s` —
    стенка от сигнала до исчезновения pid api.
 
-Порог: `exit_s ≤ 35` с; outstanding run/ask после drain имеет
+Порог: `exit_s ≤ 35` с, если отмены укладываются в своё ожидание (cleanup
+после cancel — до 4 с); outstanding run/ask после drain имеет
 `status=cancelled`; 503 на новой операции наблюдается, пока process ещё жив.
 
 35 с = drain 30 с + запас на cancel и выход; число 35 задано планом, 30 — архитектурой.
+
+Пределы вне порога (решение владельца 2026-11-01, контракт под код):
+
+- Жёсткий предел по таймаутам кода — 44 с: drain 30 с, ожидание отмены 4 с,
+  `timeout_graceful_shutdown` uvicorn 4 с, затем в teardown lifespan ещё одно
+  ожидание отмены 4 с, пулы целей 1 с и пул `assist` 1 с. Его достигает
+  только отмена, которая не уложилась в ожидание: выход её не ждёт, run
+  остаётся `running`, и его закрывает reaper (`EXEC_PIPELINE.md` §9.2,
+  §11.3). Шаги без таймаута — тик uvicorn, teardown `asyncio.run`, выход
+  интерпретатора — в 44 с не входят.
+- systemd добивает группу процессов SIGKILL через `TimeoutStopSec=60` (44 с
+  и запас 16 с на шаги без таймаута; `deploy/systemd/sqlplus.service`). Это
+  предохранитель процесса, а не окно drain.
 
 ### 7.6 Первая страница (`M-FIRST`) — UI-7, DoD S6b
 
@@ -1034,7 +1048,7 @@ R1b выполнен как целевой self-review из-за запрета 
 | `M-MEM-EXPORT` | S9 | CSV ×1M, RSS ≤ baseline + 100 MiB | view 50e6 | pytest |
 | `M-CANCEL` | S1b, S3b | §7.3 | пул после таймаутов (`M-POOL`) | spike + pytest |
 | `M-POOL` | S13 | десять таймаутов и контроль на одном `connection_id=conn_nw_1m`; `recover_s` ≤ 10 с | контроль на `conn_nw` / `REF-1` | pytest |
-| `M-SHUTDOWN` | S14a | SIGTERM, `cancelled`, exit ≤ 35 с | — | pytest / сигнал |
+| `M-SHUTDOWN` | S14a | SIGTERM, `cancelled`, exit ≤ 35 с при отменах в своём ожидании; предел кода 44 с, systemd — 60 с | — | pytest / сигнал |
 | `M-INSTALL` | S14a | ≤ 30 мин по §8 | эталоны, Playwright | ручной секундомер |
 | `M-INSTALL` | S15 | повтор на iMac как часть RC | — | ручной |
 | Kill ADR-C2/C5 | S1b, S1c | итоговые баллы 4/5 по §11, GO | код продукта | README + `EVIDENCE.md` |

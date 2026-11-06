@@ -267,7 +267,8 @@ Retention — DATA_MODEL: terminal run 180 days, expired session 30 days.
 
 Приёмочные пороги отдельно от runtime defaults: ACCEPTANCE M-MEM-VIEW +150
 MiB, M-MEM-EXPORT +100 MiB, M-CANCEL ≤5 s, M-POOL ≤10 s,
-M-SHUTDOWN ≤35 s, M-INSTALL ≤30 min. M-FIRST: Windows client/server
+M-SHUTDOWN ≤35 s при отменах в своём ожидании (предел кода 44 s,
+systemd — 60 s), M-INSTALL ≤30 min. M-FIRST: Windows client/server
 p95 ≤1000/300 ms, iMac ≤2000/600 ms; масштаб ×1M — по §7.6.
 
 ## 6. Endpoint → модель → исполнение → security → экран → приёмка

@@ -115,7 +115,7 @@ Alembic SHALL создавать все таблицы `docs/DATA_MODEL.md` вк
 - **THEN** upgrade/downgrade exit 0; UPDATE даёт SQLSTATE 55000; список таблиц совпадает с `docs/DATA_MODEL.md`
 
 ## Requirement: graceful shutdown за 35 с отменяет outstanding runs
-Admission SHALL закрываться по SIGTERM (Windows — эквивалент graceful, не `taskkill /F`): новые SQL runs и asks SHALL получать HTTP 503. После drain 30 с незавершённые SHALL становиться `cancelled`/`cancelled`. `exit_s` до исчезновения pid SHALL быть ≤ 35 с (`docs/ACCEPTANCE.md` §7.5; `docs/EXEC_PIPELINE.md` §9.2; `docs/EVIDENCE.md` S1b3-5).
+Admission SHALL закрываться по SIGTERM (Windows — эквивалент graceful, не `taskkill /F`): новые SQL runs и asks SHALL получать HTTP 503. После drain 30 с незавершённые SHALL становиться `cancelled`/`cancelled`. `exit_s` до исчезновения pid SHALL быть ≤ 35 с, если отмены укладываются в своё ожидание (cleanup после cancel — до 4 с) (`docs/ACCEPTANCE.md` §7.5; `docs/EXEC_PIPELINE.md` §9.2; `docs/EVIDENCE.md` S1b3-5). Отмена, которая не уложилась, SHALL NOT задерживать выход сверх таймаутов кода — в сумме 44 с; её run SHALL оставаться `running` для reaper. systemd SHALL добивать группу процессов через `TimeoutStopSec=60`.
 
 Это SHALL выполняться для процесса, который запускает развёртывание: console script `sqlplus serve`; на Windows эквивалент — `CTRL_BREAK_EVENT` группе его процессов. Повторный сигнал во время drain SHALL NOT ускорять выход; код выхода SHALL быть 0. Клиент, который ещё подключён к отменённой операции, SHALL получить HTTP 499 `cancelled` до начала ответа либо trailer `cancelled` после NDJSON header, но не HTTP 500 `internal`. В core без X1 ask всегда даёт HTTP 503 `extension_unavailable`: ему нечего дожидаться, active ask проверяет X1.
 

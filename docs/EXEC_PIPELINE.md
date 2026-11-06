@@ -968,7 +968,8 @@ preview, drill и export получают 503 и target connection не берё
 30 секунд всем оставшимся посылается cancel с cause `shutdown`, они получают
 `run.status=cancelled`. Только после drain/cancel и terminal updates launcher
 ставит `server.should_exit=true`. Process должен завершиться не позднее 35
-секунд от сигнала. Export и active extension asks подчиняются тем же правилам.
+секунд от сигнала, если отмены укладываются в своё ожидание (замеры S14a —
+30,4–31,4 с). Export и active extension asks подчиняются тем же правилам.
 
 Launcher — console script `sqlplus serve`, который запускает развёртывание; на
 Windows эквивалент SIGTERM — `CTRL_BREAK_EVENT` группе процессов, а не
@@ -982,6 +983,16 @@ Windows эквивалент SIGTERM — `CTRL_BREAK_EVENT` группе про�
 cleanup после отмены дольше 4 секунд, выход не ждёт: run остаётся `running`,
 и его завершает reaper (§11.3). После `should_exit` uvicorn закрывает
 соединения не дольше `timeout_graceful_shutdown=4` секунд.
+
+Жёсткий предел по таймаутам кода — 44 секунды: drain 30, ожидание отмены 4,
+`timeout_graceful_shutdown` 4, затем teardown lifespan — `drain(0)` ждёт
+отмену ещё 4, пулы целей закрываются за 1 (все сразу), пул `assist` — за 1.
+Его достигает только отмена, не уложившаяся в ожидание; 35 секунд §7.5
+`ACCEPTANCE.md` относятся к случаю, когда отмены укладываются. Шаги без
+таймаута (тик uvicorn, teardown `asyncio.run`, выход интерпретатора) в 44
+секунды не входят: systemd добивает группу SIGKILL через `TimeoutStopSec=60`
+(`deploy/systemd/sqlplus.service`, тест сверяет его с суммой из исходников). Run,
+оставшийся `running` после такого выхода, закрывает reaper.
 
 ## 10. Schema drift
 
