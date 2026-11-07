@@ -336,7 +336,16 @@ for (const scene of ['light', 'dark', 'narrow']) {
       ]) {
         const selector = `[data-tab="${tab}"]`
         const trigger = tablist.locator(selector)
-        await trigger.scrollIntoViewIfNeeded()
+        // With Linux fonts scrollIntoViewIfNeeded left the links tab 99.3 %
+        // in view: a fraction of a pixel clipped by the strip did not count
+        // as hidden. Centred, a tab has no edge of the strip to clip it.
+        await trigger.evaluate((element) =>
+          element.scrollIntoView({
+            behavior: 'instant',
+            block: 'nearest',
+            inline: 'center',
+          }),
+        )
         await expect(trigger).toBeInViewport({ ratio: 1 })
         const tabResult = await accessible(
           page,

@@ -26,6 +26,11 @@ const limits =
     : { client_ms: 2000, server_ms: 600 }
 const evidenceDirectory = new URL('../../docs/evidence/', import.meta.url)
 const updateEvidence = process.env.SQLPLUS_UPDATE_EVIDENCE === '1'
+// The limits belong to the protocol machines of ACCEPTANCE §6, Windows and
+// the iMac. Elsewhere (the Linux container of CI) the regular suite skips the
+// M-FIRST series; an evidence run there fails on the platform check.
+const protocolMachine = ['win32', 'darwin'].includes(process.platform)
+const skipReason = 'M-FIRST limits are set for Windows and the iMac only'
 
 type Sample = {
   iteration: number
@@ -223,6 +228,7 @@ test('S6b M-FIRST: 100k first-page p95 after three warmups', async ({
   page,
   browser,
 }, testInfo) => {
+  test.skip(!protocolMachine && !updateEvidence, skipReason)
   test.setTimeout(120_000)
   expect(['win32', 'darwin']).toContain(process.platform)
   const baseline = await fixtureControl('baseline')
@@ -284,6 +290,7 @@ test('S13 M-FIRST: 1M first page keeps the limits and the scale rule', async ({
   page,
   browser,
 }, testInfo) => {
+  test.skip(!protocolMachine && !updateEvidence, skipReason)
   test.setTimeout(600_000)
   expect(['win32', 'darwin']).toContain(process.platform)
   const baseline100k = await fixtureControl('baseline')

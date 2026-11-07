@@ -191,6 +191,32 @@ worktree снят `lf_normalize.py`. Агент остановлен до эти
 - Throwaway-кластер агента остановлен и удалён; настоящий pgpass и
   dev-кластер (порт 5432) срез не трогал.
 
+### Первые полные прогоны `--runner linux` (2026-11-07)
+
+Оба стартовали сразу, без «host busy».
+
+- **`77c9da2`: FAIL, 54 шага прошли, 4 упали.** `root-tests` — новый
+  `tests/test_s13_mfirst_ab.py` не был в списке job. `api-tests` и `api-load`
+  — 164 теста: хелперы пароля northwind в `test_targets_s2c2.py` и
+  `test_admin_connections_s2c3.py` без `PGPASSFILE` читали только
+  `%APPDATA%\postgresql\pgpass.conf`, а `tools/ci/pg_service.py` на Linux
+  пишет `~/.pgpass`. `web-e2e` — контейнер не разрешил имя
+  `cdn.playwright.dev` (ENOTFOUND), Chromium не скачался; сам Mac это имя
+  разрешает. Исправлено в `608c7c9`: путь по умолчанию — как у libpq для
+  платформы.
+- **`608c7c9`: 9 job из 10 — ok, `web-e2e` — 325 passed, 3 failed.** Локальный
+  `ci_local.py` потерял ssh к Mac (на нём не осталось свободной памяти) и
+  записал INCOMPLETE «lost» без штампа; прогон на Mac дошёл до конца, итог
+  прочитан из его `state/summary.tsv`. Упали:
+  - два теста `report-performance.spec.ts` (M-FIRST ×100k и ×1M) — проверка
+    платформы `win32`/`darwin`. Пороги M-FIRST заданы только для машин §6:
+    теперь обычный прогон вне Windows и iMac эти серии пропускает, а
+    evidence-прогон там по-прежнему падает на проверке платформы;
+  - `authoring.spec.ts` «editor narrow» — после `scrollIntoViewIfNeeded`
+    вкладка `links` видна на 99,3 % (шрифты Linux): доля пикселя, обрезанная
+    полосой вкладок, не считалась скрытой. Тест теперь прокручивает вкладку
+    в центр полосы; на Windows — 1 passed.
+
 ## Мутации
 
 По одной в рабочем дереве main, файл восстанавливается из байтов, хэши
