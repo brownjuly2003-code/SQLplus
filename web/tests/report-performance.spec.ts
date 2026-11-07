@@ -273,10 +273,13 @@ test('S6b M-FIRST: 100k first-page p95 after three warmups', async ({
 })
 
 // UI-7 in S13 (ACCEPTANCE §7.6): the ×1M series and the ×100k series of the
-// same machine in one run, for the scale rule; the ×100k series repeats the
-// S6b record of this machine within ±15 %. The evidence run writes
-// docs/evidence/s13-m-first-<machine>-1m.json and holds every time bound; the
-// regular suite holds the scale rule, which compares two series of one run.
+// same machine in one run, for the scale rule; the ×100k client p95 repeats
+// the S6b record of this machine within ±15 %. The server ±15 % is the A/B
+// of S6b code and HEAD in one window, web/tests/mfirst_ab.py (owner decision
+// 2026-11-07); its change to the record is only written. The evidence run
+// writes docs/evidence/s13-m-first-<machine>-1m.json and holds every time
+// bound; the regular suite holds the scale rule, which compares two series of
+// one run.
 test('S13 M-FIRST: 1M first page keeps the limits and the scale rule', async ({
   page,
   browser,
@@ -321,7 +324,8 @@ test('S13 M-FIRST: 1M first page keeps the limits and the scale rule', async ({
     p95: series100k.p95,
     change: { client: change('client_ms'), server: change('server_ms') },
     limit: 0.15,
-    passed: change('client_ms')! <= 0.15 && change('server_ms')! <= 0.15,
+    server_variance: 'A/B in one window: web/tests/mfirst_ab.py',
+    passed: change('client_ms')! <= 0.15,
   }
   const passed =
     withinLimits(series100k.p95) &&
@@ -371,7 +375,6 @@ test('S13 M-FIRST: 1M first page keeps the limits and the scale rule', async ({
     }
     if (variance) {
       expect(variance.change.client).toBeLessThanOrEqual(0.15)
-      expect(variance.change.server).toBeLessThanOrEqual(0.15)
     }
   }
 })
