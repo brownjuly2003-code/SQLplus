@@ -202,6 +202,7 @@ jobs:
           tests/test_s0c_northwind.py
           tests/test_s0c_repair1.py
           tests/test_s0c_repair2.py
+          tests/test_s13_mfirst_ab.py
           tests/test_s13_pg_matrix.py
           tests/test_s1a1_ddl_check.py
           tests/test_s1a1_ddl_check_repairs.py

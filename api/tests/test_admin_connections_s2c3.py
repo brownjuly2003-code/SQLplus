@@ -97,7 +97,12 @@ def _northwind_password() -> str:
     host = str(params.get("host") or "localhost")
     port = str(params.get("port") or "5432")
     configured = os.environ.get("PGPASSFILE")
-    default = Path(os.environ.get("APPDATA", "")) / "postgresql" / "pgpass.conf"
+    # libpq's default: %APPDATA%\postgresql\pgpass.conf on Windows, else ~/.pgpass.
+    default = (
+        Path(os.environ.get("APPDATA", "")) / "postgresql" / "pgpass.conf"
+        if os.name == "nt"
+        else Path.home() / ".pgpass"
+    )
     try:
         lines = (
             (Path(configured) if configured else default)
