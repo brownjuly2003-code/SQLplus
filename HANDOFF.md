@@ -1,6 +1,41 @@
 # HANDOFF — SQLplus
 
-Текущая сессия — 2026-11-06/07, доработка S14/S15 без агентов: «продолжи доработку», запрет параллельных агентов — глобальное правило и сессия 11-01. Работа шла в main. Push не было: PASS полного `ci_local` со штампом нет, `git log origin/main..HEAD` — 45 коммитов вместе с этим HANDOFF.
+Текущая сессия — 2026-11-11, «продолжи доработку», затем «продолжи». Работала без агентов, в main. Закрыта по предложению Юли: на Mac идёт чужой `ci_local`, а у Codex профиля cw кончился лимит.
+
+Сделано, по пунктам «Открыто» прошлой сессии:
+
+- **П. 3. Версия** — `8c8aea0`: `1.0.0rc1` в `api/pyproject.toml`, `sqlplus.__version__` и `api/uv.lock`, `1.0.0-rc1` в `web/package.json` и lock. Снимок supply пересобран (SBOM web, `verification.json`, строки `Lock:` обоих NOTICES) — [s15-docs.md](s15-docs.md).
+- **П. 1. Полный `ci_local.py --runner linux`** по `8c8aea0` — PASS: 58 шагов, 10 из 10 jobs, штамп совпадает с деревом HEAD. **Push** `77d5487..8c8aea0` (46 коммитов).
+- **ACCEPTANCE на iMac, автоматическая часть.** Код `8c8aea0`; после него менялись только `.md`.
+  - API-набор (`imac_e2e.sh --api-pytest`): 2041 passed, 4 skipped, 0 failed, 15:45.
+  - web-e2e: 328 passed за 18,5 мин, run `20261111154658-16025`. Впервые без падений.
+- **R4 sol** — [s15-r4-review.md](s15-r4-review.md).
+  - Проход 1 (xhigh) по `8c8aea0`: high 2, medium 1, low 1 — исправлено в `3b53b39`.
+  - Проход 2 (xhigh): эти четыре закрыты, новые high 1, medium 1, low 1 — исправлено в `a07a3a8`.
+  - Проход 3 (узкая проверка `a07a3a8`, high) не состоялся из-за лимита Codex.
+- Bundle для повтора M-INSTALL — `.tmp/s15/sqlplus.bundle`, main@`a07a3a8` (вне Git).
+
+Открыто, по порядку:
+
+1. **R4, проход 3.** Бриф `.myflow/orchestrator/s15-r4c-brief.md` — без правок, ответ — в `s15-r4c-review.md`. Команда: `CODEX_HOME='C:\Users\uedom\.codex-work' node C:/Users/uedom/.claude/plugins/cache/openai-codex/codex/1.0.4/scripts/codex-companion.mjs task --cwd D:/SQLplus --model gpt-6.1-sol --effort high --prompt-file <бриф>`, через `run_in_background`. Если high нет — отметить чекбокс в `s15-r4-review.md`. Брокер companion погасить в конце: `broker_teardown.ps1` прямой запуск не видит (нет `broker.json`), поэтому гасить своё дерево `app-server-broker.mjs … --cwd D:/SQLplus` по времени создания.
+2. **Evidence M-FIRST ×100k и ×1M на iMac** (§7.6). Запускать, когда Mac свободен: `bash .myflow/orchestrator/mac_avail.sh` по ssh показывает `<МБ> free`, нужно ≥ 4300 и свободный lock. Команда — `imac_e2e.sh --evidence web/tests/report-performance.spec.ts`, без `--detach` (evidence копируется назад), через `run_in_background`. Результат — в [docs/PERF.md](docs/PERF.md). Прошлые значения на iMac: клиент 278 и 285 мс, сервер 42 и 45 мс.
+3. **Повтор M-INSTALL на iMac**, после п. 2 и не одновременно с ним. Bundle скопировать в `~/sqlplus_s14a5/sqlplus.bundle`, затем `tools/prereq.sh <sha>` → `tools/install.sh` (печатает `M-INSTALL: N s`) → `tools/stop.sh`. Порты 5436, 5437 и 8000 должны быть свободны.
+4. **Итоги приёмки.** Записать в новую заметку `s15-acceptance.md`, в `plan.md` S15 и в PERF; поставить дату записи CHANGELOG. Тег `v1.0.0-rc1` подписывает владелец.
+5. Цепочку `OnFailure=` проверить на первом Linux-развёртывании (`docs/DEPLOY.md` §9.1). Worktree `.claude/worktrees/agent-*` — решение владельца.
+
+Вопросы владельцу, ответа пока нет:
+
+- `plan.md` требует для R4 «sol xhigh», а глобальное правило — xhigh только по явной команде. Проходы 1 и 2 шли на xhigh, проход 3 — на high.
+- Нужен ли ручной M-INSTALL с секундомером или достаточно скрипта.
+- Подпись тега.
+
+Среда 2026-11-11:
+
+- В 16:06 по Windows lock `~/ci_local/.lock_ci-local` держал прогон jasperreports-postgres. Headless Chrome с `/tmp/vagon` на Mac тоже чужой — не трогать.
+- Локальный `ci_local.py --local` на Windows упал на `npm ci`: таймаут 1201 с. Лёгкие шаги на Windows гонять отдельно, а не всем `--local`.
+- Шаг Python из `DEPLOY.md` §2.3 проверен на копии `sqlplus.env.example` на iMac: режим 0640 до и после, повтор выходит с кодом 1 и файл не меняет. Строку `test -e … || install -o root …` и весь блок на Ubuntu под root никто не запускал — это проверяет проход 3 по тексту.
+
+Предыдущая сессия — 2026-11-06/07, доработка S14/S15 без агентов: «продолжи доработку», запрет параллельных агентов — глобальное правило и сессия 11-01. Работа шла в main. Push не было: PASS полного `ci_local` со штампом нет, `git log origin/main..HEAD` — 45 коммитов вместе с этим HANDOFF.
 
 Сделано, по пунктам «Открыто» прошлой сессии:
 
@@ -38,6 +73,8 @@
 - Mac занят прогонами других проектов (VM colima, мутации nl-sql, pytest autobi). Тест очереди S13 и `test_one_user_does_not_block_the_others` падают по таймингу. На холодном старте web-e2e фикстура `slow_query` с `timeout_ms: 100` может не подняться, а первый тест — упасть по таймауту и потянуть за собой спеки расширений. Упавшее гонять отдельно.
 - `ci_local` отвечает «host busy», если VM не хватает 4 ГБ: повторять позже. Не оборачивать `ci_local` в `timeout`: оборванный прогон оставляет на Mac `linux.sh` в очереди.
 - В `~/.pgpass` на Mac пароль `assist_app` есть только для базы `assist`. Для своей базы — копия файла и `PGPASSFILE`, как в `s14b_alerts.sh`.
+
+Её «Открыто»: п. 1 и версия из п. 3 сделаны в сессии 2026-11-11 (выше), остальное перенесено в её «Открыто».
 
 Предыдущая сессия S14 «Поставка и эксплуатация» — 2026-10-31/11-01: без агентов («Продолжи доработку, не запускай агентов параллельно»), остановлена на границе — Юля перезагружала Windows-машину. Всё сделанное — в main, push не было: `git log origin/main..HEAD` — 29 коммитов вместе с прошлой сессией.
 
