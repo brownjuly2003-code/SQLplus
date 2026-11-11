@@ -134,10 +134,25 @@ npm run build
 install -d -m 0750 -o root -g sqlplus /etc/sqlplus
 install -m 0640 -o root -g sqlplus /opt/sqlplus/deploy/sqlplus.env.example \
   /etc/sqlplus/sqlplus.env
-key=$(/opt/sqlplus/api/.venv/bin/python -c 'import secrets; print(secrets.token_urlsafe(32))')
-sed -i "s|^SQLPLUS_SECRET_KEY=\$|SQLPLUS_SECRET_KEY=$key|" /etc/sqlplus/sqlplus.env
-unset key
+/opt/sqlplus/api/.venv/bin/python - /etc/sqlplus/sqlplus.env <<'EOF'
+import re, secrets, sys
+path = sys.argv[1]
+with open(path, encoding="utf-8") as stream:
+    text = stream.read()
+line = "SQLPLUS_SECRET_KEY=" + secrets.token_urlsafe(32)
+text, count = re.subn(r"(?m)^SQLPLUS_SECRET_KEY=$", lambda _: line, text)
+if count != 1:
+    sys.exit("sqlplus.env: no empty SQLPLUS_SECRET_KEY= line; the file is unchanged")
+with open(path, "w", encoding="utf-8") as stream:
+    stream.write(text)
+EOF
 ```
+
+Ключ создаёт и вписывает в файл один процесс Python. Значения нет ни в
+аргументах команд, которые другие пользователи сервера видят в списке
+процессов, ни на экране. Владелец и права файла остаются прежними. Если
+ключ в файле уже есть, повторный запуск его не перезаписывает и выходит с
+сообщением.
 
 Затем откройте `/etc/sqlplus/sqlplus.env` редактором. Каждая переменная
 описана в самом файле.
