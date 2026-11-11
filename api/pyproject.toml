@@ -1,6 +1,6 @@
 [project]
 name = "sqlplus"
-version = "0.1.0"
+version = "1.0.0rc1"
 description = "SQLplus API process"
 requires-python = ">=3.13,<3.14"
 # tools/notices.py writes it; it lands in .dist-info/licenses/ of the wheel.

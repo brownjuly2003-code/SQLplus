@@ -90,6 +90,13 @@
   2026-11-06 по `cli.py` и `deploy/systemd/*`: команды, флаги, расписания и
   пути юнитов совпадали; добавлена `sqlplus revisions export-all` (§6.2,
   §6.5), срок остановки §8.4 — 60 с вместо 45 (контракт M-SHUTDOWN).
-- Версия `1.0.0rc1` в `api/pyproject.toml` и `web/package.json`, дата
-  записи CHANGELOG и тег `v1.0.0-rc1` — в конце S15, тег подписывает
+- Версия поднята 2026-11-11: `1.0.0rc1` в `api/pyproject.toml`,
+  `sqlplus.__version__` и `api/uv.lock`, `1.0.0-rc1` в `web/package.json` и
+  `web/package-lock.json`. Зависимости в обоих lock не менялись — сверено
+  по записям lock до и после. Снимок `docs/security/s12-supply`: SBOM web
+  пересобран (`npm sbom`, Node 24.21.0 и npm 11.19.0 из `.tools`, отличие —
+  версия корня), в `verification.json` — новые хэши lock, строки `Lock:`
+  обоих THIRD-PARTY-NOTICES — тоже. `supply_check.py … --license-policy` —
+  `PASS web=247 api=40`, `notices.py locks` — PASS.
+- Дата записи CHANGELOG и тег `v1.0.0-rc1` — в конце S15, тег подписывает
   владелец.
