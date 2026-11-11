@@ -42,8 +42,8 @@ Optional:
   (decision D10): a canonical positive decimal integer 1..2147483647 (no
   sign, spaces, leading zeros or `_`). Unset or empty means `1`. Every local
   secret envelope carries this version; a malformed value aborts startup and
-  every CLI command with one stderr line naming the variable, never the
-  value. The envelope key is `HKDF-SHA256(master, "sqlplus:v1:secret-envelope")`,
+  every CLI command except the four `sqlplus maintenance` commands, which read only `SQLPLUS_DATABASE_URL` and `SQLPLUS_READY_TIMEOUT_S`,
+  with one stderr line naming the variable, never the value. The envelope key is `HKDF-SHA256(master, "sqlplus:v1:secret-envelope")`,
   never the master key itself.
 - `SQLPLUS_TARGET_SSLROOTCERT` — trust anchor of target connects with
   `sslmode` `verify-ca` or `verify-full` (S12-TARGET-01). `system` (the
@@ -61,7 +61,8 @@ Optional:
   that `sqlplus serve` answers every path outside `/api` and `/health` from
   (S14a). Unset or empty: the process serves the API only. Otherwise an
   absolute path to a directory with `index.html`; anything else aborts
-  startup and every CLI command with `SQLPLUS_WEB_ROOT must be an absolute
+  startup and every CLI command except the four `sqlplus maintenance` commands, which read only `SQLPLUS_DATABASE_URL` and `SQLPLUS_READY_TIMEOUT_S`,
+  with `SQLPLUS_WEB_ROOT must be an absolute
   path to the web build directory with index.html` on stderr (the value
   itself is never printed). The build is read once at start: a build file by
   its exact path, with an explicit media type (html, js, css, woff2, svg,
@@ -395,6 +396,9 @@ Implemented rows: `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`,
 ## Operator CLI
 
 Sync psycopg with `SQLPLUS_DATABASE_URL`; `SQLPLUS_SECRET_KEY` must be valid.
+The four `sqlplus maintenance` commands (reap, purge, metrics, alerts) read
+only `SQLPLUS_DATABASE_URL` and `SQLPLUS_READY_TIMEOUT_S`: they check neither
+the master key and its version nor the web build or the target trust anchor.
 Exit 0 on success; every failure is exit 1 with one `sqlplus: ...` line on
 stderr (a failed connect to the assist database is `... the assist database
 is unavailable`; any later driver error is `sqlplus: <command> failed` with

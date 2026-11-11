@@ -132,8 +132,8 @@ npm run build
 
 ```sh
 install -d -m 0750 -o root -g sqlplus /etc/sqlplus
-install -m 0640 -o root -g sqlplus /opt/sqlplus/deploy/sqlplus.env.example \
-  /etc/sqlplus/sqlplus.env
+test -e /etc/sqlplus/sqlplus.env || install -m 0640 -o root -g sqlplus \
+  /opt/sqlplus/deploy/sqlplus.env.example /etc/sqlplus/sqlplus.env
 /opt/sqlplus/api/.venv/bin/python - /etc/sqlplus/sqlplus.env <<'EOF'
 import re, secrets, sys
 path = sys.argv[1]
@@ -150,9 +150,10 @@ EOF
 
 Ключ создаёт и вписывает в файл один процесс Python. Значения нет ни в
 аргументах команд, которые другие пользователи сервера видят в списке
-процессов, ни на экране. Владелец и права файла остаются прежними. Если
-ключ в файле уже есть, повторный запуск его не перезаписывает и выходит с
-сообщением.
+процессов, ни на экране. Владелец и права файла остаются прежними.
+Повторный запуск всего блока ничего не портит: файл, который уже есть,
+шаблоном не заменяется, а ключ в нём не перезаписывается — Python выходит
+с сообщением.
 
 Затем откройте `/etc/sqlplus/sqlplus.env` редактором. Каждая переменная
 описана в самом файле.
