@@ -1055,7 +1055,7 @@ R1b выполнен как целевой self-review из-за запрета 
 | `M-POOL` | S13 | десять таймаутов и контроль на одном `connection_id=conn_nw_1m`; `recover_s` ≤ 10 с | контроль на `conn_nw` / `REF-1` | pytest |
 | `M-SHUTDOWN` | S14a | SIGTERM, `cancelled`, exit ≤ 35 с при отменах в своём ожидании; предел кода 44 с, systemd — 60 с | — | pytest / сигнал |
 | `M-INSTALL` | S14a | ≤ 30 мин по §8 | эталоны, Playwright | ручной секундомер |
-| `M-INSTALL` | S15 | повтор на iMac как часть RC | — | ручной |
+| `M-INSTALL` | S15 | повтор на iMac как часть RC | — | скрипт команд `DEPLOY.md` §3 дословно (решение 2026-11-14, `s15-acceptance.md`) |
 | Kill ADR-C2/C5 | S1b, S1c | итоговые баллы 4/5 по §11, GO | код продукта | README + `EVIDENCE.md` |
 
 Полный прогон всех строк — S15 на iMac, вручную и Playwright (`plan.md` S15).

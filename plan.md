@@ -294,7 +294,8 @@ graph TD
 - Документация: `README.md` (5-минутный старт), `docs/AUTHORING.md`, `docs/ADMIN.md`, `docs/USER.md`, `CHANGELOG.md`, `docs/V2_GAPS.md` (тенанты как изменение модели, OIDC, keyset, чувствительные параметры, RLS, планировщик, NL-интеграция если X1 не сделан), тег `v1.0.0-rc1`.
 - DoD: acceptance на iMac 100 % pass; sol без high; владелец подписывает релиз.
 - S15 (2026-11-11/14): версия `1.0.0rc1` / `1.0.0-rc1`, полный `ci_local.py --runner linux` PASS и push. На iMac по коду `8c8aea0`: API-набор 2041 passed, 4 skipped; web-e2e 328 passed — все носители строк §9–§10, включая три эталона через UI на Northwind. Повтор `M-INSTALL` по `DEPLOY.md` §3 — 73 с. R4 sol — три прохода: 2 high, 1 medium, 1 low и затем 1 high, 1 medium, 1 low исправлены, третий проход — без находок ([s15-r4-review.md](s15-r4-review.md), [s15-acceptance.md](s15-acceptance.md)).
-- Открытая часть: `M-FIRST` обоих объёмов на iMac с evidence (UI-7, S15), дата записи `CHANGELOG.md`, подпись тега `v1.0.0-rc1` владельцем.
+- Решения 2026-11-14, по поручению владельца: третий проход R4 на high засчитан; повтор `M-INSTALL` скриптом засчитан; тег `v1.0.0-rc1` ставит оркестратор, annotated без криптоподписи; worktree агентов удалены, ветки оставлены ([s15-acceptance.md](s15-acceptance.md), «Решения»).
+- Открытая часть: `M-FIRST` обоих объёмов на iMac с evidence (UI-7, S15), затем дата записи `CHANGELOG.md`, полный `ci_local.py --runner linux` и тег `v1.0.0-rc1`.
 - Зависимости: S14b.
 
 ## Ревью-точки
