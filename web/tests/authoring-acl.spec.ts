@@ -826,6 +826,55 @@ test('last effective manager 409 preserves edits and DB; reread restores server 
     page.getByRole('button', { name: 'Сохранить ACL', exact: true }),
   ).toBeDisabled()
 })
+test('successful ACL save clears a failed reread and preserves corrected edits', async ({
+  page,
+  acl,
+}) => {
+  await open(page, acl)
+  await ownerManage(page).uncheck()
+  const refused = await saveAcl(page, acl.slug)
+  expect(refused.status()).toBe(409)
+  expect((await refused.json()).details.message_key).toBe('resource.conflict')
+
+  await page.route(
+    `**/api/v1/reports/${acl.slug}/acl`,
+    (route) => {
+      expect(route.request().method()).toBe('GET')
+      return route.abort('failed')
+    },
+    { times: 1 },
+  )
+  await page.getByRole('button', { name: 'Перечитать', exact: true }).click()
+  const loadError = page.locator('[data-message-key="acl.load_failed"]')
+  await expect(loadError).toHaveText('Не удалось загрузить ACL отчёта.')
+  await expect(ownerManage(page)).not.toBeChecked()
+
+  await ownerManage(page).check()
+  await page
+    .getByRole('button', {
+      name: `Удалить Пользователь #${acl.inactive} (неактивен или недоступен)`,
+      exact: true,
+    })
+    .click()
+  await expect(loadError).toBeVisible()
+  expect((await saveAcl(page, acl.slug)).status()).toBe(200)
+  await expect(
+    page.locator('[data-author-panel="acl"] [role="status"]'),
+  ).toHaveText('ACL сохранён.')
+  const saved = await acl.read()
+  expect(saved.some((entry) => entry.user_id === acl.inactive)).toBe(false)
+  expect(
+    saved.find((entry) => entry.user_id === acl.owner)?.can_manage_acl,
+  ).toBe(true)
+  await expect(loadError).toHaveCount(0)
+  await expect(
+    page.getByRole('button', { name: 'Перечитать', exact: true }),
+  ).toHaveCount(0)
+  await expect(
+    page.getByRole('button', { name: 'Сохранить ACL', exact: true }),
+  ).toBeDisabled()
+})
+
 test('viewer role manager does not prevent last effective manager conflict', async ({
   page,
   acl,

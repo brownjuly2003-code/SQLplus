@@ -353,6 +353,7 @@ export function AuthorAcl({
     try {
       const result = await api.saveReportAcl(slug, entries, loaded)
       if (denied.current) return
+      setLoadError(null)
       setLoaded(result.entries)
       setEntries(result.entries)
       setAnnouncement('ACL сохранён.')
