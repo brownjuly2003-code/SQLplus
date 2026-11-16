@@ -1,6 +1,6 @@
 # S15 — приёмка релиз-кандидата на iMac
 
-Срез 2026-11-11/14, без MyFlow, в main. Контракт — `plan.md` S15: чистая
+Срез 2026-11-11/16, без MyFlow, в main. Контракт — `plan.md` S15: чистая
 установка на iMac по `docs/DEPLOY.md`, Northwind, три эталонных отчёта
 через UI, полный прогон `docs/ACCEPTANCE.md` вручную и Playwright; DoD —
 100 % строк §9–§10 на iMac (`ACCEPTANCE.md` §12), sol без high, подпись
@@ -16,12 +16,15 @@
   2026-11-14: 73 с от первой команды §3.1 до входа через форму, порог
   30 минут.
 - [ ] `M-FIRST` ×100k и ×1M на iMac с записью evidence (UI-7, строка S15
-  в §12) — ждёт Mac в покое: на нём идут прогоны других проектов.
+  в §12) — 2026-11-16: 1 passed, 1 failed. Абсолютные пороги и масштаб
+  пройдены; повтор клиента ×100k 289 → 1628 мс не прошёл ±15 %
+  ([PERF.md](docs/PERF.md), раздел iMac 2026-11-16).
 - [ ] Тег `v1.0.0-rc1` — после `M-FIRST`, даты `CHANGELOG.md` и PASS полного
   `ci_local.py --runner linux` (решения ниже).
 
-После `8c8aea0` менялись только `.md`: правки R4 — в документах, код
-web-e2e и API-набора тот же.
+До замера 2026-11-16 после `8c8aea0` менялись только `.md`: правки R4 —
+в документах, код web-e2e и API-набора тот же. Теперь добавлены два JSON
+с измерениями iMac; код продукта и тестов не менялся.
 
 ## Решения
 
@@ -75,7 +78,7 @@ web-e2e и API-набора тот же.
 | UI-4 | Ctrl+K по каталогу с ACL | `foundation.spec.ts` («Ctrl+K searches…») |
 | UI-5 | клавиатура: форма, грид, drill | `report-integration.spec.ts` (accessibility), `report-drill-acceptance.spec.ts` |
 | UI-6 | семь состояний, включая drift и очередь | `report-results.spec.ts` (семь тестов), `admin-runs.spec.ts` |
-| UI-7 | `M-FIRST` обоих объёмов на iMac | `report-performance.spec.ts`: в обычном прогоне — правило масштаба, pass; evidence §7.6 — открыто |
+| UI-7 | `M-FIRST` обоих объёмов на iMac | evidence 2026-11-16: абсолютные пороги и масштаб pass, повтор клиента ×100k ±15 % fail; пункт открыт |
 | UI-8 | WCAG 2.2 A/AA, обе темы | `foundation.spec.ts` (сцены × темы, мобильная оболочка), axe в спеках `/r/`, `/authoring`, `/admin` |
 | UI-9 | один metadata-driven экран | `authoring-acceptance.spec.ts`, `report-integration.spec.ts` («three reports share one screen») |
 
@@ -115,11 +118,12 @@ uv 0.11.21, Node 24.21.0, git 2.39.2, macOS 13.7.8.
 
 ## Открыто
 
-- `M-FIRST` на iMac: `bash .myflow/orchestrator/imac_e2e.sh --evidence
-  web/tests/report-performance.spec.ts`, когда `mac_avail.sh` показывает
-  ≥ 4300 МБ и свободный lock. Пишет `docs/evidence/s6b-m-first-imac-100k.json`
-  (первая запись S6b для iMac) и `s13-m-first-imac-1m.json`; пороги iMac —
-  2000/600 мс. Результат — в `docs/PERF.md` и сюда.
+- `M-FIRST` на iMac: выяснить два клиентских выброса ×100k (1916/1628 мс,
+  сервер в обоих 34 мс), затем повторить штатный S13 с сохранённой первой
+  записью `docs/evidence/s6b-m-first-imac-100k.json`. Не перезаписывать её
+  полным спеком с `SQLPLUS_UPDATE_EVIDENCE=1`; выбирать `-g "S13 M-FIRST"`.
+  Диагностический запуск 2026-11-16 не начался: 3493 МБ, lock занят.
+  Локальные команды и артефакты — в текущем [HANDOFF.md](HANDOFF.md).
 - Дата записи `CHANGELOG.md`, полный `ci_local.py --runner linux` и тег
   `v1.0.0-rc1` — после `M-FIRST`.
 - `OnFailure=` — первое Linux-развёртывание владельца (`DEPLOY.md` §9.1).

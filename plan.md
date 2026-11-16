@@ -295,7 +295,8 @@ graph TD
 - DoD: acceptance на iMac 100 % pass; sol без high; владелец подписывает релиз.
 - S15 (2026-11-11/14): версия `1.0.0rc1` / `1.0.0-rc1`, полный `ci_local.py --runner linux` PASS и push. На iMac по коду `8c8aea0`: API-набор 2041 passed, 4 skipped; web-e2e 328 passed — все носители строк §9–§10, включая три эталона через UI на Northwind. Повтор `M-INSTALL` по `DEPLOY.md` §3 — 73 с. R4 sol — три прохода: 2 high, 1 medium, 1 low и затем 1 high, 1 medium, 1 low исправлены, третий проход — без находок ([s15-r4-review.md](s15-r4-review.md), [s15-acceptance.md](s15-acceptance.md)).
 - Решения 2026-11-14, по поручению владельца: третий проход R4 на high засчитан; повтор `M-INSTALL` скриптом засчитан; тег `v1.0.0-rc1` ставит оркестратор, annotated без криптоподписи; worktree агентов удалены, ветки оставлены ([s15-acceptance.md](s15-acceptance.md), «Решения»).
-- Открытая часть: `M-FIRST` обоих объёмов на iMac с evidence (UI-7, S15), затем дата записи `CHANGELOG.md`, полный `ci_local.py --runner linux` и тег `v1.0.0-rc1`.
+- `M-FIRST` iMac, 2026-11-16, `3d24775`: evidence записаны, 1 passed / 1 failed. Абсолютные пороги и масштаб пройдены; повтор клиента ×100k 289 → 1628 мс не прошёл ±15 %. Причина двух клиентских выбросов не установлена; диагностический запуск не начался из-за занятого Mac ([docs/PERF.md](docs/PERF.md)).
+- Открытая часть: диагностика и успешный повтор S13 на iMac с сохранением первой записи S6b (UI-7, S15), затем дата записи `CHANGELOG.md`, полный `ci_local.py --runner linux` и тег `v1.0.0-rc1`.
 - Зависимости: S14b.
 
 ## Ревью-точки

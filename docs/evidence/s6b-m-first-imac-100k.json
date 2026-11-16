@@ -1,0 +1,256 @@
+{
+  "protocol": "M-FIRST",
+  "measured_at": "2026-11-16T20:20:36.086Z",
+  "source_commit": "3d24775a694e3ac57a00bfe5236b0fb4bb16f5f7",
+  "source_sha256": {
+    "web/src/lib/messages.ts": "6ffa68baf05d612ee1d91aaee78feeb95586de9a3567cfa247a69faf6362ef3d",
+    "web/tests/api_fixture.py": "13b7511f3eaee7a75a4c6a46ae01f4ea0d7cc2e109cb18aacfcb74978e83cf13",
+    "web/tests/report_fixture.py": "3ee79357ced84f8ad93dea54e20a060a96d7631c92a917813543a6f8ce2b480f",
+    "web/tests/report_controls.py": "dc6e4d5b5bb4c0c7e8fd74cbd89501490dbcd66841676d0e9b716138b14b7aa2",
+    "web/tests/report-controls.ts": "dfc97b9e4707628632cf11eaa77f0662dafe88102622f05209a0de81648e24f5",
+    "web/tests/report-performance.spec.ts": "a2853d6d3bbdc19a344a6cfb34861131d4ec9fb2d5e5dc37326a79670c2b98f5"
+  },
+  "machine": {
+    "name": "imac",
+    "platform": "darwin",
+    "release": "22.6.0",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i5-7500 CPU @ 3.40GHz",
+    "logical_cpus": 4,
+    "ram_bytes": 8589934592
+  },
+  "runtime": {
+    "node": "v24.21.0",
+    "chromium": "153.0.8010.12"
+  },
+  "baseline": {
+    "database": "northwind_100k",
+    "role": "northwind_ro",
+    "rows": 101285,
+    "postgres_version": "16.15 (Postgres.app)",
+    "primary_key": "CREATE UNIQUE INDEX pk_order_details ON public.order_details USING btree (order_id, product_id)",
+    "read_only": "on",
+    "python_version": "3.13.13"
+  },
+  "url": "/r/order_lines_100k",
+  "actor": "acc_viewer",
+  "parameters": {
+    "order_id": null
+  },
+  "sort_contract": [
+    {
+      "nulls": "last",
+      "column": "order_id",
+      "direction": "asc",
+      "tie_breaker": true
+    },
+    {
+      "nulls": "last",
+      "column": "product_id",
+      "direction": "asc",
+      "tie_breaker": true
+    }
+  ],
+  "page_size": 100,
+  "row_cap": 500,
+  "client_interval": "Node performance.now: page.goto to visible numeric order_id data cell",
+  "server_interval": "GET /api/v1/runs/{trace_id}: terminal view run.duration_ms, offset=0",
+  "p95_method": "nearest-rank: ceil(0.95 * 20) = 19; warmups excluded",
+  "warmups_discarded": [
+    {
+      "iteration": 1,
+      "client_ms": 644.9680450000014,
+      "server_ms": 48,
+      "trace_id": "ac857060-4fc5-445e-810d-ee145f41fb3d",
+      "row_count": 100,
+      "active_runs": 0
+    },
+    {
+      "iteration": 2,
+      "client_ms": 498.58729400000084,
+      "server_ms": 45,
+      "trace_id": "3df441ca-50ea-4567-b4d7-2690cfe57708",
+      "row_count": 100,
+      "active_runs": 0
+    },
+    {
+      "iteration": 3,
+      "client_ms": 288.34793400000126,
+      "server_ms": 36,
+      "trace_id": "affdc26f-de91-441a-aea8-ac8ce43077f3",
+      "row_count": 100,
+      "active_runs": 0
+    }
+  ],
+  "samples": [
+    {
+      "iteration": 1,
+      "client_ms": 266.45951200000127,
+      "server_ms": 36,
+      "trace_id": "13636f44-3d7d-45b0-b243-e3d823c4382e",
+      "row_count": 100,
+      "active_runs": 0
+    },
+    {
+      "iteration": 2,
+      "client_ms": 273.09105999999883,
+      "server_ms": 36,
+      "trace_id": "bece8368-6a16-4122-8a7b-60c386caa49e",
+      "row_count": 100,
+      "active_runs": 0
+    },
+    {
+      "iteration": 3,
+      "client_ms": 242.50682099999904,
+      "server_ms": 33,
+      "trace_id": "8dbe9ee6-c3c3-4a8d-8fc4-305603aa4d41",
+      "row_count": 100,
+      "active_runs": 0
+    },
+    {
+      "iteration": 4,
+      "client_ms": 254.10342799999853,
+      "server_ms": 38,
+      "trace_id": "b926a815-6ff3-406a-9df9-e1b4ad3e0537",
+      "row_count": 100,
+      "active_runs": 0
+    },
+    {
+      "iteration": 5,
+      "client_ms": 272.45183299999917,
+      "server_ms": 45,
+      "trace_id": "d1ae0193-ca22-45e1-87b0-c1dc21b36dda",
+      "row_count": 100,
+      "active_runs": 0
+    },
+    {
+      "iteration": 6,
+      "client_ms": 254.11137799999415,
+      "server_ms": 34,
+      "trace_id": "86a55243-3030-4be7-8745-e74ef3371aac",
+      "row_count": 100,
+      "active_runs": 0
+    },
+    {
+      "iteration": 7,
+      "client_ms": 274.20158800000354,
+      "server_ms": 41,
+      "trace_id": "793bf5ba-574a-4e94-98ef-1fd231eeffde",
+      "row_count": 100,
+      "active_runs": 0
+    },
+    {
+      "iteration": 8,
+      "client_ms": 233.48325699999987,
+      "server_ms": 32,
+      "trace_id": "3a7b7920-1b63-4e4e-93db-638df8bc8fa0",
+      "row_count": 100,
+      "active_runs": 0
+    },
+    {
+      "iteration": 9,
+      "client_ms": 230.47476599999936,
+      "server_ms": 32,
+      "trace_id": "b8164cd0-b1ff-4803-a766-93366d1d6bae",
+      "row_count": 100,
+      "active_runs": 0
+    },
+    {
+      "iteration": 10,
+      "client_ms": 230.6624479999955,
+      "server_ms": 32,
+      "trace_id": "8b21b9b0-c62f-4df5-b248-bef86452b304",
+      "row_count": 100,
+      "active_runs": 0
+    },
+    {
+      "iteration": 11,
+      "client_ms": 238.06991700000071,
+      "server_ms": 35,
+      "trace_id": "6d5bf915-307c-4d16-aa4d-a70711dc04c2",
+      "row_count": 100,
+      "active_runs": 0
+    },
+    {
+      "iteration": 12,
+      "client_ms": 288.5372799999968,
+      "server_ms": 33,
+      "trace_id": "449e15b9-b2c4-4118-aafa-dc55adfa4e0d",
+      "row_count": 100,
+      "active_runs": 0
+    },
+    {
+      "iteration": 13,
+      "client_ms": 253.68812500000058,
+      "server_ms": 30,
+      "trace_id": "064eb34a-2927-40b9-a329-643e71d597e0",
+      "row_count": 100,
+      "active_runs": 0
+    },
+    {
+      "iteration": 14,
+      "client_ms": 293.28459000000294,
+      "server_ms": 83,
+      "trace_id": "044dac6a-21b4-4c66-bad8-dc9a3f138b6b",
+      "row_count": 100,
+      "active_runs": 0
+    },
+    {
+      "iteration": 15,
+      "client_ms": 234.66752299999644,
+      "server_ms": 43,
+      "trace_id": "84ff046c-aa86-4cbf-85f6-686e9e670b4e",
+      "row_count": 100,
+      "active_runs": 0
+    },
+    {
+      "iteration": 16,
+      "client_ms": 225.59015100000397,
+      "server_ms": 34,
+      "trace_id": "5048bc75-1c52-4bfc-b948-745cd08e31ee",
+      "row_count": 100,
+      "active_runs": 0
+    },
+    {
+      "iteration": 17,
+      "client_ms": 279.9953499999974,
+      "server_ms": 40,
+      "trace_id": "64d42182-fed4-4856-bcf5-f9151fd782d7",
+      "row_count": 100,
+      "active_runs": 0
+    },
+    {
+      "iteration": 18,
+      "client_ms": 268.76211599999806,
+      "server_ms": 30,
+      "trace_id": "092c0984-ff2a-4d2e-ad9d-66375be67f1e",
+      "row_count": 100,
+      "active_runs": 0
+    },
+    {
+      "iteration": 19,
+      "client_ms": 256.5262650000004,
+      "server_ms": 40,
+      "trace_id": "e7f31fc3-0ecb-4c7c-9289-357d9acdf888",
+      "row_count": 100,
+      "active_runs": 0
+    },
+    {
+      "iteration": 20,
+      "client_ms": 226.06222599999455,
+      "server_ms": 34,
+      "trace_id": "83bb51b6-2195-4d8e-9783-4f6902a928dd",
+      "row_count": 100,
+      "active_runs": 0
+    }
+  ],
+  "p95": {
+    "client_ms": 288.5372799999968,
+    "server_ms": 45
+  },
+  "limits": {
+    "client_ms": 2000,
+    "server_ms": 600
+  },
+  "passed": true
+}
