@@ -3,8 +3,9 @@
 Срез 2026-11-11/17, без MyFlow, в main. Контракт — `plan.md` S15: чистая
 установка на iMac по `docs/DEPLOY.md`, Northwind, три эталонных отчёта
 через UI, полный прогон `docs/ACCEPTANCE.md` вручную и Playwright; DoD —
-100 % строк §9–§10 на iMac (`ACCEPTANCE.md` §12), sol без high, подпись
-владельца.
+100 % строк §9–§10 на iMac (`ACCEPTANCE.md` §12), sol без high, PASS полного
+CI и выпуск annotated-тега без криптоподписи оркестратором по решению
+владельца от 2026-11-14 (см. «Решения»).
 
 - [x] API-набор на iMac (`imac_e2e.sh --api-pytest`), код `8c8aea0`,
   2026-11-11: 2041 passed, 4 skipped, 0 failed, 15:45.
