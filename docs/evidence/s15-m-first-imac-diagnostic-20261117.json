@@ -1,0 +1,1921 @@
+{
+  "purpose": "Instrumented diagnostic only; separate unmodified S13 run is required for acceptance.",
+  "source_commit": "eb79a1b84b66c00448da95e505edc74d635eba84",
+  "measured_at": "2026-11-17T07:20:07.572Z",
+  "instrumented_spec_sha256": "667ed1c090005e0f9583b48703de30a505f690c30e764904c0d977ec7d2a5c37",
+  "test_log_sha256": "535d8856787986b5bc6a0da5b464a6db828ccf07d9251778b6452d09b88439bc",
+  "preflight_available_mb": [
+    3486,
+    3489
+  ],
+  "p95": {
+    "100k": {
+      "client_ms": 315.5841140000048,
+      "server_ms": 63
+    },
+    "1m": {
+      "client_ms": 287.27967600000557,
+      "server_ms": 36
+    }
+  },
+  "client_variance": 0.09373774508447659,
+  "passed": true,
+  "conditions_before": "2026-11-17T07:17:54Z\n10:17  up 1 day, 22:03, 1 user, load averages: 1.84 1.91 1.80\ntotal = 1536.00M  used = 545.75M  free = 990.25M  (encrypted)\nThe system has 8589934592 (2097152 pages with a page size of 4096).\nSystem-wide memory free percentage: 71%\nMach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free:                              276822.\nPages active:                            612483.\nPages inactive:                          595009.\nPages speculative:                        17060.\nPages throttled:                              0.\nPages wired down:                        440312.\nPages purgeable:                           4146.\n\"Translation faults\":                 709402132.\nPages copy-on-write:                   24485757.\nPages zero filled:                    205570113.\nPages reactivated:                     58522174.\nPages purged:                            529180.\nFile-backed pages:                       702890.\nAnonymous pages:                         521662.\nPages stored in compressor:              590186.\nPages occupied by compressor:            155067.\nDecompressions:                        11335272.\nCompressions:                          14905144.\nPageins:                               29350784.\nPageouts:                                285772.\nSwapins:                                1981804.\nSwapouts:                               2224899.\nPROFILE                  STATUS     ARCH      CPUS    MEMORY    DISK     RUNTIME    ADDRESS\ndefault                  Stopped    x86_64    2       2GiB      10GiB    docker     \nagentflow-fc5-7113966    Stopped    x86_64    4       7GiB      80GiB    docker     \nautobi-linux             Stopped    x86_64    2       3GiB      20GiB    docker     \nci-local                 Stopped    x86_64    3       3GiB      60GiB    docker     \ncleverlog                Stopped    x86_64    3       5GiB      40GiB    docker     \nfroza                    Stopped    x86_64    2       2GiB      20GiB    docker     \nnsa                      Stopped    x86_64    2       3GiB      20GiB    docker     \nrag-e5-20260930          Stopped    x86_64    2       2GiB      10GiB    docker     \n79450   2.9 311636 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/157.0.8103.51/Helpers/Google Chrome Helper (Aperitif Renderer).app/Contents/MacOS/Google Chrome Helper (Aperitif Renderer)\n99772   2.2 206572 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/157.0.8103.51/Helpers/Google Chrome Helper (Aperitif Renderer).app/Contents/MacOS/Google Chrome Helper (Aperitif Renderer)\n30028   1.9   5436 sshd: julia [priv]\n  115   1.7   8668 /usr/libexec/opendirectoryd\n30027   1.3   3336 /System/Library/PrivateFrameworks/Heimdal.framework/Helpers/kcm\n76423   1.0  57624 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/157.0.8103.51/Helpers/Google Chrome Helper (Aperitif).app/Contents/MacOS/Google Chrome Helper (Aperitif)\n99767   0.9  47056 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/157.0.8103.51/Helpers/Google Chrome Helper (Aperitif).app/Contents/MacOS/Google Chrome Helper (Aperitif)\n30031   0.9    848 sh\n",
+  "conditions_after": "2026-11-17T07:20:13Z\n10:20  up 1 day, 22:05, 1 user, load averages: 2.22 2.02 1.86\ntotal = 1536.00M  used = 545.75M  free = 990.25M  (encrypted)\nThe system has 8589934592 (2097152 pages with a page size of 4096).\nSystem-wide memory free percentage: 71%\nMach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free:                              424740.\nPages active:                            533466.\nPages inactive:                          526995.\nPages speculative:                         6183.\nPages throttled:                              0.\nPages wired down:                        436082.\nPages purgeable:                           1732.\n\"Translation faults\":                 712235477.\nPages copy-on-write:                   24603525.\nPages zero filled:                    207535935.\nPages reactivated:                     58559568.\nPages purged:                            534043.\nFile-backed pages:                       619075.\nAnonymous pages:                         447569.\nPages stored in compressor:              620214.\nPages occupied by compressor:            169371.\nDecompressions:                        11338476.\nCompressions:                          14938875.\nPageins:                               29426017.\nPageouts:                                286000.\nSwapins:                                1981928.\nSwapouts:                               2224899.\nPROFILE                  STATUS     ARCH      CPUS    MEMORY    DISK     RUNTIME    ADDRESS\ndefault                  Stopped    x86_64    2       2GiB      10GiB    docker     \nagentflow-fc5-7113966    Stopped    x86_64    4       7GiB      80GiB    docker     \nautobi-linux             Stopped    x86_64    2       3GiB      20GiB    docker     \nci-local                 Stopped    x86_64    3       3GiB      60GiB    docker     \ncleverlog                Stopped    x86_64    3       5GiB      40GiB    docker     \nfroza                    Stopped    x86_64    2       2GiB      20GiB    docker     \nnsa                      Stopped    x86_64    2       3GiB      20GiB    docker     \nrag-e5-20260930          Stopped    x86_64    2       2GiB      10GiB    docker     \n79450   2.9 291044 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/157.0.8103.51/Helpers/Google Chrome Helper (Aperitif Renderer).app/Contents/MacOS/Google Chrome Helper (Aperitif Renderer)\n99772   2.1 201736 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/157.0.8103.51/Helpers/Google Chrome Helper (Aperitif Renderer).app/Contents/MacOS/Google Chrome Helper (Aperitif Renderer)\n76423   1.1  56828 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/157.0.8103.51/Helpers/Google Chrome Helper (Aperitif).app/Contents/MacOS/Google Chrome Helper (Aperitif)\n99767   1.0  46964 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/157.0.8103.51/Helpers/Google Chrome Helper (Aperitif).app/Contents/MacOS/Google Chrome Helper (Aperitif)\n76520   0.8  41672 /Applications/AdGuard VPN.app/Contents/MacOS/AdGuard VPN\n30464   0.3   5472 sshd: julia [priv]\n  140   0.3   1852 /usr/sbin/notifyd\n  115   0.3   8612 /usr/libexec/opendirectoryd\n",
+  "observations": [
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 0,
+      "warmup": true,
+      "at": "2026-11-17T07:19:10.392Z",
+      "client_ms": 2123.26973,
+      "goto_ms": 361.7361920000003,
+      "visible": "visible",
+      "visibility": [
+        [
+          143,
+          "visible"
+        ]
+      ],
+      "longtasks": [
+        {
+          "start": 417.59999999403954,
+          "duration": 60
+        },
+        {
+          "start": 619.0999999940395,
+          "duration": 190
+        },
+        {
+          "start": 1073.5999999940395,
+          "duration": 494
+        },
+        {
+          "start": 1594.2999999821186,
+          "duration": 61
+        },
+        {
+          "start": 1677.8999999761581,
+          "duration": 58
+        },
+        {
+          "start": 1876.199999988079,
+          "duration": 97
+        },
+        {
+          "start": 1973.7999999821186,
+          "duration": 63
+        },
+        {
+          "start": 2039.5,
+          "duration": 78
+        }
+      ],
+      "browser_now_ms": 2154.5999999940395,
+      "dom_content_loaded_ms": 355.69999998807907,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 1791.7999999821186,
+          "duration": 181.30000001192093
+        },
+        {
+          "name": "http://localhost:4173/assets/report-data-CbOcvVPg.js",
+          "start": 477.39999997615814,
+          "duration": 127.90000000596046
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 1677.8999999761581,
+          "duration": 109.90000000596046
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k",
+          "start": 478.2999999821186,
+          "duration": 57.5
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 1,
+      "warmup": true,
+      "at": "2026-11-17T07:19:11.745Z",
+      "client_ms": 332.1370559999996,
+      "goto_ms": 71.4210920000005,
+      "visible": "visible",
+      "visibility": [
+        [
+          46.69999998807907,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 333.59999999403954,
+      "dom_content_loaded_ms": 66.69999998807907,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 191.19999998807907,
+          "duration": 57.5
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k",
+          "start": 86.2999999821186,
+          "duration": 14.5
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 168.69999998807907,
+          "duration": 11.400000005960464
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/me",
+          "start": 69.09999999403954,
+          "duration": 10
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 2,
+      "warmup": true,
+      "at": "2026-11-17T07:19:13.484Z",
+      "client_ms": 786.0576260000016,
+      "goto_ms": 63.81895699999586,
+      "visible": "visible",
+      "visibility": [
+        [
+          36,
+          "visible"
+        ]
+      ],
+      "longtasks": [
+        {
+          "start": 236,
+          "duration": 75
+        },
+        {
+          "start": 387.5,
+          "duration": 345
+        }
+      ],
+      "browser_now_ms": 787.5999999940395,
+      "dom_content_loaded_ms": 58.400000005960464,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 186.5,
+          "duration": 173.2999999821186
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k",
+          "start": 80.2999999821186,
+          "duration": 37.20000001788139
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/me",
+          "start": 60.900000005960464,
+          "duration": 16.5
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 166.59999999403954,
+          "duration": 13.199999988079071
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 3,
+      "warmup": false,
+      "at": "2026-11-17T07:19:14.865Z",
+      "client_ms": 326.9116500000018,
+      "goto_ms": 70.07576100000006,
+      "visible": "visible",
+      "visibility": [
+        [
+          39.69999998807907,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 327.7999999821186,
+      "dom_content_loaded_ms": 63.5,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 227.39999997615814,
+          "duration": 60.900000005960464
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 176.7999999821186,
+          "duration": 49.599999994039536
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k",
+          "start": 85.2999999821186,
+          "duration": 18.30000001192093
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 37.29999998211861,
+          "duration": 17.30000001192093
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 4,
+      "warmup": false,
+      "at": "2026-11-17T07:19:16.107Z",
+      "client_ms": 265.9097949999996,
+      "goto_ms": 54.164173000004666,
+      "visible": "visible",
+      "visibility": [
+        [
+          29.19999998807907,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 268,
+      "dom_content_loaded_ms": 47.89999997615814,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 166.7999999821186,
+          "duration": 60.30000001192093
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 26.5,
+          "duration": 14.899999976158142
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k",
+          "start": 71.7999999821186,
+          "duration": 14.300000011920929
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 148.09999999403954,
+          "duration": 14
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 5,
+      "warmup": false,
+      "at": "2026-11-17T07:19:17.303Z",
+      "client_ms": 263.70848199999455,
+      "goto_ms": 75.78937899999437,
+      "visible": "visible",
+      "visibility": [
+        [
+          31.799999982118607,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 265.59999999403954,
+      "dom_content_loaded_ms": 71.19999998807907,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 176.19999998807907,
+          "duration": 50.900000005960464
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 29,
+          "duration": 35.5
+        },
+        {
+          "name": "http://localhost:4173/assets/report-state-HbRLTfk1.js",
+          "start": 28.899999976158142,
+          "duration": 35.10000002384186
+        },
+        {
+          "name": "http://localhost:4173/assets/navigation-Ba-y8Uoe.js",
+          "start": 28.799999982118607,
+          "duration": 34.099999994039536
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 6,
+      "warmup": false,
+      "at": "2026-11-17T07:19:18.517Z",
+      "client_ms": 268.01384600000165,
+      "goto_ms": 69.24646000000212,
+      "visible": "visible",
+      "visibility": [
+        [
+          33.599999994039536,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 270.19999998807907,
+      "dom_content_loaded_ms": 64.19999998807907,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 170,
+          "duration": 58.599999994039536
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k",
+          "start": 85.59999999403954,
+          "duration": 13.099999994039536
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 150.19999998807907,
+          "duration": 13
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 30.69999998807907,
+          "duration": 11.200000017881393
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 7,
+      "warmup": false,
+      "at": "2026-11-17T07:19:19.755Z",
+      "client_ms": 245.56216600000334,
+      "goto_ms": 56.61495399999694,
+      "visible": "visible",
+      "visibility": [
+        [
+          31.399999976158142,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 247.5,
+      "dom_content_loaded_ms": 51.29999998211861,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 160.59999999403954,
+          "duration": 45.099999994039536
+        },
+        {
+          "name": "http://localhost:4173/assets/report-state-HbRLTfk1.js",
+          "start": 28.69999998807907,
+          "duration": 14.900000005960464
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k",
+          "start": 71.09999999403954,
+          "duration": 13.699999988079071
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 28.799999982118607,
+          "duration": 13.099999994039536
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 8,
+      "warmup": false,
+      "at": "2026-11-17T07:19:21.028Z",
+      "client_ms": 255.84263000000647,
+      "goto_ms": 50.14148800000112,
+      "visible": "visible",
+      "visibility": [
+        [
+          21.299999982118607,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 257.09999999403954,
+      "dom_content_loaded_ms": 45.400000005960464,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 173.7999999821186,
+          "duration": 47.400000005960464
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 18.799999982118607,
+          "duration": 18.400000005960464
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k",
+          "start": 66.19999998807907,
+          "duration": 16.5
+        },
+        {
+          "name": "http://localhost:4173/assets/report-state-HbRLTfk1.js",
+          "start": 18.799999982118607,
+          "duration": 15.800000011920929
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 9,
+      "warmup": false,
+      "at": "2026-11-17T07:19:22.221Z",
+      "client_ms": 246.78490800000145,
+      "goto_ms": 51.743977999998606,
+      "visible": "visible",
+      "visibility": [
+        [
+          30,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 247.90000000596046,
+      "dom_content_loaded_ms": 47.099999994039536,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 165.09999999403954,
+          "duration": 47.30000001192093
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k",
+          "start": 71.30000001192093,
+          "duration": 14.299999982118607
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 27.599999994039536,
+          "duration": 13
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 147.40000000596046,
+          "duration": 12.5
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 10,
+      "warmup": false,
+      "at": "2026-11-17T07:19:23.414Z",
+      "client_ms": 242.56154100000276,
+      "goto_ms": 52.36810200000036,
+      "visible": "visible",
+      "visibility": [
+        [
+          29.400000005960464,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 244.10000002384186,
+      "dom_content_loaded_ms": 47,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 161.40000000596046,
+          "duration": 46.599999994039536
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 130.10000002384186,
+          "duration": 30.5
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k",
+          "start": 67.30000001192093,
+          "duration": 13.5
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 26.80000001192093,
+          "duration": 13.400000005960464
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 11,
+      "warmup": false,
+      "at": "2026-11-17T07:19:24.662Z",
+      "client_ms": 288.163953999996,
+      "goto_ms": 42.854905000000144,
+      "visible": "visible",
+      "visibility": [
+        [
+          20.899999976158142,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 290.69999998807907,
+      "dom_content_loaded_ms": 37.69999998807907,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 199.69999998807907,
+          "duration": 49.599999994039536
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k",
+          "start": 87.2999999821186,
+          "duration": 46.80000001192093
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/me",
+          "start": 41.19999998807907,
+          "duration": 43.69999998807907
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 180.39999997615814,
+          "duration": 17.30000001192093
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 12,
+      "warmup": false,
+      "at": "2026-11-17T07:19:25.896Z",
+      "client_ms": 238.67909399999917,
+      "goto_ms": 53.28780099999858,
+      "visible": "visible",
+      "visibility": [
+        [
+          31.700000017881393,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 240.30000001192093,
+      "dom_content_loaded_ms": 48.60000002384186,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 153.5,
+          "duration": 45.900000005960464
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k",
+          "start": 68.90000000596046,
+          "duration": 13
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 134,
+          "duration": 13
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 28.5,
+          "duration": 12.400000005960464
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 13,
+      "warmup": false,
+      "at": "2026-11-17T07:19:27.092Z",
+      "client_ms": 233.73140299999795,
+      "goto_ms": 42.60231599999679,
+      "visible": "visible",
+      "visibility": [
+        [
+          21.80000001192093,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 235.80000001192093,
+      "dom_content_loaded_ms": 38.099999994039536,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 139.09999999403954,
+          "duration": 58.599999994039536
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k",
+          "start": 59.80000001192093,
+          "duration": 12.299999982118607
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 120.5,
+          "duration": 11.900000005960464
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 19.5,
+          "duration": 11.400000005960464
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 14,
+      "warmup": false,
+      "at": "2026-11-17T07:19:28.313Z",
+      "client_ms": 243.2135350000026,
+      "goto_ms": 40.579461000001174,
+      "visible": "visible",
+      "visibility": [
+        [
+          21.599999994039536,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 244.69999998807907,
+      "dom_content_loaded_ms": 35.900000005960464,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 159.09999999403954,
+          "duration": 44.5
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 140,
+          "duration": 13
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k",
+          "start": 81.90000000596046,
+          "duration": 12.199999988079071
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 19.099999994039536,
+          "duration": 10.200000017881393
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 15,
+      "warmup": false,
+      "at": "2026-11-17T07:19:29.481Z",
+      "client_ms": 231.93586700000014,
+      "goto_ms": 42.56533099999797,
+      "visible": "visible",
+      "visibility": [
+        [
+          21.30000001192093,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 233.80000001192093,
+      "dom_content_loaded_ms": 37.5,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 150.5,
+          "duration": 45.70000001788139
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k",
+          "start": 57.80000001192093,
+          "duration": 23.5
+        },
+        {
+          "name": "http://localhost:4173/assets/report-data-B8zHhZtA.css",
+          "start": 57.400000005960464,
+          "duration": 15.099999994039536
+        },
+        {
+          "name": "http://localhost:4173/assets/report-data-CbOcvVPg.js",
+          "start": 57.099999994039536,
+          "duration": 14.5
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 16,
+      "warmup": false,
+      "at": "2026-11-17T07:19:30.693Z",
+      "client_ms": 271.314191999998,
+      "goto_ms": 41.8072800000009,
+      "visible": "visible",
+      "visibility": [
+        [
+          21.099999994039536,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 272.40000000596046,
+      "dom_content_loaded_ms": 36.900000005960464,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 137.80000001192093,
+          "duration": 96.19999998807907
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 118.90000000596046,
+          "duration": 13.800000011920929
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k",
+          "start": 56.30000001192093,
+          "duration": 13.099999994039536
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 18.700000017881393,
+          "duration": 10.399999976158142
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 17,
+      "warmup": false,
+      "at": "2026-11-17T07:19:31.876Z",
+      "client_ms": 232.57697899999766,
+      "goto_ms": 42.411958999997296,
+      "visible": "visible",
+      "visibility": [
+        [
+          20.80000001192093,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 233.80000001192093,
+      "dom_content_loaded_ms": 37.400000005960464,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 150.40000000596046,
+          "duration": 46.30000001192093
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k",
+          "start": 59,
+          "duration": 23.80000001192093
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 18.30000001192093,
+          "duration": 12.400000005960464
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 131.7000000178814,
+          "duration": 10.699999988079071
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 18,
+      "warmup": false,
+      "at": "2026-11-17T07:19:33.065Z",
+      "client_ms": 247.93236900000193,
+      "goto_ms": 40.18278700000519,
+      "visible": "visible",
+      "visibility": [
+        [
+          21.400000005960464,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 249.40000000596046,
+      "dom_content_loaded_ms": 35.400000005960464,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 136.19999998807907,
+          "duration": 75.40000000596046
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 117.19999998807907,
+          "duration": 13.800000011920929
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k",
+          "start": 56.900000005960464,
+          "duration": 11.799999982118607
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 18.80000001192093,
+          "duration": 10
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 19,
+      "warmup": false,
+      "at": "2026-11-17T07:19:34.250Z",
+      "client_ms": 236.93860999999742,
+      "goto_ms": 42.89194999999745,
+      "visible": "visible",
+      "visibility": [
+        [
+          21.099999994039536,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 238.69999998807907,
+      "dom_content_loaded_ms": 38.19999998807907,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 144.09999999403954,
+          "duration": 56.80000001192093
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 18.69999998807907,
+          "duration": 11.900000005960464
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k",
+          "start": 59.19999998807907,
+          "duration": 11.400000005960464
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 121.59999999403954,
+          "duration": 10.800000011920929
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 20,
+      "warmup": false,
+      "at": "2026-11-17T07:19:35.396Z",
+      "client_ms": 220.89322700000048,
+      "goto_ms": 41.99127700000099,
+      "visible": "visible",
+      "visibility": [
+        [
+          21.599999994039536,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 222.39999997615814,
+      "dom_content_loaded_ms": 36,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 138.09999999403954,
+          "duration": 46.599999994039536
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k",
+          "start": 57.39999997615814,
+          "duration": 12.800000011920929
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 119.5,
+          "duration": 12.399999976158142
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 18.899999976158142,
+          "duration": 9.800000011920929
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 21,
+      "warmup": false,
+      "at": "2026-11-17T07:19:36.562Z",
+      "client_ms": 218.54844800000137,
+      "goto_ms": 41.33207499999844,
+      "visible": "visible",
+      "visibility": [
+        [
+          21,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 220.40000000596046,
+      "dom_content_loaded_ms": 36.80000001192093,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 136.40000000596046,
+          "duration": 44.19999998807907
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k",
+          "start": 56.19999998807907,
+          "duration": 12.800000011920929
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/me",
+          "start": 39.30000001192093,
+          "duration": 12.699999988079071
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 117.59999999403954,
+          "duration": 12.099999994039536
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_100k",
+      "iteration_zero_based": 22,
+      "warmup": false,
+      "at": "2026-11-17T07:19:37.846Z",
+      "client_ms": 315.5841140000048,
+      "goto_ms": 41.45346000000427,
+      "visible": "visible",
+      "visibility": [
+        [
+          20.599999994039536,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 317.09999999403954,
+      "dom_content_loaded_ms": 36.599999994039536,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k/run",
+          "start": 164.69999998807907,
+          "duration": 115
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 122.19999998807907,
+          "duration": 41.599999994039536
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_100k",
+          "start": 58,
+          "duration": 11.899999976158142
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 18.099999994039536,
+          "duration": 11.400000005960464
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 0,
+      "warmup": true,
+      "at": "2026-11-17T07:19:39.996Z",
+      "client_ms": 300.38133799999923,
+      "goto_ms": 42.79563000000053,
+      "visible": "visible",
+      "visibility": [
+        [
+          21.099999994039536,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 301.89999997615814,
+      "dom_content_loaded_ms": 36.599999994039536,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 159.19999998807907,
+          "duration": 104.90000000596046
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/me",
+          "start": 39.39999997615814,
+          "duration": 34.60000002384186
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m",
+          "start": 76.09999999403954,
+          "duration": 13.699999988079071
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 138.09999999403954,
+          "duration": 9.900000005960464
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 1,
+      "warmup": true,
+      "at": "2026-11-17T07:19:41.294Z",
+      "client_ms": 257.37383899999986,
+      "goto_ms": 51.99767900000006,
+      "visible": "visible",
+      "visibility": [
+        [
+          20.69999998807907,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 258.30000001192093,
+      "dom_content_loaded_ms": 47.19999998807907,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 170.40000000596046,
+          "duration": 51.79999998211861
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 18.400000005960464,
+          "duration": 20.19999998807907
+        },
+        {
+          "name": "http://localhost:4173/assets/report-state-HbRLTfk1.js",
+          "start": 18.400000005960464,
+          "duration": 18.900000005960464
+        },
+        {
+          "name": "http://localhost:4173/assets/navigation-Ba-y8Uoe.js",
+          "start": 18.400000005960464,
+          "duration": 14.299999982118607
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 2,
+      "warmup": true,
+      "at": "2026-11-17T07:19:42.462Z",
+      "client_ms": 243.82382700000016,
+      "goto_ms": 52.25807700000587,
+      "visible": "visible",
+      "visibility": [
+        [
+          30,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 245.09999999403954,
+      "dom_content_loaded_ms": 47.599999994039536,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 164.59999999403954,
+          "duration": 45
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 27.599999994039536,
+          "duration": 13.5
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m",
+          "start": 71.59999999403954,
+          "duration": 12.799999982118607
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 146.2999999821186,
+          "duration": 12.200000017881393
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 3,
+      "warmup": false,
+      "at": "2026-11-17T07:19:43.628Z",
+      "client_ms": 226.79275500000222,
+      "goto_ms": 52.20742700000119,
+      "visible": "visible",
+      "visibility": [
+        [
+          31.099999994039536,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 227.80000001192093,
+      "dom_content_loaded_ms": 46.599999994039536,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 145.90000000596046,
+          "duration": 46.29999998211861
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m",
+          "start": 68.5,
+          "duration": 12.5
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 128.30000001192093,
+          "duration": 12.5
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 28,
+          "duration": 12
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 4,
+      "warmup": false,
+      "at": "2026-11-17T07:19:44.990Z",
+      "client_ms": 291.9891290000014,
+      "goto_ms": 46.70601299999544,
+      "visible": "visible",
+      "visibility": [
+        [
+          21.30000001192093,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 293.30000001192093,
+      "dom_content_loaded_ms": 41.599999994039536,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 149,
+          "duration": 107.90000000596046
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 128.2000000178814,
+          "duration": 18
+        },
+        {
+          "name": "http://localhost:4173/assets/report-state-HbRLTfk1.js",
+          "start": 18.5,
+          "duration": 16.200000017881393
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m",
+          "start": 62.70000001788139,
+          "duration": 14.599999994039536
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 5,
+      "warmup": false,
+      "at": "2026-11-17T07:19:46.256Z",
+      "client_ms": 249.90563100000145,
+      "goto_ms": 46.50008100000559,
+      "visible": "visible",
+      "visibility": [
+        [
+          20.5,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 248.69999998807907,
+      "dom_content_loaded_ms": 41.39999997615814,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 141.7999999821186,
+          "duration": 46
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 18.099999994039536,
+          "duration": 16.400000005960464
+        },
+        {
+          "name": "http://localhost:4173/assets/report-state-HbRLTfk1.js",
+          "start": 18.099999994039536,
+          "duration": 14.900000005960464
+        },
+        {
+          "name": "http://localhost:4173/assets/navigation-Ba-y8Uoe.js",
+          "start": 18,
+          "duration": 13.5
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 6,
+      "warmup": false,
+      "at": "2026-11-17T07:19:47.395Z",
+      "client_ms": 216.07413500000257,
+      "goto_ms": 41.22901399999682,
+      "visible": "visible",
+      "visibility": [
+        [
+          20.5,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 217.2999999821186,
+      "dom_content_loaded_ms": 35.900000005960464,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 135.5,
+          "duration": 46.19999998807907
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m",
+          "start": 57.400000005960464,
+          "duration": 12.799999982118607
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 117.59999999403954,
+          "duration": 11.800000011920929
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 17.900000005960464,
+          "duration": 11.299999982118607
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 7,
+      "warmup": false,
+      "at": "2026-11-17T07:19:48.566Z",
+      "client_ms": 230.36065800000506,
+      "goto_ms": 50.50339300000633,
+      "visible": "visible",
+      "visibility": [
+        [
+          29.799999982118607,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 231.69999998807907,
+      "dom_content_loaded_ms": 45,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 145.7999999821186,
+          "duration": 50.30000001192093
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 126.90000000596046,
+          "duration": 18
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m",
+          "start": 67.09999999403954,
+          "duration": 12.400000005960464
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 26.69999998807907,
+          "duration": 11.599999994039536
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 8,
+      "warmup": false,
+      "at": "2026-11-17T07:19:49.731Z",
+      "client_ms": 229.37097399999038,
+      "goto_ms": 43.1609829999943,
+      "visible": "visible",
+      "visibility": [
+        [
+          20.399999976158142,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 230.59999999403954,
+      "dom_content_loaded_ms": 37.5,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 149.59999999403954,
+          "duration": 45.19999998807907
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/me",
+          "start": 40,
+          "duration": 19
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 131,
+          "duration": 13.299999982118607
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m",
+          "start": 70.39999997615814,
+          "duration": 12.700000017881393
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 9,
+      "warmup": false,
+      "at": "2026-11-17T07:19:51.029Z",
+      "client_ms": 224.56262699999206,
+      "goto_ms": 44.315070999989985,
+      "visible": "visible",
+      "visibility": [
+        [
+          25.400000005960464,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 225.69999998807907,
+      "dom_content_loaded_ms": 39.19999998807907,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 145,
+          "duration": 45.099999994039536
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m",
+          "start": 60.599999994039536,
+          "duration": 13.099999994039536
+        },
+        {
+          "name": "http://localhost:4173/assets/report-state-HbRLTfk1.js",
+          "start": 21.69999998807907,
+          "duration": 9.800000011920929
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 123.90000000596046,
+          "duration": 9.799999982118607
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 10,
+      "warmup": false,
+      "at": "2026-11-17T07:19:52.198Z",
+      "client_ms": 229.8762340000103,
+      "goto_ms": 40.51255900000979,
+      "visible": "visible",
+      "visibility": [
+        [
+          20.099999994039536,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 231.09999999403954,
+      "dom_content_loaded_ms": 35.900000005960464,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 150.40000000596046,
+          "duration": 44.099999994039536
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m",
+          "start": 57.099999994039536,
+          "duration": 23.80000001192093
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 17.69999998807907,
+          "duration": 11.400000005960464
+        },
+        {
+          "name": "http://localhost:4173/assets/report-state-HbRLTfk1.js",
+          "start": 17.599999994039536,
+          "duration": 10
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 11,
+      "warmup": false,
+      "at": "2026-11-17T07:19:53.361Z",
+      "client_ms": 233.11193600000115,
+      "goto_ms": 54.3331429999962,
+      "visible": "visible",
+      "visibility": [
+        [
+          30.700000017881393,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 234.30000001192093,
+      "dom_content_loaded_ms": 47,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 148.80000001192093,
+          "duration": 46.5
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 27.700000017881393,
+          "duration": 13.099999994039536
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m",
+          "start": 70.5,
+          "duration": 13
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 130.40000000596046,
+          "duration": 12.900000005960464
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 12,
+      "warmup": false,
+      "at": "2026-11-17T07:19:54.526Z",
+      "client_ms": 224.45360900000378,
+      "goto_ms": 41.271898999999394,
+      "visible": "visible",
+      "visibility": [
+        [
+          20.30000001192093,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 225.40000000596046,
+      "dom_content_loaded_ms": 36.19999998807907,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 132.59999999403954,
+          "duration": 57
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 115.09999999403954,
+          "duration": 12
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m",
+          "start": 57.80000001192093,
+          "duration": 11.399999976158142
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 17.80000001192093,
+          "duration": 10.399999976158142
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 13,
+      "warmup": false,
+      "at": "2026-11-17T07:19:55.723Z",
+      "client_ms": 222.093538000001,
+      "goto_ms": 41.16038000000117,
+      "visible": "visible",
+      "visibility": [
+        [
+          20.899999976158142,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 223.7999999821186,
+      "dom_content_loaded_ms": 36.39999997615814,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 141.39999997615814,
+          "duration": 43.20000001788139
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m",
+          "start": 58.5,
+          "duration": 11.599999994039536
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 18.19999998807907,
+          "duration": 10.800000011920929
+        },
+        {
+          "name": "http://localhost:4173/assets/report-state-HbRLTfk1.js",
+          "start": 18.19999998807907,
+          "duration": 10
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 14,
+      "warmup": false,
+      "at": "2026-11-17T07:19:56.948Z",
+      "client_ms": 274.59075499999744,
+      "goto_ms": 52.833141999988584,
+      "visible": "visible",
+      "visibility": [
+        [
+          31.80000001192093,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 276.30000001192093,
+      "dom_content_loaded_ms": 48.5,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 181.59999999403954,
+          "duration": 55.099999994039536
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m",
+          "start": 70.40000000596046,
+          "duration": 44.900000005960464
+        },
+        {
+          "name": "http://localhost:4173/assets/report-data-CbOcvVPg.js",
+          "start": 69.69999998807907,
+          "duration": 37.30000001192093
+        },
+        {
+          "name": "http://localhost:4173/assets/report-data-B8zHhZtA.css",
+          "start": 69.90000000596046,
+          "duration": 36.599999994039536
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 15,
+      "warmup": false,
+      "at": "2026-11-17T07:19:58.115Z",
+      "client_ms": 221.88878899998963,
+      "goto_ms": 42.51014800000121,
+      "visible": "visible",
+      "visibility": [
+        [
+          21.599999994039536,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 223.5,
+      "dom_content_loaded_ms": 37.400000005960464,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 139.90000000596046,
+          "duration": 46.400000005960464
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m",
+          "start": 58.400000005960464,
+          "duration": 13.199999988079071
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 120.80000001192093,
+          "duration": 13
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 19.200000017881393,
+          "duration": 9.799999982118607
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 16,
+      "warmup": false,
+      "at": "2026-11-17T07:19:59.369Z",
+      "client_ms": 287.27967600000557,
+      "goto_ms": 42.30667900000117,
+      "visible": "visible",
+      "visibility": [
+        [
+          21.900000005960464,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 288.90000000596046,
+      "dom_content_loaded_ms": 38.099999994039536,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 126.09999999403954,
+          "duration": 80.59999999403954
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 207.5,
+          "duration": 43.900000005960464
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/me",
+          "start": 40.400000005960464,
+          "duration": 15.299999982118607
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m",
+          "start": 64.5,
+          "duration": 11.599999994039536
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 17,
+      "warmup": false,
+      "at": "2026-11-17T07:20:00.574Z",
+      "client_ms": 254.05207999999402,
+      "goto_ms": 61.712002999993274,
+      "visible": "visible",
+      "visibility": [
+        [
+          43.599999994039536,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 255.5,
+      "dom_content_loaded_ms": 55.900000005960464,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 174.69999998807907,
+          "duration": 43.400000005960464
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 140.5,
+          "duration": 33.19999998807907
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m",
+          "start": 79.69999998807907,
+          "duration": 12
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/me",
+          "start": 59.599999994039536,
+          "duration": 10
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 18,
+      "warmup": false,
+      "at": "2026-11-17T07:20:01.753Z",
+      "client_ms": 225.83953300000576,
+      "goto_ms": 42.81221300001198,
+      "visible": "visible",
+      "visibility": [
+        [
+          21.80000001192093,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 227.40000000596046,
+      "dom_content_loaded_ms": 38.099999994039536,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 140.30000001192093,
+          "duration": 48.89999997615814
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m",
+          "start": 58.900000005960464,
+          "duration": 12.799999982118607
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 121.59999999403954,
+          "duration": 12.5
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 19,
+          "duration": 10.599999994039536
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 19,
+      "warmup": false,
+      "at": "2026-11-17T07:20:02.996Z",
+      "client_ms": 231.97828599999775,
+      "goto_ms": 41.82913699999335,
+      "visible": "visible",
+      "visibility": [
+        [
+          21.799999982118607,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 233.59999999403954,
+      "dom_content_loaded_ms": 37.29999998211861,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 151,
+          "duration": 45
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/me",
+          "start": 40,
+          "duration": 19.099999994039536
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 131.7999999821186,
+          "duration": 12.599999994039536
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m",
+          "start": 70.69999998807907,
+          "duration": 12.199999988079071
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 20,
+      "warmup": false,
+      "at": "2026-11-17T07:20:04.151Z",
+      "client_ms": 224.34655100000964,
+      "goto_ms": 43.278825000001234,
+      "visible": "visible",
+      "visibility": [
+        [
+          22.200000017881393,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 226.09999999403954,
+      "dom_content_loaded_ms": 38,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 140.2000000178814,
+          "duration": 48.39999997615814
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m",
+          "start": 59.5,
+          "duration": 12.599999994039536
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 121.40000000596046,
+          "duration": 10.900000005960464
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 19.80000001192093,
+          "duration": 9.799999982118607
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 21,
+      "warmup": false,
+      "at": "2026-11-17T07:20:05.333Z",
+      "client_ms": 236.55107600000338,
+      "goto_ms": 41.29724200000055,
+      "visible": "visible",
+      "visibility": [
+        [
+          19.799999982118607,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 237.7999999821186,
+      "dom_content_loaded_ms": 36,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 152.09999999403954,
+          "duration": 46.099999994039536
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m",
+          "start": 57.29999998211861,
+          "duration": 23.5
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 132.69999998807907,
+          "duration": 12.800000011920929
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 17.099999994039536,
+          "duration": 10.599999994039536
+        }
+      ]
+    },
+    {
+      "slug": "order_lines_1m",
+      "iteration_zero_based": 22,
+      "warmup": false,
+      "at": "2026-11-17T07:20:06.560Z",
+      "client_ms": 222.2349979999999,
+      "goto_ms": 41.67978000000585,
+      "visible": "visible",
+      "visibility": [
+        [
+          22.200000017881393,
+          "visible"
+        ]
+      ],
+      "longtasks": [],
+      "browser_now_ms": 224,
+      "dom_content_loaded_ms": 37.20000001788139,
+      "slow_resources": [
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m/run",
+          "start": 140.90000000596046,
+          "duration": 45.599999994039536
+        },
+        {
+          "name": "http://localhost:4173/api/v1/reports/order_lines_1m",
+          "start": 59.20000001788139,
+          "duration": 13
+        },
+        {
+          "name": "http://localhost:4173/api/v1/auth/csrf",
+          "start": 121.80000001192093,
+          "duration": 12.5
+        },
+        {
+          "name": "http://localhost:4173/assets/index-CdfQrjsz.css",
+          "start": 19.600000023841858,
+          "duration": 10
+        }
+      ]
+    }
+  ],
+  "acceptance": {
+    "run_id": "20261117072052-native",
+    "command": "python .tmp/s15/run_mfirst_native.py --reference docs/evidence/s6b-m-first-imac-100k.json --output mfirst-acceptance-20261117",
+    "ssh_exit": 0,
+    "completion_marker": 0,
+    "preflight_available_mb": [
+      3768,
+      3749
+    ],
+    "conditions_before": "2026-11-17T07:21:52Z\n10:21  up 1 day, 22:06, 1 user, load averages: 1.88 2.00 1.87\ntotal = 1536.00M  used = 545.75M  free = 990.25M  (encrypted)\nThe system has 8589934592 (2097152 pages with a page size of 4096).\nSystem-wide memory free percentage: 71%\nMach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free:                              423604.\nPages active:                            534244.\nPages inactive:                          524257.\nPages speculative:                         9677.\nPages throttled:                              0.\nPages wired down:                        435686.\nPages purgeable:                           2248.\n\"Translation faults\":                 712386153.\nPages copy-on-write:                   24621139.\nPages zero filled:                    207585643.\nPages reactivated:                     58560024.\nPages purged:                            534043.\nFile-backed pages:                       623192.\nAnonymous pages:                         444986.\nPages stored in compressor:              619989.\nPages occupied by compressor:            169227.\nDecompressions:                        11339072.\nCompressions:                          14938875.\nPageins:                               29431417.\nPageouts:                                286000.\nSwapins:                                1981928.\nSwapouts:                               2224899.\nPROFILE                  STATUS     ARCH      CPUS    MEMORY    DISK     RUNTIME    ADDRESS\ndefault                  Stopped    x86_64    2       2GiB      10GiB    docker     \nagentflow-fc5-7113966    Stopped    x86_64    4       7GiB      80GiB    docker     \nautobi-linux             Stopped    x86_64    2       3GiB      20GiB    docker     \nci-local                 Stopped    x86_64    3       3GiB      60GiB    docker     \ncleverlog                Stopped    x86_64    3       5GiB      40GiB    docker     \nfroza                    Stopped    x86_64    2       2GiB      20GiB    docker     \nnsa                      Stopped    x86_64    2       3GiB      20GiB    docker     \nrag-e5-20260930          Stopped    x86_64    2       2GiB      10GiB    docker     \n30587   3.1   5456 sshd: julia [priv]\n79450   2.9 290792 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/157.0.8103.51/Helpers/Google Chrome Helper (Aperitif Renderer).app/Contents/MacOS/Google Chrome Helper (Aperitif Renderer)\n  115   2.7   8592 /usr/libexec/opendirectoryd\n30586   2.2   3332 /System/Library/PrivateFrameworks/Heimdal.framework/Helpers/kcm\n99772   2.1 196116 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/157.0.8103.51/Helpers/Google Chrome Helper (Aperitif Renderer).app/Contents/MacOS/Google Chrome Helper (Aperitif Renderer)\n  140   1.2   1852 /usr/sbin/notifyd\n    1   1.2  14200 /sbin/launchd\n76423   1.1  56828 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/157.0.8103.51/Helpers/Google Chrome Helper (Aperitif).app/Contents/MacOS/Google Chrome Helper (Aperitif)\n",
+    "conditions_after": "2026-11-17T07:23:34Z\n10:23  up 1 day, 22:08, 1 user, load averages: 2.50 2.17 1.94\ntotal = 1536.00M  used = 545.75M  free = 990.25M  (encrypted)\nThe system has 8589934592 (2097152 pages with a page size of 4096).\nSystem-wide memory free percentage: 70%\nMach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free:                              394635.\nPages active:                            537426.\nPages inactive:                          527773.\nPages speculative:                        28964.\nPages throttled:                              0.\nPages wired down:                        438926.\nPages purgeable:                           2690.\n\"Translation faults\":                 715055150.\nPages copy-on-write:                   24734152.\nPages zero filled:                    209424347.\nPages reactivated:                     58562295.\nPages purged:                            534044.\nFile-backed pages:                       644789.\nAnonymous pages:                         449374.\nPages stored in compressor:              619608.\nPages occupied by compressor:            169087.\nDecompressions:                        11339709.\nCompressions:                          14938875.\nPageins:                               29439583.\nPageouts:                                286000.\nSwapins:                                1981928.\nSwapouts:                               2224899.\nPROFILE                  STATUS     ARCH      CPUS    MEMORY    DISK     RUNTIME    ADDRESS\ndefault                  Stopped    x86_64    2       2GiB      10GiB    docker     \nagentflow-fc5-7113966    Stopped    x86_64    4       7GiB      80GiB    docker     \nautobi-linux             Stopped    x86_64    2       3GiB      20GiB    docker     \nci-local                 Stopped    x86_64    3       3GiB      60GiB    docker     \ncleverlog                Stopped    x86_64    3       5GiB      40GiB    docker     \nfroza                    Stopped    x86_64    2       2GiB      20GiB    docker     \nnsa                      Stopped    x86_64    2       3GiB      20GiB    docker     \nrag-e5-20260930          Stopped    x86_64    2       2GiB      10GiB    docker     \n30993   3.7   5464 sshd: julia [priv]\n99772   3.4 201936 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/157.0.8103.51/Helpers/Google Chrome Helper (Aperitif Renderer).app/Contents/MacOS/Google Chrome Helper (Aperitif Renderer)\n79450   3.0 291956 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/157.0.8103.51/Helpers/Google Chrome Helper (Aperitif Renderer).app/Contents/MacOS/Google Chrome Helper (Aperitif Renderer)\n76967   2.8 334448 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/157.0.8103.51/Helpers/Google Chrome Helper (Aperitif Renderer).app/Contents/MacOS/Google Chrome Helper (Aperitif Renderer)\n76375   2.5 221876 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome\n  115   2.1   8668 /usr/libexec/opendirectoryd\n30996   1.4    852 sh\n30984   1.3   3356 /System/Library/PrivateFrameworks/Heimdal.framework/Helpers/kcm\n"
+  }
+}
