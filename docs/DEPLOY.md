@@ -50,7 +50,7 @@ Docker не нужен. Репозиторий клонируют до уста�
 
 ```sh
 git clone <адрес репозитория> /opt/sqlplus      # на сервере; локально — любой каталог
-git -C /opt/sqlplus checkout v1.0.0-rc1
+git -C /opt/sqlplus checkout v1.0.0-rc2
 ```
 
 ## 2. Установка на сервер

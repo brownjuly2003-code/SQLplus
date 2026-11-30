@@ -6,7 +6,7 @@ the sqlplus package without the dev group, which
 installed only where the marker holds. Every package is installed as its own
 distribution with its own licence files; this file collects their texts.
 
-Lock: api/uv.lock sha256 613c6093ed5899c5b644a2240d29b380f95f830e81b0cfd25abeb35f0b13a52f
+Lock: api/uv.lock sha256 b17e2cfd66979e9a74cc4cc48c3491ee6866ae1a344036d3100b5fe1418aa347
 
 Packages: 28
   alembic               1.20.0   MIT

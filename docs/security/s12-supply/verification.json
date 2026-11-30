@@ -1,10 +1,10 @@
 {
   "lock_sha256": {
-    "web/package-lock.json": "228f71105147f89d53b331a4992ac0b4f39bcb2ba656e4e0468fa9a2b8b60820",
-    "api/uv.lock": "613c6093ed5899c5b644a2240d29b380f95f830e81b0cfd25abeb35f0b13a52f"
+    "web/package-lock.json": "c88a3bf1cafe2ad8ae805c0c4e00590e92b39c737b4eec7f8521e4cd5709cfb2",
+    "api/uv.lock": "b17e2cfd66979e9a74cc4cc48c3491ee6866ae1a344036d3100b5fe1418aa347"
   },
-  "baseline_web_lock_sha256": "0d6d72c5a0385e66bc425cddbf4b708d6f6fa85efe0c294b45f88f72149c55d8",
-  "change": "2026-11-11: release version of the project itself, 1.0.0-rc1 in the root entries of web/package-lock.json and 1.0.0rc1 (PEP 440) for the editable sqlplus entry of api/uv.lock; no dependency was added, removed or changed",
+  "baseline_web_lock_sha256": "228f71105147f89d53b331a4992ac0b4f39bcb2ba656e4e0468fa9a2b8b60820",
+  "change": "2026-11-30: release version of the project itself, 1.0.0-rc2 in the web lock and 1.0.0rc2 (PEP 440) in the API lock; dependencies are unchanged",
   "web_unique_components": 247,
   "api_unique_components": 40,
   "coverage": "exact name/version equality with lock inventories; includes development and platform-conditional packages",

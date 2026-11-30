@@ -297,13 +297,21 @@ def test_readme_is_russian_and_names_both_machines() -> None:
     assert "5432" in text
 
 
-def _bash_exe():
-    found = shutil.which("bash")
-    if found:
-        return found
-    candidate = Path(r"C:\Program Files\Git\bin\bash.exe")
-    if candidate.is_file():
-        return str(candidate)
+def _bash_exe() -> str | None:
+    if sys.platform != "win32":
+        return shutil.which("bash")
+
+    # The WSL launcher in PATH cannot open the Windows paths passed by these tests.
+    roots = [Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git"]
+    if local_app_data := os.environ.get("LOCALAPPDATA"):
+        roots.append(Path(local_app_data) / "Programs" / "Git")
+    if git := shutil.which("git.exe"):
+        roots.insert(0, Path(git).resolve().parent.parent)
+
+    for root in roots:
+        candidate = root / "bin" / "bash.exe"
+        if candidate.is_file():
+            return str(candidate)
     return None
 
 

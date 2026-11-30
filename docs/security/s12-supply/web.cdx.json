@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:aa00aad3-3ab2-42d1-bd92-4072c602ca80",
+  "serialNumber": "urn:uuid:310041cb-3911-4e42-87c5-9d0f7d735d8b",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-11-11T19:13:54.263Z",
+    "timestamp": "2026-11-30T22:22:40.185Z",
     "lifecycles": [
       {
         "phase": "pre-build"
@@ -19,12 +19,12 @@
       }
     ],
     "component": {
-      "bom-ref": "sqlplus-web@1.0.0-rc1",
+      "bom-ref": "sqlplus-web@1.0.0-rc2",
       "type": "library",
       "name": "web",
-      "version": "1.0.0-rc1",
+      "version": "1.0.0-rc2",
       "scope": "required",
-      "purl": "pkg:npm/sqlplus-web@1.0.0-rc1",
+      "purl": "pkg:npm/sqlplus-web@1.0.0-rc2",
       "properties": [
         {
           "name": "cdx:npm:package:private",
@@ -7525,7 +7525,7 @@
   ],
   "dependencies": [
     {
-      "ref": "sqlplus-web@1.0.0-rc1",
+      "ref": "sqlplus-web@1.0.0-rc2",
       "dependsOn": [
         "@codemirror/commands@6.11.1",
         "@codemirror/lang-sql@6.10.0",
